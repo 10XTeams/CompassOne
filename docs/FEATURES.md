@@ -136,7 +136,7 @@ Source: `crates/vg-core/src/nl2command.rs` (`strip_newlines`), `crates/vg-app/sr
 | Switch | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> cycle (wrapping around), <kbd>⌘1</kbd>…<kbd>⌘8</kbd> jump, <kbd>⌘9</kbd> last tab (Ghostty-compatible). |
 | Smart titles | The tab name is derived from each pane's **current directory** (home shown as `~`, split panes joined with `-`). The directory does not rely on shell integration: the shell process's cwd is asked of the OS (`proc_pidinfo` on macOS, `/proc/<pid>/cwd` on Linux), refreshed by the monitor thread every 0.5 s; when the lookup fails the previous value is kept so the title never flickers back. Without a directory the terminal title is used; with no panes, `shell`. The window title is "<active pane's terminal title> — VoiceGhostty". |
 | Rename | Double-click a tab to set a custom name; <kbd>Esc</kbd> cancels, <kbd>Return</kbd> or blur commits, an empty name restores the derived title. |
-| Chrome | Per tab: index number, status dots (one per pane, at most 4; busy pulses, done glows), title (cut to 26 characters), close button (always on the active tab, on hover elsewhere); width clamped to 120–240; hovering lists the panes' terminal titles; a trailing `+` creates a tab. A hairline along the bottom breaks under the active tab so tab and terminal read as one surface. |
+| Chrome | Per tab: index number, status lights (one per pane, at most 4, picked by priority when there are more; running is a spinning red fan, done / waiting blink with a glow), title (cut to 26 characters), close button (always on the active tab, on hover elsewhere); width clamped to 120–240; hovering lists the panes' terminal titles; a trailing `+` creates a tab. A hairline along the bottom breaks under the active tab so tab and terminal read as one surface. |
 
 Source: `crates/vg-app/src/workspace.rs`, `crates/vg-app/src/chrome.rs` (`tab_bar`), `crates/vg-app/src/app.rs` (`tab_title`)
 
@@ -193,34 +193,50 @@ Source: `crates/vg-app/src/split.rs`, `crates/vg-app/src/workspace.rs`, `crates/
 
 ## 8. Status lights (busy / done / waiting) and the pane list
 
-A four-state dot — blue (idle), yellow (running), green (finished, your turn), **orange (stuck waiting for your input)** — on every tab; when split, one dot
-per pane in visual order, up to 4, so the tab bar says *which* pane is waiting for you rather than only that
+Four lights, and **anything blinking wants you** — on every tab; when split, one light per pane in visual order, up to 4
+(picked by priority when there are more), so the tab bar says *which* pane is waiting for you rather than only that
 one of them is.
 
-- **Waiting (orange).** The command is still running, has been quiet for ≥ 2 s, and the dozen lines around the cursor contain something that reads like a question — Claude Code's "Do you want to…", "Yes, and don't ask again", "Esc to cancel", generic `[y/N]` `(yes/no)` `continue?`, `Password:`, Chinese 「是否继续」「请输入」 and so on (the list lives in `status::looks_like_prompt` and errs on the quiet side). This used to show as "done" or stay yellow forever; now it is orange and **chimes** (a quiet TUI normally does not chime, but a visible question is hard evidence). Once you answer and output resumes it goes back to yellow. Aggregate priority: orange > green > yellow > blue. The monitor thread reads the screen only while a command is running, every 0.5 s — cheap.
-- **Pane list sidebar.** <kbd>⌘B</kbd> (<kbd>Ctrl+Shift+B</kbd> on Linux / Windows) or the sidebar button in the status bar; the open state is persisted in `settings.json`. A column on the left: one group per tab (number + title, click to switch tabs) listing each of its panes with status dot, folder name and a status word on the right (running / done / waiting for you); hover for the terminal title; click a row to jump straight to that pane. With many tabs and splits, finding the orange one here beats scanning the tab-bar dots.
+| State | Looks like | Chime |
+|---|---|---|
+| Running | 🔴 a spinning red three-blade fan, no blinking | none |
+| Done, not yet seen | 🟢 slow green blink (0.8 Hz) with a glow | yes (see "the bell is stricter" below) |
+| Seen / idle | 🟢 steady green | none |
+| Waiting for your input | 🟡 fast yellow blink (2 Hz) with a glow | **none** — the blink is the alert |
+
+Running is told apart by shape, not only colour, so red–green colour-blind users can still distinguish it from steady
+green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when the window is in the background.
+
+- **Seen.** VoiceGhostty is in front and the pane has held focus for **1 s** (`status::SEEN_AFTER`): the green blink turns
+  steady. Flicking through tabs with <kbd>⌘1</kbd>…<kbd>⌘9</kbd> does not count. A pane you have just switched to (under 1 s)
+  advances normally but neither chimes nor notifies.
+
+- **Waiting (yellow blink).** The command is still running, has been quiet for ≥ 2 s, and the dozen lines around the cursor contain something that reads like a question — Claude Code's "Do you want to…", "Yes, and don't ask again", "Esc to cancel", generic `[y/N]` `(yes/no)` `continue?`, `Password:`, Chinese 「是否继续」「请输入」 and so on (the list lives in `status::looks_like_prompt` and errs on the quiet side). The light blinks yellow fast and does **not** chime (a system notification still goes out while the window is in the background); however long it stays quiet it is never mistaken for done. Once you answer and output resumes it goes back to the red fan. Aggregate priority: yellow blink > green blink > red fan > steady green. The monitor thread reads the screen only while a command is running, every 0.5 s — cheap.
+- **Pane list sidebar.** <kbd>⌘B</kbd> (<kbd>Ctrl+Shift+B</kbd> on Linux / Windows) or the sidebar button in the status bar; the open state is persisted in `settings.json`. A column on the left: one group per tab (number + title, click to switch tabs) listing each of its panes with status dot, folder name and a status word on the right (running / done / waiting for you); hover for the terminal title; click a row to jump straight to that pane. With many tabs and splits, finding the blinking one here beats scanning the tab-bar dots.
   **The list and the top tab bar are an either/or**: while the list is open the tab bar is hidden, and everything the tab bar did lives in the list — hover a tab's row for its close button (middle-click works too), double-click to rename, and "New tab" sits at the end of the list.
 
 - **Precise mode.** Once a command boundary written by shell integration has been seen, it drives the light: command
-  started → yellow, command finished → green, and green persists until you attend to it or the next command starts.
+  started → red fan, command finished → green blink, which keeps blinking until you look at it or the next command starts.
   Boundaries **do not travel over OSC 133** (alacritty_terminal discards OSCs it does not know); instead the zsh hooks
   write `C <n>` / `D <n>` into the pane's own state file (see § 9), which the monitor thread reads every 0.5 s. The
   sequence number matters: a quick command that starts and ends between two polls leaves only `D n`, and the changed
-  number proves a command happened, so the light still flashes yellow and settles green; `D 0` only says the shell has
+  number proves a command happened, so the fan still spins briefly and the light settles green; `D 0` only says the shell has
   reached its first prompt and the integration works.
 - **Interactive TUIs are the exception.** To the shell, `claude` (or vim, or less) is a single command that runs
-  until you quit it, so boundaries alone would pin the light yellow for the whole session. Such an app is detected
+  until you quit it, so boundaries alone would keep the fan spinning for the whole session. Such an app is detected
   by the tty line discipline — a plain command like `sleep 4` runs with `ICANON` **on**, because zsh restores
   canonical mode before exec'ing it, while an app that reads keystrokes itself turns it off (`tcgetattr` on the
   pty primary reflects the secondary's termios). While a command runs in raw mode the light comes from output
-  activity instead: streaming = working (yellow), quiet for ≥ 2 s = your turn (green). At the prompt zle is also
+  activity instead: streaming = working (red fan), quiet for ≥ 4.5 s (`status::TUI_SILENCE`, longer than the 2 s for plain
+  commands) = your turn (green blink). claude / codex pause between tool calls, and a shorter threshold makes the light
+  flap; any output sends it straight back to the fan. At the prompt zle is also
   raw, but this is only consulted while a command is running, so that case never arises.
 - **Heuristic fallback.** Without shell integration (a shell other than zsh): terminal bell, or "had output then went
   silent for ≥ 2 s", counts as done; recent output counts as busy.
-- The single pane you are actively using still turns yellow while it works, but never lights green / orange or chimes — a terminal never
-  nags you with its own light — and only while VoiceGhostty is in front and that tab is not split. Sent to the background, that pane advances like any
-  other, since its finish is exactly what you left to wait for; coming back to the front clears green / orange. In a
-  split, every pane reports independently; panes in other tabs always advance.
+- Once seen, the pane you are looking at (in a split, the focused one) still shows the red fan while it works, but never
+  blinks or chimes — a terminal never nags you with its own light — and only while VoiceGhostty is in front. Sent to the
+  background, that pane advances like any other, since its finish is exactly what you left to wait for; back in front,
+  1 s of focus stops the blinking. In a split the other panes report independently; panes in other tabs always advance.
 - **Chime on green** (Settings → Terminal → Done chime, on by default, with a ▶ preview next to it). No audio file
   and no system sound: it is synthesized live on a cpal output stream — three partials (E6 / B6 / E7) with exponential
   decay and a 5 ms attack to avoid a click, 0.9 s long, roughly a glass tone, identical on every platform. Throttled
@@ -498,8 +514,8 @@ Source: `crates/vg-core/src/settings.rs` (`QuickButton`), `crates/vg-app/src/chr
 | Voice | Speech engine | `Auto` / `Built-in whisper` / `HTTP API` / `External command` / `Off`, each with a one-line hint (see § 2). |
 | Voice | Recognition language | `中文` / `English` / `Auto-detect`; affects speech recognition only (see § 16). |
 | Voice | Automatic punctuation | Whether dictation is punctuated; on by default, worth turning off when mostly dictating shell commands. |
-| Terminal | Done chime | Ring when a light turns green; on by default, with a ▶ preview. Takes effect in the monitor thread at once. |
-| Terminal | Background notifications | While the window is in the background, a pane turning green / orange posts a system notification ("<folder>: done / waiting for you", several in one tick are merged); on by default, with a ▶ test button. macOS uses `osascript display notification` (no dependency, no permission prompt; the notification is attributed to Script Editor), Linux uses `notify-send`. |
+| Terminal | Done chime | Ring when a light starts blinking green (done); waiting for input never rings; on by default, with a ▶ preview. Takes effect in the monitor thread at once. |
+| Terminal | Background notifications | While the window is in the background, a pane finishing / starting to wait for input posts a system notification ("<folder>: done / waiting for you", several in one tick are merged); on by default, with a ▶ test button. macOS uses `osascript display notification` (no dependency, no permission prompt; the notification is attributed to Script Editor), Linux uses `notify-send`. |
 | Terminal | Save session logs | Session history on/off, on by default, applies to panes opened from then on; a folder button opens the log directory. |
 | Terminal | Default folder | Where <kbd>⌘T</kbd> new tabs and the first pane at launch start; home by default. The folder button picks a directory, ✕ resets to home; a directory that no longer exists falls back to home. Splits ignore it and follow the original pane (see §7). |
 | Terminal | Projects folder | Where ✨ favourite projects › "New project…" creates folders (see §14); follows the default folder when unset, ✕ resets to following it. |

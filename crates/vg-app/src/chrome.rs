@@ -46,7 +46,7 @@ impl VoiceGhosttyApp {
                     .filter_map(|id| self.ws.panes.get(id))
                     .map(|p| p.session.shared.status())
                     .collect();
-                // 每个窗格一个点,空闲也画(蓝)
+                // 每个窗格一盏灯,空闲也画(绿常亮)
                 let lit = statuses;
                 let title = widgets::truncate(&self.tab_title(i), 26);
 
@@ -72,17 +72,22 @@ impl VoiceGhosttyApp {
                 let num_color = if active { p.text3 } else { alpha(p.text3, 0.8) };
                 ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, format!("{}", i + 1), crate::fonts::medium(12.0), num_color);
                 x += 16.0;
-                for s in lit.iter().take(4) {
-                    let color = widgets::status_color_of(&p, *s);
-                    let pulse = *s == SessionStatus::Busy;
-                    let a = if pulse { 0.55 + 0.45 * (ui.input(|i| i.time) as f32 * 3.0).sin().abs() } else { 1.0 };
-                    kit::dot(ui, pos2(x + 3.5, cy), 3.5, alpha(color, a), s.needs_attention());
+                // 超过 4 格时按优先级挑:黄闪 > 绿闪 > 红风扇 > 绿常亮,同级保持视觉顺序
+                let mut shown: Vec<(usize, SessionStatus)> = lit.iter().copied().enumerate().collect();
+                if shown.len() > 4 {
+                    shown.sort_by_key(|(i, s)| (std::cmp::Reverse(s.priority()), *i));
+                    shown.truncate(4);
+                    shown.sort_by_key(|(i, _)| *i);
+                }
+                let mut animating = false;
+                for (_, s) in &shown {
+                    animating |= widgets::status_light(ui, pos2(x + 3.5, cy), 3.5, &p, *s);
                     x += 9.0;
                 }
                 if !lit.is_empty() {
                     x += 4.0;
-                    if lit.contains(&SessionStatus::Busy) {
-                        ui.ctx().request_repaint_after(Duration::from_millis(60));
+                    if animating {
+                        ui.ctx().request_repaint_after(widgets::status_light_repaint(ui));
                     }
                 }
 
@@ -331,7 +336,10 @@ impl VoiceGhosttyApp {
                 self.quick_buttons_bar(ui, &p);
                 if let Some(usage) = usage {
                     ui.add_space(8.0);
-                    let idle = self.active_session().is_some_and(|s| s.shared.status() == vg_core::SessionStatus::Done);
+                    // 绿灯(闪或常亮)= claude 停下来等你回复,这时显示缓存倒计时
+                    let idle = self.active_session().is_some_and(|s| {
+                        matches!(s.shared.status(), vg_core::SessionStatus::Done | vg_core::SessionStatus::Normal)
+                    });
                     let now = vg_core::insights::time::now_ms();
                     if widgets::claude_meter(ui, &usage, idle, now).clicked() {
                         self.toggle_insights(crate::insights_panel::Tab::Sessions, true);
@@ -358,7 +366,6 @@ impl VoiceGhosttyApp {
         // 拿出来用完再放回去:闭包里还要调 &self 的方法,不能同时可变借用这个字段
         let mut renaming = self.renaming.take();
         let active_pane = self.ws.active_pane_id();
-        let t = ui.input(|i| i.time) as f32;
         let mut any_busy = false;
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
@@ -436,10 +443,7 @@ impl VoiceGhosttyApp {
                     }
                     let cy = row.center().y;
                     let color = widgets::status_color_of(&p, status);
-                    let pulse = status == SessionStatus::Busy;
-                    any_busy |= pulse;
-                    let a = if pulse { 0.55 + 0.45 * (t * 3.0).sin().abs() } else { 1.0 };
-                    kit::dot(ui, pos2(row.min.x + 18.0, cy), 3.5, alpha(color, a), status.needs_attention());
+                    any_busy |= widgets::status_light(ui, pos2(row.min.x + 18.0, cy), 3.5, &p, status);
                     let name = pane.session.display_name();
                     let label = if status == SessionStatus::Normal {
                         String::new()
@@ -480,7 +484,7 @@ impl VoiceGhosttyApp {
             }
         });
         if any_busy {
-            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            ui.ctx().request_repaint_after(widgets::status_light_repaint(ui));
         }
         self.renaming = renaming;
         if let Some((i, title)) = rename_done {

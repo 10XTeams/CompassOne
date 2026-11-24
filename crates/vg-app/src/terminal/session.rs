@@ -21,7 +21,7 @@ use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::Rgb as AnsiRgb;
 
 use vg_core::claude_usage::{ContextUsage, UsageWatcher};
-use vg_core::status::{LastCommand, Observation, ShellMarkTracker, StateFile};
+use vg_core::status::{LastCommand, Observation, ShellMarkTracker, StateFile, SEEN_AFTER};
 use vg_core::settings::HISTORY_SAVE_RANGE;
 use vg_core::{paths, shell, SessionStatus, Settings, StatusMachine, Theme};
 
@@ -101,6 +101,8 @@ struct StatusState {
     seen_output_seq: u64,
     /// shell 集成报告的最近一条命令及其退出码(喂给自然语言模式)
     last_command: Option<LastCommand>,
+    /// 从哪一刻起你一直盯着这个窗格(`neutral` 连续为真);满 [`SEEN_AFTER`] 才算看过
+    watched_since: Option<Instant>,
 }
 
 /// 状态机"安静多久算做完"
@@ -128,7 +130,8 @@ pub struct PaneShared {
     scrollback: AtomicUsize,
     /// 会话记录每隔多少个 tick 写一次盘
     history_every: AtomicU64,
-    /// UI 设置:这是你正盯着的那个窗格(窗口在前台)。忙照常亮黄,但不亮绿 / 橙、不响,不拿自己的灯烦自己
+    /// UI 设置:这是你正盯着的那个窗格(窗口在前台、它持有焦点)。盯满 [`SEEN_AFTER`] 算看过:
+    /// 忙照常转红风扇,但不闪、不响,不拿自己的灯烦自己
     pub neutral: AtomicBool,
 }
 
@@ -187,13 +190,22 @@ impl PaneShared {
             let interactive_app = self.probe.as_ref().and_then(PtyProbe::is_raw_mode) == Some(true);
             // 只在命令还在跑时才去读屏幕判断是否在提问(每 0.5 s 一次,十来行,很便宜)
             let prompt_visible = st.machine.is_command_running() && self.screen_looks_like_prompt();
-            let obs = Observation { now: Instant::now(), interactive_app, prompt_visible };
-            if self.neutral.load(Ordering::Relaxed) {
+            let now = Instant::now();
+            let obs = Observation { now, interactive_app, prompt_visible };
+            let watched = self.neutral.load(Ordering::Relaxed);
+            st.watched_since = if watched { Some(st.watched_since.unwrap_or(now)) } else { None };
+            let seen = st.watched_since.is_some_and(|t| now.duration_since(t) >= SEEN_AFTER);
+            if seen {
                 result.changed = st.machine.refresh_watched(obs, SILENCE);
             } else {
+                let old = st.machine.status;
                 let (changed, chime) = st.machine.refresh(obs, SILENCE);
-                let attention = (chime && st.machine.status.needs_attention())
-                    .then(|| (st.machine.status, self.folder_name()));
+                let new = st.machine.status;
+                // 刚切过来、还没盯满一秒的窗格照常推进,但你人已经在这儿了:不响、不发通知
+                let chime = chime && !watched;
+                // 系统通知:做完(该响的那种)或刚开始等你输入。等你输入不响,但窗口在后台时仍值得一条通知
+                let notify = !watched && (chime || (new == SessionStatus::Waiting && old != SessionStatus::Waiting));
+                let attention = notify.then(|| (new, self.folder_name()));
                 result = TickResult { changed, chime, attention };
             }
         }
@@ -632,9 +644,12 @@ mod tests {
         assert_eq!(s.shared.status(), SessionStatus::Done);
         assert!(chimed, "command end should earn the chime");
 
-        // 你盯着的窗格:绿灯不亮,回到平常
+        // 你盯着的窗格:刚切过来还在闪,盯满一秒才算看过,绿闪变常亮
         s.shared.neutral.store(true, Ordering::Relaxed);
         s.shared.tick(n);
+        assert_eq!(s.shared.status(), SessionStatus::Done);
+        std::thread::sleep(SEEN_AFTER + Duration::from_millis(50));
+        s.shared.tick(n + 1);
         assert_eq!(s.shared.status(), SessionStatus::Normal);
         let mut clip = None;
         s.pump_events(&Theme::DARK, &mut clip);

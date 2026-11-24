@@ -1,10 +1,18 @@
-//! 窗格状态灯(四态):蓝 = 平常,黄 = 忙,绿 = 做完了、轮到你,橙 = **卡住等你输入**(权限确认、y/n、密码)。
-//! 与 Swift 版 `TerminalSession.refreshStatus` 同一套规则,橙色是 Rust 版新增的。
+//! 窗格状态灯(四态,画法见 `vg-app` 的 `widgets::status_light`):
+//! - `Busy` 执行中:红色小风扇在转,不闪 —— 最常见、最不需要你管的状态,所以不抢眼;
+//! - `Done` 做完了、你还没看:绿灯慢闪;
+//! - `Normal` 看过了 / 空闲:绿灯常亮;
+//! - `Waiting` **卡住等你输入**(权限确认、y/n、密码):黄灯快闪,不响(只靠闪)。
+//!
+//! 「看过」= 窗口在前台、这个窗格持有焦点满 [`SEEN_AFTER`](由 `vg-app` 的监视 tick 判断)。
 //!
 //! - **精确模式**(见过 shell 集成的命令边界):命令开始 → 黄,命令结束 → 绿,绿灯保持到你来看或下一条命令。
 //!   例外:交互式全屏程序(claude、vim、less)对 shell 来说是一条很长的"命令",它的灯改由输出启发式决定,
 //!   否则整个会话都是黄的。
 //! - **兜底启发式**(没有 shell 集成):响铃,或"有过输出后安静 ≥ 阈值" → 绿;最近有输出 → 黄。
+//!
+//! 交互式程序安静要满 [`TUI_SILENCE`] 才算做完(比普通命令的阈值长):claude / codex 两次工具调用之间
+//! 会停一下,阈值太短灯会在红风扇和绿闪之间来回跳。一有输出立刻回到红。
 //!
 //! 提示音比灯更严格:响铃和命令结束是程序**声明**自己做完了;"输出安静了"只是推断,在 TUI 里多半是错的——
 //! claude 在两次工具调用之间停顿,看起来和做完一模一样。所以 TUI 安静下来只改灯、不响;
@@ -12,14 +20,23 @@
 
 use std::time::{Duration, Instant};
 
+/// 交互式全屏程序(claude、codex、vim…)安静多久才算做完
+pub const TUI_SILENCE: Duration = Duration::from_millis(4500);
+
+/// 窗格持有焦点(窗口在前台)满这么久才算「看过」:绿闪变常亮。快速切标签时扫过的灯不算
+pub const SEEN_AFTER: Duration = Duration::from_secs(1);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
+    /// 空闲,或做完后你已经看过(绿灯常亮)
     #[default]
     Normal,
+    /// 执行中(红色风扇)
     Busy,
+    /// 做完了、你还没看(绿灯慢闪)
     Done,
     /// 命令还在跑,但安静下来了,而且屏幕末尾像是在问你(「Do you want to…」「[y/N]」「Password:」)。
-    /// 对 claude 来说就是等你批准工具调用——比「做完了」更需要你过去
+    /// 对 claude 来说就是等你批准工具调用——比「做完了」更需要你过去(黄灯快闪)
     Waiting,
 }
 
@@ -34,7 +51,7 @@ impl SessionStatus {
         }
     }
 
-    /// 灯亮着且值得你过去看(绿或橙)
+    /// 灯在闪、值得你过去看(绿闪或黄闪)
     pub fn needs_attention(self) -> bool {
         matches!(self, SessionStatus::Done | SessionStatus::Waiting)
     }
@@ -173,7 +190,7 @@ impl StatusMachine {
         changed
     }
 
-    /// 你正盯着的那个窗格:忙照常亮黄(敲下回车就该看到它在干活),但绿 / 橙不亮、也不响——
+    /// 你正盯着的那个窗格:忙照常转红风扇(敲下回车就该看到它在干活),但不闪、也不响——
     /// 你就在这儿,不需要提醒。返回状态是否变化。
     pub fn refresh_watched(&mut self, obs: Observation, silence: Duration) -> bool {
         let old = self.status;
@@ -196,16 +213,12 @@ impl StatusMachine {
                 chimeworthy = true;
             } else if self.cmd_running {
                 if obs.interactive_app {
-                    self.advance_by_output(obs.now, silence);
+                    self.advance_by_output(obs.now, silence.max(TUI_SILENCE));
                 } else {
                     self.status = SessionStatus::Busy;
                 }
-                // 命令还在跑却安静了,屏幕末尾又像在提问:它在等你。TUI 安静本来不响,
-                // 但「看见提问」是明确的证据,值得响一声
+                // 命令还在跑却安静了,屏幕末尾又像在提问:它在等你。只靠黄灯快闪提醒,不响
                 if self.is_quiet(obs.now, silence) && obs.prompt_visible {
-                    if self.status != SessionStatus::Waiting {
-                        chimeworthy = true;
-                    }
                     self.status = SessionStatus::Waiting;
                 } else if self.status == SessionStatus::Waiting {
                     // 提示消失(你答了)或又有输出:回到忙
@@ -226,9 +239,9 @@ impl StatusMachine {
             self.advance_by_output(obs.now, silence);
             chimeworthy = self.status == SessionStatus::Done;
         }
-        let turned_on = !old.needs_attention() && self.status.needs_attention();
-        let turned_waiting = old != SessionStatus::Waiting && self.status == SessionStatus::Waiting;
-        (self.status != old, (turned_on || turned_waiting) && chimeworthy)
+        // 只有变成「做完了」才响;等你输入只闪不响
+        let turned_done = old != SessionStatus::Done && self.status == SessionStatus::Done;
+        (self.status != old, turned_done && chimeworthy)
     }
 
     /// 自上次输出已经安静了 `silence`(从没输出过也算安静)
@@ -412,17 +425,22 @@ mod tests {
         let tui = |now| Observation::new(now, true);
         m.refresh(tui(t0), SILENCE);
         assert_eq!(m.status, SessionStatus::Busy);
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3)), SILENCE), (true, false));
+        // 工具调用之间停 3 秒:还算在干活,灯不跳
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3)), SILENCE), (false, false));
+        assert_eq!(m.status, SessionStatus::Busy);
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(5)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Done);
+        // 一有输出立刻回到忙
+        m.note_output(t0 + Duration::from_secs(6));
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(6)), SILENCE), (true, false));
+        assert_eq!(m.status, SessionStatus::Busy);
         // TUI 响铃(claude 做完会响)才值得提示音
-        m.note_output(t0 + Duration::from_secs(4));
-        m.refresh(tui(t0 + Duration::from_secs(4)), SILENCE);
         m.note_bell();
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(5)), SILENCE), (true, true));
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(7)), SILENCE), (true, true));
     }
 
     #[test]
-    fn quiet_prompt_turns_waiting_with_chime_then_back_to_busy() {
+    fn quiet_prompt_turns_waiting_silently_then_back_to_busy() {
         let mut m = StatusMachine::default();
         let t0 = Instant::now();
         m.note_command_start();
@@ -430,10 +448,11 @@ mod tests {
         let tui = |now, prompt| Observation { now, interactive_app: true, prompt_visible: prompt };
         assert_eq!(m.refresh(tui(t0, true), SILENCE), (true, false)); // 刚有输出:忙,提示还不算
         assert_eq!(m.status, SessionStatus::Busy);
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3), true), SILENCE), (true, true));
+        // 安静 2 秒就认出提问(不等 TUI 的做完阈值),只闪不响
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3), true), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Waiting);
-        // 保持等待,不重复响
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(4), true), SILENCE), (false, false));
+        // 再安静下去也一直是等待,不会被当成做完
+        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(6), true), SILENCE), (false, false));
         // 你回答了,程序又开始输出
         m.note_output(t0 + Duration::from_secs(5));
         assert_eq!(m.refresh(tui(t0 + Duration::from_secs(5), false), SILENCE), (true, false));
@@ -490,7 +509,7 @@ mod tests {
         let tui = |now| Observation { now, interactive_app: true, prompt_visible: true };
         m.refresh_watched(tui(t0), SILENCE);
         assert_eq!(m.status, SessionStatus::Busy);
-        m.refresh_watched(tui(t0 + Duration::from_secs(3)), SILENCE);
+        m.refresh_watched(tui(t0 + Duration::from_secs(5)), SILENCE);
         assert_eq!(m.status, SessionStatus::Normal);
     }
 

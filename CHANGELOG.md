@@ -7,6 +7,14 @@
 
 ## [未发布]
 
+## [1.2.0] — 2026-11-24
+
+### 变更
+- 状态灯重新设计,看到闪就说明要你出手:执行中是转动的红色小风扇(不闪);做完了、还没看是绿灯慢闪,窗格获得焦点满 1 秒算看过、
+  变成常亮绿;等你输入是黄灯快闪。空闲不再是蓝色,和「看过」一样是常亮绿。分屏时持有焦点的那一格也会在看过后熄掉闪烁。
+- 等你输入不再响提示音,只靠黄灯快闪(窗口在后台时仍发系统通知)。
+- 交互式程序(claude、codex 等)要安静满 4.5 秒才转绿,工具调用之间的停顿不再让灯来回跳。
+
 ## [1.1.0] — 2026-11-24
 
 ### 新增
@@ -64,6 +72,7 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.1.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.1.0
 [1.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.0.0

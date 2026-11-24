@@ -34,8 +34,12 @@ pub struct Palette {
     pub accent: Color32,
     /// 录音
     pub rec: Color32,
+    /// 状态灯:执行中(红风扇)
     pub busy: Color32,
+    /// 状态灯:做完了 / 空闲(绿)
     pub done: Color32,
+    /// 状态灯:等你输入(黄)
+    pub waiting: Color32,
     pub warn: Color32,
     pub error: Color32,
 }
@@ -78,8 +82,9 @@ impl Palette {
                 text3: mix(fg, term, 0.58),
                 accent: Color32::from_rgb(0x5C, 0xC8, 0xFF),
                 rec: Color32::from_rgb(0xFF, 0x5A, 0x52),
-                busy: Color32::from_rgb(0xF2, 0xB5, 0x44),
+                busy: Color32::from_rgb(0xFF, 0x5F, 0x57),
                 done: Color32::from_rgb(0x3C, 0xCB, 0x7F),
+                waiting: Color32::from_rgb(0xF5, 0xC5, 0x42),
                 warn: Color32::from_rgb(0xF0, 0xA2, 0x3B),
                 error: Color32::from_rgb(0xFF, 0x6B, 0x6B),
             }
@@ -99,8 +104,9 @@ impl Palette {
                 text3: mix(fg, term, 0.60),
                 accent: Color32::from_rgb(0x0A, 0x76, 0xCC),
                 rec: Color32::from_rgb(0xE5, 0x3B, 0x33),
-                busy: Color32::from_rgb(0xC7, 0x86, 0x10),
+                busy: Color32::from_rgb(0xD9, 0x3A, 0x32),
                 done: Color32::from_rgb(0x1F, 0x9D, 0x5A),
+                waiting: Color32::from_rgb(0xC9, 0x96, 0x00),
                 warn: Color32::from_rgb(0xC2, 0x6D, 0x0A),
                 error: Color32::from_rgb(0xD1, 0x34, 0x34),
             }

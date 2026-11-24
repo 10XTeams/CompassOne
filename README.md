@@ -22,7 +22,7 @@
 
 - 🎙 **Hold Space to talk** — offline whisper recognition with live captions; text lands at the cursor. **Never auto-presses Enter** — you decide what runs.
 - 🧠 **Say what you want, get the command** — *"undo the last commit but keep the changes"* → `git reset --soft HEAD~1`, with a one-line explanation. Claude API or local Ollama.
-- 🚦 **See who's waiting on you** — a light per pane: idle / running / done / **needs your input** (Claude asking for permission, `[y/N]`). A chime when it turns green, a notification when you're away.
+- 🚦 **See who's waiting on you** — a light per pane: a spinning red fan while running, a slow green blink when done (steady once you've looked), a fast yellow blink when it **needs your input** (Claude asking for permission, `[y/N]`). A chime when it finishes, a notification when you're away.
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save. Local only, no API calls.
 - 🧩 **One-click skills, agents & plugins** — check them and they're installed into the project's `.claude/` and reloaded.
 - ⚡ **Quick buttons** — turn frequent commands into status-bar buttons; one click types them into the active pane, optionally pressing Enter. One set for the whole app.

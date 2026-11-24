@@ -28,11 +28,66 @@ pub fn truncate(s: &str, n: usize) -> String {
 
 pub fn status_color_of(p: &Palette, status: SessionStatus) -> Color32 {
     match status {
-        SessionStatus::Normal => p.accent,
+        SessionStatus::Normal | SessionStatus::Done => p.done,
         SessionStatus::Busy => p.busy,
-        SessionStatus::Done => p.done,
-        SessionStatus::Waiting => p.warn,
+        SessionStatus::Waiting => p.waiting,
     }
+}
+
+/// 绿灯慢闪(做完了、你还没看)的频率
+const DONE_BLINK_HZ: f64 = 0.8;
+/// 黄灯快闪(等你输入)的频率
+const WAITING_BLINK_HZ: f64 = 2.0;
+/// 红风扇每秒转几圈
+const FAN_RPS: f64 = 1.0;
+
+/// 画一盏状态灯,`r` 是圆点半径。返回这盏灯是否在动(调用方据此请求重绘):
+/// - 执行中:红色三叶小风扇在转 —— 形状和圆点不同,红绿色弱也分得出它和常亮的绿灯;
+/// - 做完了、还没看:绿灯慢闪,带光晕;
+/// - 看过了 / 空闲:绿灯常亮;
+/// - 等你输入:黄灯快闪,带光晕。
+pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, status: SessionStatus) -> bool {
+    use std::f64::consts::TAU;
+    let t = ui.input(|i| i.time);
+    let color = status_color_of(p, status);
+    let blink = |hz: f64| (0.25 + 0.75 * (0.5 + 0.5 * (t * TAU * hz).cos())) as f32;
+    match status {
+        SessionStatus::Busy => {
+            let radius = r + 0.8;
+            let spin = (t * TAU * FAN_RPS).rem_euclid(TAU) as f32;
+            let painter = ui.painter();
+            for k in 0..3 {
+                // 每片扇叶是一个约 65° 的扇形
+                let a0 = spin + k as f32 * std::f32::consts::TAU / 3.0;
+                let mut pts = vec![center];
+                pts.extend((0..=6).map(|j| {
+                    let a = a0 + j as f32 / 6.0 * 1.13;
+                    center + radius * egui::vec2(a.cos(), a.sin())
+                }));
+                painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+            }
+            painter.circle_filled(center, radius * 0.28, color);
+            true
+        }
+        SessionStatus::Done => {
+            crate::kit::dot(ui, center, r, style::alpha(color, blink(DONE_BLINK_HZ)), true);
+            true
+        }
+        SessionStatus::Waiting => {
+            crate::kit::dot(ui, center, r, style::alpha(color, blink(WAITING_BLINK_HZ)), true);
+            true
+        }
+        SessionStatus::Normal => {
+            crate::kit::dot(ui, center, r, color, false);
+            false
+        }
+    }
+}
+
+/// 状态灯在动时多久重绘一次:窗口在前台约 30 帧,后台降到 5 帧省电
+pub fn status_light_repaint(ui: &egui::Ui) -> std::time::Duration {
+    let focused = ui.input(|i| i.focused);
+    std::time::Duration::from_millis(if focused { 33 } else { 200 })
 }
 
 /// 当前窗格里 Claude Code 的上下文占用:进度条 + 数字。70% 起橙、90% 起红(压缩大约在 90% 发生)。
