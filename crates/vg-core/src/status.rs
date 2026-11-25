@@ -12,7 +12,11 @@
 //! - **兜底启发式**(没有 shell 集成):响铃,或"有过输出后安静 ≥ 阈值" → 绿;最近有输出 → 黄。
 //!
 //! 交互式程序安静要满 [`TUI_SILENCE`] 才算做完(比普通命令的阈值长):claude / codex 两次工具调用之间
-//! 会停一下,阈值太短灯会在红风扇和绿闪之间来回跳。一有输出立刻回到红。
+//! 会停一下,阈值太短灯会在红风扇和绿闪之间来回跳。
+//!
+//! 交互式程序要**持续**输出满 [`TUI_SUSTAIN`] 才转红:claude 干活时转圈动画一直在刷,而刚启动的那一屏、
+//! 空闲时偶尔冒出的提示 / 用量通知只是零星一下,不算在干活。你打字的回显(按键后 [`ECHO_WINDOW`] 内的输出)
+//! 也不算。没红过就不会变绿闪:刚打开 claude 什么都没做,灯保持常亮绿。
 //!
 //! 提示音比灯更严格:响铃和命令结束是程序**声明**自己做完了;"输出安静了"只是推断,在 TUI 里多半是错的——
 //! claude 在两次工具调用之间停顿,看起来和做完一模一样。所以 TUI 安静下来只改灯、不响;
@@ -25,6 +29,15 @@ pub const TUI_SILENCE: Duration = Duration::from_millis(4500);
 
 /// 窗格持有焦点(窗口在前台)满这么久才算「看过」:绿闪变常亮。快速切标签时扫过的灯不算
 pub const SEEN_AFTER: Duration = Duration::from_secs(1);
+
+/// 交互式程序的输出要连续(间隔不超过 [`BURST_GAP`])跨满这么久才算在干活(转红)
+pub const TUI_SUSTAIN: Duration = Duration::from_millis(1500);
+
+/// 两次输出间隔超过它,就算新的一阵输出
+pub const BURST_GAP: Duration = Duration::from_millis(1200);
+
+/// 按键后这么久内的输出算回显,不算程序在干活
+pub const ECHO_WINDOW: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
@@ -129,6 +142,10 @@ pub fn looks_like_prompt(last_lines: &[String]) -> bool {
 pub struct StatusMachine {
     pub status: SessionStatus,
     last_output: Option<Instant>,
+    /// 当前这一阵「非回显」输出从哪一刻开始、最近一次在哪一刻(判断交互式程序是否持续在输出)
+    burst_start: Option<Instant>,
+    burst_last: Option<Instant>,
+    last_input: Option<Instant>,
     has_activity: bool,
     bell_pending: bool,
     cmd_running: bool,
@@ -141,8 +158,21 @@ impl StatusMachine {
     // MARK: 信号
 
     pub fn note_output(&mut self, at: Instant) {
+        let echo = self.last_input.is_some_and(|i| at >= i && at.duration_since(i) <= ECHO_WINDOW);
+        if !echo {
+            let continues = self.burst_last.is_some_and(|t| at.saturating_duration_since(t) <= BURST_GAP);
+            if !continues {
+                self.burst_start = Some(at);
+            }
+            self.burst_last = Some(at);
+        }
         self.last_output = Some(at);
         self.has_activity = true;
+    }
+
+    /// 你往这个窗格敲了键(之后一小会儿的输出算回显)
+    pub fn note_input(&mut self, at: Instant) {
+        self.last_input = Some(at);
     }
 
     pub fn note_bell(&mut self) {
@@ -154,6 +184,8 @@ impl StatusMachine {
         self.cmd_running = true;
         self.integration_seen = true;
         self.has_activity = false;
+        self.burst_start = None;
+        self.burst_last = None;
     }
 
     pub fn note_command_end(&mut self) {
@@ -213,7 +245,7 @@ impl StatusMachine {
                 chimeworthy = true;
             } else if self.cmd_running {
                 if obs.interactive_app {
-                    self.advance_by_output(obs.now, silence.max(TUI_SILENCE));
+                    self.advance_tui(obs.now, silence.max(TUI_SILENCE));
                 } else {
                     self.status = SessionStatus::Busy;
                 }
@@ -247,6 +279,22 @@ impl StatusMachine {
     /// 自上次输出已经安静了 `silence`(从没输出过也算安静)
     fn is_quiet(&self, now: Instant, silence: Duration) -> bool {
         self.last_output.is_none_or(|t| now.duration_since(t) >= silence)
+    }
+
+    /// 交互式程序:持续输出满 [`TUI_SUSTAIN`] → 忙;忙过之后安静了 `silence` → 做完。
+    /// 零星的一下输出(启动画面、空闲时的提示、按键回显)不改灯
+    fn advance_tui(&mut self, now: Instant, silence: Duration) {
+        if !self.has_activity {
+            return;
+        }
+        if self.is_quiet(now, silence) {
+            if self.status == SessionStatus::Busy {
+                self.status = SessionStatus::Done;
+            }
+            self.has_activity = false;
+        } else if self.burst_start.zip(self.burst_last).is_some_and(|(s, e)| e.duration_since(s) >= TUI_SUSTAIN) {
+            self.status = SessionStatus::Busy;
+        }
     }
 
     /// 最近有输出 → 忙;有过输出然后安静了 `silence` → 做完。完全没输出过就不动
@@ -416,27 +464,85 @@ mod tests {
         assert_eq!(m.status, SessionStatus::Done);
     }
 
+    /// 模拟交互式程序在 `[from, to]` 秒之间每 0.5 秒输出一次(claude 干活时转圈动画就是这样一直刷)
+    fn work(m: &mut StatusMachine, t0: Instant, from: f32, to: f32) {
+        let mut t = from;
+        while t <= to + 1e-3 {
+            m.note_output(t0 + Duration::from_secs_f32(t));
+            t += 0.5;
+        }
+    }
+
+    fn at(t0: Instant, secs: f32) -> Instant {
+        t0 + Duration::from_secs_f32(secs)
+    }
+
     #[test]
     fn tui_going_quiet_lights_green_without_chime() {
         let mut m = StatusMachine::default();
         let t0 = Instant::now();
         m.note_command_start();
-        m.note_output(t0);
         let tui = |now| Observation::new(now, true);
-        m.refresh(tui(t0), SILENCE);
+        work(&mut m, t0, 0.0, 2.0);
+        assert_eq!(m.refresh(tui(at(t0, 2.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
         // 工具调用之间停 3 秒:还算在干活,灯不跳
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3)), SILENCE), (false, false));
+        assert_eq!(m.refresh(tui(at(t0, 5.0)), SILENCE), (false, false));
         assert_eq!(m.status, SessionStatus::Busy);
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(5)), SILENCE), (true, false));
+        assert_eq!(m.refresh(tui(at(t0, 7.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Done);
-        // 一有输出立刻回到忙
-        m.note_output(t0 + Duration::from_secs(6));
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(6)), SILENCE), (true, false));
+        // 零星一下输出(空闲时的提示)不改灯
+        m.note_output(at(t0, 8.0));
+        assert_eq!(m.refresh(tui(at(t0, 8.0)), SILENCE), (false, false));
+        assert_eq!(m.status, SessionStatus::Done);
+        // 又持续输出:回到忙
+        work(&mut m, t0, 10.0, 12.0);
+        assert_eq!(m.refresh(tui(at(t0, 12.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
         // TUI 响铃(claude 做完会响)才值得提示音
         m.note_bell();
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(7)), SILENCE), (true, true));
+        assert_eq!(m.refresh(tui(at(t0, 12.5)), SILENCE), (true, true));
+    }
+
+    #[test]
+    fn tui_startup_and_idle_redraws_stay_calm() {
+        let mut m = StatusMachine::default();
+        let t0 = Instant::now();
+        m.note_command_start();
+        let tui = |now| Observation::new(now, true);
+        // 刚启动 claude:半秒内画完欢迎屏,之后安静 —— 不转红,也不变绿闪
+        work(&mut m, t0, 0.0, 0.5);
+        assert_eq!(m.refresh(tui(at(t0, 0.5)), SILENCE), (false, false));
+        assert_eq!(m.refresh(tui(at(t0, 6.0)), SILENCE), (false, false));
+        assert_eq!(m.status, SessionStatus::Normal);
+        // 空闲时隔几秒冒一条提示 / 用量通知
+        for s in [10.0, 18.0, 26.0] {
+            m.note_output(at(t0, s));
+            m.refresh(tui(at(t0, s)), SILENCE);
+            m.refresh(tui(at(t0, s + 5.0)), SILENCE);
+            assert_eq!(m.status, SessionStatus::Normal);
+        }
+    }
+
+    #[test]
+    fn typing_echo_is_not_work() {
+        let mut m = StatusMachine::default();
+        let t0 = Instant::now();
+        m.note_command_start();
+        let tui = |now| Observation::new(now, true);
+        // 在 claude 输入框里连续打字 3 秒:每次输出都紧跟着按键
+        let mut t = 0.0;
+        while t <= 3.0 {
+            m.note_input(at(t0, t));
+            m.note_output(at(t0, t + 0.05));
+            m.refresh(tui(at(t0, t + 0.1)), SILENCE);
+            assert_eq!(m.status, SessionStatus::Normal, "typing at {t}s lit the light");
+            t += 0.25;
+        }
+        // 回车后 claude 开始干活,输出不再紧跟按键
+        work(&mut m, t0, 4.0, 6.0);
+        m.refresh(tui(at(t0, 6.0)), SILENCE);
+        assert_eq!(m.status, SessionStatus::Busy);
     }
 
     #[test]
@@ -444,18 +550,18 @@ mod tests {
         let mut m = StatusMachine::default();
         let t0 = Instant::now();
         m.note_command_start();
-        m.note_output(t0);
         let tui = |now, prompt| Observation { now, interactive_app: true, prompt_visible: prompt };
-        assert_eq!(m.refresh(tui(t0, true), SILENCE), (true, false)); // 刚有输出:忙,提示还不算
+        work(&mut m, t0, 0.0, 2.0);
+        assert_eq!(m.refresh(tui(at(t0, 2.0), true), SILENCE), (true, false)); // 刚有输出:忙,提示还不算
         assert_eq!(m.status, SessionStatus::Busy);
         // 安静 2 秒就认出提问(不等 TUI 的做完阈值),只闪不响
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(3), true), SILENCE), (true, false));
+        assert_eq!(m.refresh(tui(at(t0, 5.0), true), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Waiting);
         // 再安静下去也一直是等待,不会被当成做完
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(6), true), SILENCE), (false, false));
+        assert_eq!(m.refresh(tui(at(t0, 8.0), true), SILENCE), (false, false));
         // 你回答了,程序又开始输出
-        m.note_output(t0 + Duration::from_secs(5));
-        assert_eq!(m.refresh(tui(t0 + Duration::from_secs(5), false), SILENCE), (true, false));
+        m.note_output(at(t0, 8.5));
+        assert_eq!(m.refresh(tui(at(t0, 8.5), false), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
         // 普通命令(非 raw)安静 + 提示 → 同样等待
         let mut m2 = StatusMachine::default();
@@ -503,13 +609,13 @@ mod tests {
         assert_eq!(m.status, SessionStatus::Normal);
         // 做完的那一下已经被你看到了:之后切走也不会补亮绿灯
         assert_eq!(m.refresh(obs(t0), SILENCE), (false, false));
-        // TUI:有输出 → 黄,安静 → 回到平常;在提问也不亮橙
+        // TUI:持续输出 → 忙,安静 → 回到平常;在提问也不亮黄
         m.note_command_start();
-        m.note_output(t0);
         let tui = |now| Observation { now, interactive_app: true, prompt_visible: true };
-        m.refresh_watched(tui(t0), SILENCE);
+        work(&mut m, t0, 0.0, 2.0);
+        m.refresh_watched(tui(at(t0, 2.0)), SILENCE);
         assert_eq!(m.status, SessionStatus::Busy);
-        m.refresh_watched(tui(t0 + Duration::from_secs(5)), SILENCE);
+        m.refresh_watched(tui(at(t0, 7.0)), SILENCE);
         assert_eq!(m.status, SessionStatus::Normal);
     }
 

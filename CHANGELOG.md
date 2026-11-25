@@ -7,6 +7,12 @@
 
 ## [未发布]
 
+## [1.2.1] — 2026-11-24
+
+### 修复
+- 刚打开 claude 什么都没做,状态灯却先转红风扇、再变绿闪;空闲时 claude 偶尔刷出的提示 / 用量通知也会让灯红一阵。
+  现在交互式程序要持续输出满 1.5 秒才算在干活,打字回显不算,没忙过就不会变绿闪。
+
 ## [1.2.0] — 2026-11-24
 
 ### 变更
@@ -72,7 +78,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.2.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.1
 [1.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.1.0
 [1.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.0.0

@@ -33,6 +33,8 @@ pub struct Signals {
     epoch: Instant,
     last_output_ms: AtomicU64,
     output_seq: AtomicU64,
+    /// 最近一次往 PTY 写按键 / 文本的时刻(epoch 起的毫秒,+1 以便 0 表示从没写过)
+    last_input_ms: AtomicU64,
     bell: AtomicBool,
 }
 
@@ -42,6 +44,7 @@ impl Signals {
             epoch: Instant::now(),
             last_output_ms: AtomicU64::new(0),
             output_seq: AtomicU64::new(0),
+            last_input_ms: AtomicU64::new(0),
             bell: AtomicBool::new(false),
         }
     }
@@ -50,6 +53,11 @@ impl Signals {
         let ms = self.epoch.elapsed().as_millis() as u64;
         self.last_output_ms.store(ms, Ordering::Relaxed);
         self.output_seq.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn note_input(&self) {
+        let ms = self.epoch.elapsed().as_millis() as u64;
+        self.last_input_ms.store(ms + 1, Ordering::Relaxed);
     }
 }
 
@@ -177,6 +185,11 @@ impl PaneShared {
             if let Some(file) = file {
                 st.marks.apply(file.mark, &mut st.machine);
                 LastCommand::absorb(&mut st.last_command, &file);
+            }
+            // 先记按键再记输出:同一个 tick 里的回显要能认出来
+            let input_ms = self.signals.last_input_ms.load(Ordering::Relaxed);
+            if input_ms > 0 {
+                st.machine.note_input(self.signals.epoch + Duration::from_millis(input_ms - 1));
             }
             let seq = self.signals.output_seq.load(Ordering::Relaxed);
             if seq != st.seen_output_seq {
@@ -352,6 +365,7 @@ impl TerminalSession {
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        self.shared.signals.note_input();
         let _ = self.sender.send(Msg::Input(bytes.into()));
     }
 

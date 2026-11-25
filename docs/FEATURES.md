@@ -227,9 +227,13 @@ green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when
   by the tty line discipline — a plain command like `sleep 4` runs with `ICANON` **on**, because zsh restores
   canonical mode before exec'ing it, while an app that reads keystrokes itself turns it off (`tcgetattr` on the
   pty primary reflects the secondary's termios). While a command runs in raw mode the light comes from output
-  activity instead: streaming = working (red fan), quiet for ≥ 4.5 s (`status::TUI_SILENCE`, longer than the 2 s for plain
-  commands) = your turn (green blink). claude / codex pause between tool calls, and a shorter threshold makes the light
-  flap; any output sends it straight back to the fan. At the prompt zle is also
+  activity instead: *sustained* output for 1.5 s (`status::TUI_SUSTAIN`; gaps up to 1.2 s still count as one burst) =
+  working (red fan); after working, quiet for ≥ 4.5 s (`status::TUI_SILENCE`, longer than the 2 s for plain commands) =
+  your turn (green blink). claude's spinner redraws constantly while it works, whereas its startup screen and the
+  occasional idle tip / usage notice are one-off bursts that leave the light alone — so a freshly started claude is
+  steady green, not red-then-blinking. Output within 0.5 s of a keystroke is echo (`status::ECHO_WINDOW`), so typing in
+  the input box doesn't light the fan either. claude / codex pause between tool calls, and a shorter threshold makes
+  the light flap. At the prompt zle is also
   raw, but this is only consulted while a command is running, so that case never arises.
 - **Heuristic fallback.** Without shell integration (a shell other than zsh): terminal bell, or "had output then went
   silent for ≥ 2 s", counts as done; recent output counts as busy.
