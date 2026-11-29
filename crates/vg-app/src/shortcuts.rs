@@ -184,6 +184,7 @@ pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<(&'stati
                 (tab_n.into(), "跳到第 N 个标签页"),
                 row(LastTab, "最后一个标签页"),
                 ("双击标签".into(), "改名"),
+                ("右键标签".into(), "改名 / 关闭"),
             ],
         ),
         (
@@ -223,6 +224,7 @@ pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<(&'stati
                 row(SelectAll, "全选"),
                 row(Sidebar, "窗格列表侧边栏(所有标签页 / 分屏的状态)"),
                 row(Loader, "加载器(技能 / Agent / 插件 / MCP)"),
+                ("右键快捷按钮".into(), "编辑快捷按钮"),
                 row(Insights, "用量洞察(Token、折合费用、省钱建议)"),
                 row(Settings, "设置"),
                 row(Help, "快捷键帮助"),

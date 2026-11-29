@@ -28,6 +28,10 @@ pub struct PanelOutput {
     pub reloads: Vec<&'static str>,
     /// 折叠状态变了,需要保存设置
     pub collapsed_changed: bool,
+    /// 空状态里点「添加文件夹…」选中的文件夹,App 加进设置后重新扫描
+    pub add_folders: Vec<PathBuf>,
+    /// 空状态里点了「去设置」
+    pub open_settings: bool,
 }
 
 impl LoaderPanel {
@@ -128,6 +132,21 @@ impl LoaderPanel {
         if groups.is_empty() {
             kit::card(ui, |ui| {
                 ui.label(RichText::new(empty_message(state.scans.is_empty(), tab)).color(p.text2));
+                ui.horizontal(|ui| {
+                    if kit::button(ui, "添加文件夹…", kit::Kind::Primary, true).clicked() {
+                        let start = dirs.last().cloned().unwrap_or_else(vg_core::paths::home_dir);
+                        if let Some(picked) = rfd::FileDialog::new()
+                            .set_title("选择要加载的文件夹 —— 其中的插件、技能、Agent、MCP 会自动识别(可多选)")
+                            .set_directory(start)
+                            .pick_folders()
+                        {
+                            out.add_folders = picked.into_iter().filter(|p| !dirs.contains(p)).collect();
+                        }
+                    }
+                    if !state.scans.is_empty() && kit::button(ui, "管理文件夹…", kit::Kind::Secondary, true).clicked() {
+                        out.open_settings = true;
+                    }
+                });
             });
         } else {
             egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
@@ -289,7 +308,7 @@ fn groups(state: &LoaderState, tab: Kind) -> Vec<Group> {
 /// 每一类靠不同的标记识别,笼统一句"这里没有"会让人猜不出自己的文件夹缺了哪个
 fn empty_message(no_folders: bool, tab: Kind) -> &'static str {
     if no_folders {
-        return "还没有添加文件夹。去设置里添加,里面的技能、Agent、插件、MCP 服务器会被自动识别。";
+        return "还没有添加文件夹。添加之后,里面的技能、Agent、插件、MCP 服务器会被自动识别;之后可在「设置 › 加载器」里管理。";
     }
     match tab {
         Kind::Skill => "已添加的文件夹里没有识别到技能。技能是带 SKILL.md 的文件夹,可以在添加的文件夹本层,也可以在它的 skills/ 下 —— 插件文件夹不在这里扫描,它带的技能随插件一起加载。",

@@ -131,8 +131,12 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     // 外层状态栏按钮之间只留 2px,这里的标签、进度条、数字要拉开,不然挤成一团
     ui.spacing_mut().item_spacing.x = 6.0;
 
-    // right_to_left 布局:先加的在右边
-    let mut r = match left {
+    // right_to_left 布局:先加的在右边。最右一个小箭头:暗示这里点得开
+    let (chev, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
+    crate::icons::paint(ui.painter(), chev, 10.0, crate::icons::Icon::ChevronRight, style::alpha(p.text3, 0.8));
+    let chev = ui.interact(chev, ui.id().with("claude-meter-chev"), egui::Sense::hover());
+    let mut r: Option<egui::Response> = Some(chev);
+    r = match left {
         Some(left) => {
             let (text, c) = if left <= 0 {
                 ("已过期".to_string(), p.warn)
@@ -143,11 +147,11 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
             };
             // 倒计时每秒走一次
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000 - (now_ms.rem_euclid(1000)) as u64));
-            let r = ui.label(RichText::new(text).font(egui::FontId::monospace(11.0)).color(c));
+            let t = ui.label(RichText::new(text).font(egui::FontId::monospace(11.0)).color(c));
             ui.add_space(6.0);
-            Some(r)
+            r.map(|r| r.union(t))
         }
-        None => None,
+        None => r,
     };
     let text_color = if fraction >= 0.7 { color } else { p.text2 };
     let pct = ui.label(RichText::new(format!("{}%", usage.percent())).font(crate::fonts::medium(11.5)).color(text_color));

@@ -238,10 +238,12 @@ impl InsightsPanel {
     /// 两级多选:厂家 → 模型。不选即全部;勾厂家等于勾它名下全部模型
     fn model_picker(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
         let label = model_filter_label(&self.models, view);
-        let resp = ui.add(egui::Button::new(RichText::new(format!("{label}  ▾")).color(p.text)).min_size(vec2(150.0, 0.0)));
-        egui::Popup::from_toggle_button_response(&resp)
+        // 和旁边两个筛选用同一种下拉框;多选,所以点里面的勾选框不关
+        egui::ComboBox::from_id_salt("insights-models")
+            .selected_text(label)
+            .width(150.0)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
+            .show_ui(ui, |ui| {
                 ui.set_min_width(240.0);
                 let groups = view.vendor_models(self.agent);
                 if groups.is_empty() {

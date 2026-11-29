@@ -14,28 +14,31 @@ use crate::kit;
 use crate::style::{self, palette};
 use crate::widgets;
 
+/// 设置窗的宽度上限;窗口窄时跟着变窄,不会被裁掉
 const WIDTH: f32 = 470.0;
 
-/// 设置窗口的页签
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-enum Tab {
+/// 设置窗口的页签。新用户最先要调的是语音,所以它排第一、也是默认页
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum Tab {
     #[default]
-    Terminal,
-    Appearance,
     Voice,
     Llm,
+    Terminal,
+    Appearance,
+    Loader,
     Data,
 }
 
 impl Tab {
-    const ALL: [Tab; 5] = [Tab::Terminal, Tab::Appearance, Tab::Voice, Tab::Llm, Tab::Data];
+    pub(crate) const ALL: [Tab; 6] = [Tab::Voice, Tab::Llm, Tab::Terminal, Tab::Appearance, Tab::Loader, Tab::Data];
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Terminal => "终端",
-            Tab::Appearance => "外观",
             Tab::Voice => "语音",
             Tab::Llm => "自然语言",
+            Tab::Terminal => "终端",
+            Tab::Appearance => "外观",
+            Tab::Loader => "加载器",
             Tab::Data => "数据",
         }
     }
@@ -43,9 +46,9 @@ impl Tab {
 
 const TAB_ID: &str = "settings-tab";
 
-/// 直接切到第 `index` 个页签(状态栏快捷按钮「编辑」、截图测试)
-pub(crate) fn select_tab(ctx: &egui::Context, index: usize) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_ID), Tab::ALL[index]));
+/// 直接切到某个页签(状态栏快捷按钮「编辑」、语音胶囊「去设置」、加载器空状态、截图测试)
+pub(crate) fn select_tab(ctx: &egui::Context, tab: Tab) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_ID), tab));
 }
 
 impl VoiceGhosttyApp {
@@ -53,8 +56,12 @@ impl VoiceGhosttyApp {
         let p = palette(ctx);
         let mut changed = false;
         let mut close = false;
+        let screen = ctx.content_rect();
+        let width = WIDTH.min(screen.width() - 48.0).max(280.0);
+        // 矮窗口里页脚(配置文件说明、版本号)挪进滚动区,别一直占着地方
+        let roomy = screen.height() >= 560.0;
         kit::window("设置").anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_width(WIDTH);
+            ui.set_width(width);
             close = kit::window_header(ui, "设置", Some("改动立即生效"));
 
             // 当前页签记在 egui 的临时存储里:关掉再开还在原来那页,重启回到第一页
@@ -71,39 +78,25 @@ impl VoiceGhosttyApp {
             ui.add_space(8.0);
 
             // 各页用同一个高度,切换时窗口不跳;每页各记各的滚动位置
-            let height = (ctx.content_rect().height() - 230.0).clamp(160.0, 520.0);
+            let reserve = if roomy { 230.0 } else { 150.0 };
+            let height = (screen.height() - reserve).clamp(120.0, 520.0);
             egui::ScrollArea::vertical().id_salt(tab.label()).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_width(WIDTH);
+                ui.set_width(width);
                 changed |= match tab {
                     Tab::Terminal => self.terminal_tab(ui),
                     Tab::Appearance => self.appearance_tab(ui),
                     Tab::Voice => self.voice_tab(ui),
                     Tab::Llm => self.llm_tab(ui),
+                    Tab::Loader => self.loader_tab(ui),
                     Tab::Data => self.data_tab(ui),
                 };
-            });
-
-            ui.add_space(8.0);
-            let path = vg_core::paths::config_file();
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.label(RichText::new("麦克风、热词、按住时长、配色覆盖等其余选项写在").font(style::small()).color(p.text3));
-                let link = ui.add(
-                    egui::Label::new(RichText::new(vg_core::loader::tilde(&path)).font(style::small()).color(p.accent))
-                        .sense(Sense::click()),
-                );
-                if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("在文件管理器里显示").clicked() {
-                    if let Some(dir) = path.parent() {
-                        widgets::open_in_file_manager(dir);
-                    }
+                if !roomy {
+                    settings_footer(ui, &p);
                 }
             });
-            // 版本 + 提交号:一眼确认跑的是哪个构建(市场版本跨构建不变,单看它分不出新旧)
-            ui.add_space(6.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(format!("VoiceGhostty {}", crate::version::label())).font(style::small()).color(p.text3))
-                    .on_hover_text(crate::version::detail());
-            });
+            if roomy {
+                settings_footer(ui, &p);
+            }
         });
         if close {
             self.show_settings = false;
@@ -117,12 +110,12 @@ impl VoiceGhosttyApp {
         }
     }
 
-    /// 「终端」页:提示音、通知、会话记录、目录、历史行数,以及加载文件夹
+    /// 「终端」页:提示音、通知、会话记录、目录、历史行数,以及快捷按钮
     fn terminal_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut changed = false;
         kit::card(ui, |ui| {
-            kit::setting_row(ui, "完成提示音", Some("命令跑完、等你处理时响一声"), |ui| {
+            kit::setting_row(ui, "完成提示音", Some("命令跑完时响一声;等你输入时不响,只闪黄灯"), |ui| {
                 if toggle(ui, &mut self.settings.done_sound).changed() {
                     self.monitor.chime_enabled.store(self.settings.done_sound, Ordering::Relaxed);
                     changed = true;
@@ -174,7 +167,7 @@ impl VoiceGhosttyApp {
                 }
             });
             kit::hairline(ui);
-            kit::setting_row(ui, "项目目录", Some("✨ 常用项目里「新建项目」在这里建文件夹;没设就用默认文件夹"), |ui| {
+            kit::setting_row(ui, "项目目录", Some("状态栏「常用项目」里的「新建项目」在这里建文件夹;没设就用默认文件夹"), |ui| {
                 let current = self.settings.projects_dir.clone();
                 let shown = current
                     .as_deref()
@@ -220,12 +213,13 @@ impl VoiceGhosttyApp {
             changed = true;
         }
 
-        ui.add_space(10.0);
-        kit::section(ui, "加载文件夹");
-        if self.library_section(ui) {
-            changed = true;
-        }
         changed
+    }
+
+    /// 「加载器」页:加载器从哪些文件夹识别技能、Agent、插件、MCP
+    fn loader_tab(&mut self, ui: &mut egui::Ui) -> bool {
+        kit::section(ui, "加载文件夹");
+        self.library_section(ui)
     }
 
     /// 「数据」页:运行数据存在哪、多久写一次,以及用量洞察
@@ -347,7 +341,13 @@ impl VoiceGhosttyApp {
                 }
             });
             kit::hairline(ui);
-            kit::setting_row(ui, "字号", Some("⌘+ / ⌘- 临时缩放,⌘0 回到这里的字号"), |ui| {
+            let font_hint = format!(
+                "{} / {} 临时缩放,{} 回到这里的字号",
+                crate::shortcuts::Action::FontBigger.label(),
+                crate::shortcuts::Action::FontSmaller.label(),
+                crate::shortcuts::Action::FontReset.label()
+            );
+            kit::setting_row(ui, "字号", Some(&font_hint), |ui| {
                 let mut size = self.config.font_size;
                 let drag = egui::DragValue::new(&mut size).range(FONT_SIZE_RANGE).speed(0.2).fixed_decimals(0).suffix(" pt");
                 if ui.add_sized(vec2(96.0, 24.0), drag).changed() {
@@ -474,6 +474,37 @@ impl VoiceGhosttyApp {
                         }
                     }
                 });
+            });
+            kit::hairline(ui);
+            kit::setting_row(ui, "麦克风", Some("接了外置声卡、耳机时在这里选;列表每次打开时重新读取"), |ui| {
+                let current = self.config.voice.device.clone();
+                let shown = if current.is_empty() { "系统默认".to_string() } else { current.clone() };
+                let devices_id = egui::Id::new("settings-input-devices");
+                let combo = egui::ComboBox::from_id_salt("voice-device").width(150.0).truncate().selected_text(shown).show_ui(ui, |ui| {
+                    // 设备列表读一次要几十毫秒:只在下拉框打开时读,存进临时存储
+                    let devices = ui.data_mut(|d| d.get_temp::<Vec<String>>(devices_id)).unwrap_or_else(|| {
+                        let list = vg_voice::input_devices();
+                        ui.data_mut(|d| d.insert_temp(devices_id, list.clone()));
+                        list
+                    });
+                    if ui.selectable_label(current.is_empty(), "系统默认").clicked() {
+                        self.settings.voice_device = Some(String::new());
+                        changed = true;
+                    }
+                    if devices.is_empty() {
+                        ui.label(RichText::new("没找到输入设备:检查麦克风权限").font(style::small()).color(p.warn));
+                    }
+                    for name in devices {
+                        if ui.selectable_label(current == name, &name).clicked() {
+                            self.settings.voice_device = Some(name.clone());
+                            changed = true;
+                        }
+                    }
+                });
+                if combo.inner.is_none() {
+                    // 下拉框关着:下次打开重新读,插拔的设备才会出现
+                    ui.data_mut(|d| d.remove::<Vec<String>>(devices_id));
+                }
             });
             kit::hairline(ui);
             kit::setting_row(ui, "全局热键", Some("窗口在后台也能按住说话;在配置文件里写 voice-global-hotkey,如 ctrl+alt+space"), |ui| {
@@ -614,7 +645,7 @@ impl VoiceGhosttyApp {
                     if ui.add_sized(vec2(content_w, 24.0), edit).changed() {
                         changed = true;
                     }
-                    if ui.checkbox(&mut b.run, "回车").on_hover_text("输入后直接回车执行").changed() {
+                    if kit::checkbox(ui, &mut b.run, "回车").on_hover_text("输入后直接回车执行").changed() {
                         changed = true;
                     }
                     if i > 0 {
@@ -850,6 +881,30 @@ fn text_field(ui: &mut egui::Ui, key: &str, value: &str, placeholder: &str, pass
 /// 文本框清空 = 不在界面里设,回到配置文件 / 默认值
 fn non_empty(v: String) -> Option<String> {
     (!v.is_empty()).then_some(v)
+}
+
+/// 设置窗页脚:其余选项写在哪个配置文件,以及版本号
+fn settings_footer(ui: &mut egui::Ui, p: &style::Palette) {
+    ui.add_space(8.0);
+    let path = vg_core::paths::config_file();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.label(RichText::new("热词、按住时长、配色覆盖等其余选项写在").font(style::small()).color(p.text3));
+        let link = ui.add(
+            egui::Label::new(RichText::new(vg_core::loader::tilde(&path)).font(style::small()).color(p.accent)).sense(Sense::click()),
+        );
+        if link.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("在文件管理器里显示").clicked() {
+            if let Some(dir) = path.parent() {
+                widgets::open_in_file_manager(dir);
+            }
+        }
+    });
+    // 版本 + 提交号:一眼确认跑的是哪个构建(市场版本跨构建不变,单看它分不出新旧)
+    ui.add_space(6.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.label(RichText::new(format!("VoiceGhostty {}", crate::version::label())).font(style::small()).color(p.text3))
+            .on_hover_text(crate::version::detail());
+    });
 }
 
 /// 一行「名称 + 路径 + 打开文件夹」

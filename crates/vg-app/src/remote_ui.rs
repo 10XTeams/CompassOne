@@ -21,7 +21,7 @@ impl VoiceGhosttyApp {
         self.remote.apply(s.remote_enabled, &s.remote_token, s.remote_port);
     }
 
-    /// 每帧:刷新交给服务线程的窗格列表,处理手机上点的「在 Mac 上切过去」
+    /// 每帧:刷新交给服务线程的窗格列表,处理手机上点的「在电脑上切过去」
     pub(super) fn pump_remote(&mut self) {
         if self.remote.server.is_none() {
             return;
@@ -55,7 +55,7 @@ impl VoiceGhosttyApp {
                 open = false;
             }
             kit::card(ui, |ui| {
-                kit::setting_row(ui, "允许局域网内的设备向终端发送命令", Some("拿到链接的人可以在这台 Mac 的终端里执行任何命令"), |ui| {
+                kit::setting_row(ui, "允许局域网内的设备向终端发送命令", Some("拿到链接的人可以在这台电脑的终端里执行任何命令"), |ui| {
                     if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
                         changed = true;
                     }
@@ -78,10 +78,10 @@ impl VoiceGhosttyApp {
 
             ui.add_space(8.0);
             for note in [
-                "手机和 Mac 要连同一个 Wi-Fi;路由器开了「AP 隔离」会连不上。",
+                "手机和这台电脑要连同一个 Wi-Fi;路由器开了「AP 隔离」会连不上。",
                 "首次开启时 macOS 可能询问是否允许传入连接,选「允许」。",
                 "链接走明文 HTTP,同一网络里的人能截获链接和终端内容:不要在公司或公共 Wi-Fi 上开启。",
-                "链接等同于这台 Mac 终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。",
+                "链接等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。",
             ] {
                 ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
             }

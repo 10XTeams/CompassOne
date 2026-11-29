@@ -155,11 +155,11 @@ textarea:focus{border-color:var(--accent)}
     if (cur) {
       var b = document.createElement("b"); b.textContent = cur.label; st.appendChild(b);
       var info = document.createElement("span");
-      info.textContent = cur.active ? "· Mac 上正看着这个窗格" : "";
+      info.textContent = cur.active ? "· 电脑上正看着这个窗格" : "";
       st.appendChild(info);
       if (!cur.active) {
         var f = document.createElement("button");
-        f.className = "focus"; f.type = "button"; f.textContent = "在 Mac 上切过去";
+        f.className = "focus"; f.type = "button"; f.textContent = "在电脑上切过去";
         f.onclick = function () { command({ type: "focus", pane: cur.id }); };
         st.appendChild(f);
       }
@@ -208,10 +208,10 @@ textarea:focus{border-color:var(--accent)}
     }).catch(function (e) {
       if (e && e.forbidden) {
         setConn(false, "未授权");
-        banner("链接无效或已作废,请在 Mac 上打开「手机输入」重新扫码。");
+        banner("链接无效或已作废,请在电脑上打开「手机输入」重新扫码。");
       } else {
         setConn(false, "连不上");
-        banner("连不上 Mac:确认手机和 Mac 在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。");
+        banner("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。");
       }
     }).then(function () {
       polling = false;
@@ -253,7 +253,7 @@ textarea:focus{border-color:var(--accent)}
     }
   });
 
-  if (!token) { setConn(false, "未授权"); banner("请在 Mac 上打开「手机输入」扫码进入。"); }
+  if (!token) { setConn(false, "未授权"); banner("请在电脑上打开「手机输入」扫码进入。"); }
   else poll(true);
 })();
 </script>

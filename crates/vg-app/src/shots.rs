@@ -78,13 +78,21 @@ fn shots() {
     h.state_mut().show_settings = true;
     settle(&mut h, Duration::from_millis(400));
     save(&mut h, &dir, "03-settings");
-    for (i, name) in [(1, "03b-settings-appearance"), (2, "03c-settings-voice"), (3, "03d-settings-llm"), (4, "03e-settings-data")] {
-        crate::settings_ui::select_tab(&h.ctx, i);
+    use crate::settings_ui::Tab;
+    for (tab, name) in [
+        (Tab::Terminal, "03a-settings-terminal"),
+        (Tab::Appearance, "03b-settings-appearance"),
+        (Tab::Voice, "03c-settings-voice"),
+        (Tab::Llm, "03d-settings-llm"),
+        (Tab::Loader, "03d2-settings-loader"),
+        (Tab::Data, "03e-settings-data"),
+    ] {
+        crate::settings_ui::select_tab(&h.ctx, tab);
         settle(&mut h, Duration::from_millis(200));
         save(&mut h, &dir, name);
     }
     // 选了 HTTP 引擎时多出的接口设置
-    crate::settings_ui::select_tab(&h.ctx, 2);
+    crate::settings_ui::select_tab(&h.ctx, Tab::Voice);
     let ctx = h.ctx.clone();
     h.state_mut().settings.voice_engine = Some("http".into());
     h.state_mut().reload_config(&ctx);
@@ -92,7 +100,7 @@ fn shots() {
     save(&mut h, &dir, "03c2-settings-voice-http");
     h.state_mut().settings.voice_engine = None;
     h.state_mut().reload_config(&ctx);
-    crate::settings_ui::select_tab(&h.ctx, 0);
+    crate::settings_ui::select_tab(&h.ctx, Tab::Voice);
     h.state_mut().show_settings = false;
 
     h.state_mut().toggle_loader();
@@ -211,7 +219,7 @@ fn quick_buttons_shots() {
     settle(&mut h, Duration::from_secs(2));
     save(&mut h, &dir, "10-quick-buttons");
     h.state_mut().show_settings = true;
-    crate::settings_ui::select_tab(&h.ctx, 0);
+    crate::settings_ui::select_tab(&h.ctx, crate::settings_ui::Tab::Terminal);
     settle(&mut h, Duration::from_millis(400));
     save(&mut h, &dir, "10b-quick-buttons-settings");
     drop(h);
@@ -521,4 +529,57 @@ fn remote_shots() {
     save(&mut h, &dir, "11-remote");
     drop(h);
     vg_voice::shutdown();
+}
+
+/// 界面审查(backlog/ui-audit.md):小窗口 + 长报错时主界面和各浮窗是否重叠、被裁
+#[test]
+#[ignore]
+fn small_window_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    for size in [[640.0, 420.0], [820.0, 520.0]] {
+        let tag = format!("{}x{}", size[0], size[1]);
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .build_eframe(|cc| {
+                let mut app = VoiceGhosttyApp::new(cc);
+                app.settings.save_history = false;
+                app.settings.quick_buttons = quick_buttons();
+                app
+            });
+        settle(&mut h, Duration::from_secs(2));
+        h.state_mut().set_status(
+            "识别失败:no microphone found (check the input device and microphone permission) —— 这是一条很长很长的报错,用来看会不会盖住按钮",
+            true,
+        );
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("20-{tag}-status"));
+        h.state_mut().preview_voice = Some(VoiceUi::Unconfigured("no engine".into()));
+        settle(&mut h, Duration::from_millis(200));
+        save(&mut h, &dir, &format!("20b-{tag}-unconfigured"));
+        h.state_mut().preview_voice = None;
+
+        use crate::settings_ui::Tab;
+        h.state_mut().show_settings = true;
+        for tab in Tab::ALL {
+            crate::settings_ui::select_tab(&h.ctx, tab);
+            settle(&mut h, Duration::from_millis(250));
+            save(&mut h, &dir, &format!("21-{tag}-settings-{tab:?}"));
+        }
+        h.state_mut().show_settings = false;
+        h.state_mut().show_help = true;
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("22-{tag}-help"));
+        h.state_mut().show_help = false;
+        h.state_mut().toggle_loader();
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("23-{tag}-loader"));
+        h.state_mut().show_loader = false;
+        drop(h);
+    }
 }

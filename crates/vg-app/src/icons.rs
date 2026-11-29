@@ -13,7 +13,6 @@ pub enum Icon {
     Gear,
     Keyboard,
     Blocks,
-    Sparkle,
     Search,
     ChevronUp,
     ChevronDown,
@@ -34,6 +33,10 @@ pub enum Icon {
     Chart,
     /// 手机输入:一部手机
     Phone,
+    /// 常用项目:文件夹里一个启动三角(进目录并启动 Claude)
+    FolderPlay,
+    /// 更多:横排三个点(收起来的快捷按钮)
+    More,
 }
 
 struct Pen<'a> {
@@ -129,6 +132,16 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             }
             pen.line(&[(6.0, 9.9), (10.0, 9.9)]);
         }
+        Icon::FolderPlay => {
+            pen.closed(&[(1.8, 3.4), (6.0, 3.4), (7.4, 5.0), (14.2, 5.0), (14.2, 13.0), (1.8, 13.0)]);
+            let points = vec![pen.p(6.6, 6.9), pen.p(10.6, 9.0), pen.p(6.6, 11.1)];
+            painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+        }
+        Icon::More => {
+            for x in [3.5, 8.0, 12.5] {
+                pen.dot(x, 8.0, 1.1);
+            }
+        }
         Icon::Phone => {
             pen.rect(4.5, 1.5, 7.0, 13.0, 1.8);
             pen.line(&[(7.0, 12.2), (9.0, 12.2)]);
@@ -145,23 +158,6 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             pen.rect(9.0, 9.0, 5.0, 5.0, 1.2);
             pen.line(&[(11.5, 1.8), (11.5, 7.2)]);
             pen.line(&[(8.8, 4.5), (14.2, 4.5)]);
-        }
-        Icon::Sparkle => {
-            let star = |cx: f32, cy: f32, r: f32| {
-                let k = r * 0.22;
-                pen.closed(&[
-                    (cx, cy - r),
-                    (cx + k, cy - k),
-                    (cx + r, cy),
-                    (cx + k, cy + k),
-                    (cx, cy + r),
-                    (cx - k, cy + k),
-                    (cx - r, cy),
-                    (cx - k, cy - k),
-                ]);
-            };
-            star(7.0, 9.0, 5.6);
-            star(12.6, 3.6, 2.4);
         }
         Icon::Search => {
             pen.circle(7.0, 7.0, 4.3);

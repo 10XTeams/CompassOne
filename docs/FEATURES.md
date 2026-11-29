@@ -541,18 +541,21 @@ Source: `crates/vg-remote/` (HTTP server, QR code, LAN addresses, the `page.html
 
 ## 15. Settings panel (⚙️)
 
-<kbd>⌘,</kbd> or the gear in the status bar; a centred window whose subtitle says changes apply immediately.
+<kbd>⌘,</kbd> or the gear in the status bar; a centred window whose subtitle says changes apply immediately. Tabs are Voice / Natural language /
+Terminal / Appearance / Loader / Data, opening on Voice; reopening returns to the last tab. The width follows the window; in short windows the footer
+moves into the scroll area. Each row's hint wraps to the left of its control instead of running underneath it.
 
 | Group | Setting | Effect |
 |---|---|---|
 | Voice | Speech engine | `Auto` / `Built-in whisper` / `HTTP API` / `External command` / `Off`, each with a one-line hint (see § 2). |
 | Voice | Recognition language | `中文` / `English` / `Auto-detect`; affects speech recognition only (see § 16). |
+| Voice | Microphone | `System default` or a specific input device (the list is re-read each time the dropdown opens); maps to `voice-device`. |
 | Voice | Automatic punctuation | Whether dictation is punctuated; on by default, worth turning off when mostly dictating shell commands. |
 | Terminal | Done chime | Ring when a light starts blinking green (done); waiting for input never rings; on by default, with a ▶ preview. Takes effect in the monitor thread at once. |
 | Terminal | Background notifications | While the window is in the background, a pane finishing / starting to wait for input posts a system notification ("<folder>: done / waiting for you", several in one tick are merged); on by default, with a ▶ test button. macOS uses `osascript display notification` (no dependency, no permission prompt; the notification is attributed to Script Editor), Linux uses `notify-send`. |
 | Terminal | Save session logs | Session history on/off, on by default, applies to panes opened from then on; a folder button opens the log directory. |
 | Terminal | Default folder | Where <kbd>⌘T</kbd> new tabs and the first pane at launch start; home by default. The folder button picks a directory, ✕ resets to home; a directory that no longer exists falls back to home. Splits ignore it and follow the original pane (see §7). |
-| Terminal | Projects folder | Where ✨ favourite projects › "New project…" creates folders (see §14); follows the default folder when unset, ✕ resets to following it. |
+| Terminal | Projects folder | Where the status bar's favourite projects › "New project…" creates folders (see §14); follows the default folder when unset, ✕ resets to following it. |
 | Terminal | Scrollback lines | A drag-value field for 500–200 000, clamped automatically; applies immediately to panes that are already open. |
 | Terminal | Quick buttons | Per row: name, text to enter, "Return" tick, move up, remove; "Add button…" appends a row. See § 14.1. |
 | Appearance | Theme | Four swatches (terminal background, three ANSI colour dots and a foreground stroke); clicking recolours the whole UI and is saved (`theme`). |
@@ -563,16 +566,16 @@ Source: `crates/vg-remote/` (HTTP server, QR code, LAN addresses, the `page.html
 | Natural language | Provider, screen context, correction | Map to `llm-provider`, `llm-screen-context`, `correction`. |
 | Natural language | Claude API key / model, Ollama URL / model | Map to `llm-api-key`, `llm-model`, `llm-local-url`, `llm-local-model`. |
 | Data | History save interval, runtime data locations, usage insights | Interval 1–300 s (default 5), applied to open panes immediately; each data folder opens in one click. |
-| Load folders | Folder list | The source directories the 🧩 panel reads. **Add folder…** takes several at once; hovering a row reveals "move up (higher priority)" and "remove"; the index is the priority for duplicate names; adding a folder immediately reports how many of its items collide with the folders above. Removing every row is allowed and sticks — with no folders, the 🧩 panel lists only what is already loaded in the project. |
+| Loader | Load folders | The source directories the 🧩 panel reads. **Add folder…** takes several at once; hovering a row reveals "move up (higher priority)" and "remove"; the index is the priority for duplicate names; adding a folder immediately reports how many of its items collide with the folders above. Removing every row is allowed and sticks — with no folders, the 🧩 panel lists only what is already loaded in the project. |
 
-A footer line notes that the microphone, hotwords, hold time, colour overrides and the rest live in
+A footer line notes that hotwords, hold time, colour overrides and the rest live in
 `~/.config/voiceghostty/config`; clicking the path reveals its folder in the file manager. The bottom-right corner shows
 the version and commit (`VoiceGhostty v1.0.0 (abc1234+)`, see § 18), with the build time on hover.
 
 Settings made here are stored in `~/.config/voiceghostty/settings.json` (keys: `default-language`, `voice-engine`,
 `adds-punctuation`, `scrollback`, `save-history`, `input-color`, `done-sound`, `skill-library-dirs`,
 `loader-groups-collapsed`, `claude-dirs`, `default-dir`, `projects-dir`, `history-save-seconds`, `theme`, `font-family`,
-`font-size`, `voice-api-url`, `voice-api-key`, `voice-api-model`, `voice-command`, `llm-*`, `quick-buttons`). Text fields commit on blur; clearing one falls back to the config file / default. For the keys it shares with the config file the GUI setting wins; a key never
+`font-size`, `voice-api-url`, `voice-api-key`, `voice-api-model`, `voice-command`, `voice-device`, `llm-*`, `quick-buttons`). Text fields commit on blur; clearing one falls back to the config file / default. For the keys it shares with the config file the GUI setting wins; a key never
 set in the GUI (`null`) falls back to the config file, which remains the power-user / fallback path. Saving settings also
 rewrites the `input-color` file.
 

@@ -34,7 +34,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("VoiceGhostty")
             .with_inner_size([960.0, 600.0])
-            .with_min_inner_size([400.0, 240.0]),
+            .with_min_inner_size([520.0, 300.0]),
         ..Default::default()
     };
     eframe::run_native(

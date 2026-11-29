@@ -160,20 +160,61 @@ pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(2.0);
 }
 
-/// 一行设置:左边标题(下面可带一行说明),右边控件。宽度占满
+/// 一行设置:左边标题(下面可带一行说明),右边控件。宽度占满。
+/// 左边只在「整行宽度 − 右侧控件宽度」里换行,说明不会钻到控件底下。
+/// 控件宽度要画完才知道:记下上一帧量到的宽度,变了就丢弃这一帧重画(egui 的多遍布局)
 pub fn setting_row(ui: &mut Ui, label: &str, hint: Option<&str>, control: impl FnOnce(&mut Ui)) {
     let p = palette(ui.ctx());
     let width = ui.available_width();
+    let id = ui.id().with(("setting-row", label));
+    let known: Option<f32> = ui.data(|d| d.get_temp(id));
+    // 第一次还没量过:先按一半估,马上会被纠正
+    let control_w = known.unwrap_or(width * 0.5);
+    let gap = 16.0;
+    let left_w = (width - control_w - gap).max(width * 0.4);
     ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.vertical(|ui| {
+        ui.allocate_ui_with_layout(vec2(left_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_max_width(left_w);
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(RichText::new(label).color(p.text));
             if let Some(h) = hint {
                 ui.label(RichText::new(h).font(style::small()).color(p.text3));
             }
         });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+        let used = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control).response.rect.width();
+        if known.is_none_or(|w| (w - used).abs() > 0.5) {
+            ui.data_mut(|d| d.insert_temp(id, used));
+            ui.ctx().request_discard("setting_row 控件宽度变了");
+        }
     });
+}
+
+/// 复选框:自绘,未勾选时边框也看得清(egui 默认的在深色卡片上几乎隐形)
+pub fn checkbox(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
+    let p = palette(ui.ctx());
+    let font = style::body();
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, p.text));
+    let side = 15.0;
+    let size = vec2(side + 6.0 + galley.size().x, 24.0);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let boxr = Rect::from_center_size(pos2(rect.min.x + side / 2.0, rect.center().y), Vec2::splat(side));
+    if *on {
+        ui.painter().rect_filled(boxr, 4.0, p.accent);
+        let fg = if p.dark { Color32::from_rgb(8, 22, 34) } else { Color32::WHITE };
+        icons::paint(ui.painter(), boxr, 12.0, Icon::Check, fg);
+    } else {
+        let border = if resp.hovered() { p.text2 } else { p.text3 };
+        ui.painter().rect_filled(boxr, 4.0, p.control);
+        ui.painter().rect_stroke(boxr, 4.0, Stroke::new(1.3, border), egui::StrokeKind::Inside);
+    }
+    let color = if resp.hovered() { p.text } else { p.text2 };
+    ui.painter().galley(pos2(boxr.max.x + 6.0, rect.center().y - galley.size().y / 2.0), galley, color);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, *on, text));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// 一组设置的卡片底

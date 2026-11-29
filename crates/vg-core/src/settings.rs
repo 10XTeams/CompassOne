@@ -37,6 +37,8 @@ pub struct Settings {
     pub spoken_symbols: Option<bool>,
     /// 覆盖 voice-ptt-key
     pub ptt_key: Option<String>,
+    /// 覆盖 voice-device(麦克风名);空串 = 跟随系统默认输入设备
+    pub voice_device: Option<String>,
     /// 覆盖 voice-commands
     pub voice_commands: Option<bool>,
     /// 个人词典(设置面板维护);None 时用配置文件里的 voice-replace
@@ -155,6 +157,7 @@ impl Default for Settings {
             live_caption: None,
             spoken_symbols: None,
             ptt_key: None,
+            voice_device: None,
             voice_commands: None,
             voice_replacements: None,
             voice_model: None,
@@ -253,6 +256,9 @@ impl Settings {
         }
         if let Some(k) = &self.ptt_key {
             config.voice.ptt_key = k.clone();
+        }
+        if let Some(d) = &self.voice_device {
+            config.voice.device = d.clone();
         }
         if let Some(c) = self.voice_commands {
             config.voice.commands = c;

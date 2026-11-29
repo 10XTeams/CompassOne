@@ -282,6 +282,28 @@ impl VoiceGhosttyApp {
         self.status = Status { text: text.into(), is_error, at: Some(Instant::now()) };
     }
 
+    /// 切换语音模式。切到自然语言时先看模型配好没有:缺什么当场说,别等说完话才报错
+    pub(crate) fn set_mode(&mut self, mode: VoiceMode) {
+        let switched = self.mode != mode;
+        self.mode = mode;
+        if !switched || mode != VoiceMode::NaturalLanguage {
+            return;
+        }
+        let has_key = vg_core::nl2command::resolve_api_key(&self.config).is_some();
+        match self.config.llm_provider {
+            vg_core::LlmProvider::Claude if !has_key => {
+                self.set_status("自然语言要用 Claude,但还没填 API Key:去设置 › 自然语言", true);
+            }
+            vg_core::LlmProvider::Auto | vg_core::LlmProvider::Ollama if !has_key => {
+                self.set_status(
+                    format!("自然语言将用本机 Ollama({}),请确认它开着;也可以去设置 › 自然语言 填 Claude API Key", self.config.llm_local_model),
+                    false,
+                );
+            }
+            _ => {}
+        }
+    }
+
     pub(crate) fn reload_config(&mut self, ctx: &egui::Context) {
         self.config = effective_config(&self.settings);
         style::apply(ctx, &self.config.theme());
@@ -426,10 +448,11 @@ impl VoiceGhosttyApp {
             self.on_ptt(action);
         }
         if ToggleMode.consume(ctx) {
-            self.mode = match self.mode {
+            let next = match self.mode {
                 VoiceMode::Dictation => VoiceMode::NaturalLanguage,
                 VoiceMode::NaturalLanguage => VoiceMode::Dictation,
             };
+            self.set_mode(next);
         }
         if UndoVoice.consume(ctx) {
             if self.undo_voice() {
@@ -628,8 +651,8 @@ impl VoiceGhosttyApp {
                 self.search_open = true;
                 self.search_focus = true;
             }
-            VoiceCommand::Dictation => self.mode = VoiceMode::Dictation,
-            VoiceCommand::NaturalLanguage => self.mode = VoiceMode::NaturalLanguage,
+            VoiceCommand::Dictation => self.set_mode(VoiceMode::Dictation),
+            VoiceCommand::NaturalLanguage => self.set_mode(VoiceMode::NaturalLanguage),
             VoiceCommand::Insights => {
                 if !self.show_insights {
                     self.toggle_insights(InsightsTab::Advice, false);
@@ -793,6 +816,18 @@ impl VoiceGhosttyApp {
         }
         if out.close {
             self.show_loader = false;
+        }
+        if out.open_settings {
+            self.show_settings = true;
+            crate::settings_ui::select_tab(ctx, crate::settings_ui::Tab::Loader);
+        }
+        if !out.add_folders.is_empty() {
+            let mut all = dirs;
+            all.extend(out.add_folders.iter().cloned());
+            self.library_notice = crate::widgets::duplicate_notice(&out.add_folders, &all);
+            self.settings.skill_library_dirs = Some(all);
+            self.reload_config(ctx);
+            self.loader.open(cwd.as_deref(), &self.config.skill_library_dirs);
         }
         let now = Instant::now();
         for (i, cmd) in out.reloads.into_iter().enumerate() {
