@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Key, Rect, RichText, Sense, Stroke, Ui};
 
-use vg_core::{SessionStatus, VoiceEngineKind};
+use vg_core::i18n::t;
+use vg_core::{tr, SessionStatus, VoiceEngineKind};
 
 use super::{VoiceGhosttyApp, VoiceUi};
 use crate::icons::{self, Icon};
 use crate::kit;
 use crate::pipeline::VoiceMode;
 use crate::ptt::PttAction;
-use crate::shortcuts::{self, Action};
+use crate::shortcuts::{self, Action, KeyToken};
 use crate::style::{self, alpha, mix, palette, Palette};
 use crate::terminal::search::SearchResult;
 use crate::widgets;
@@ -133,7 +134,7 @@ impl VoiceGhosttyApp {
                     .filter_map(|id| self.ws.panes.get(id))
                     .map(|p| p.session.title.clone())
                     .collect();
-                let resp = resp.on_hover_text(format!("{}\n\n双击改名 · 右键更多", hover_text.join("\n")));
+                let resp = resp.on_hover_text(tr!("{}\n\n双击改名 · 右键更多", "{}\n\nDouble-click to rename · right-click for more", hover_text.join("\n")));
                 if resp.double_clicked() {
                     rename_start = Some(i);
                 } else if resp.clicked() && close.is_none() {
@@ -143,11 +144,11 @@ impl VoiceGhosttyApp {
                     close = Some(i);
                 }
                 resp.context_menu(|ui| {
-                    if ui.button("改名…").clicked() {
+                    if ui.button(t("改名…", "Rename…")).clicked() {
                         rename_start = Some(i);
                         ui.close();
                     }
-                    if ui.button("关闭标签页").clicked() {
+                    if ui.button(t("关闭标签页", "Close tab")).clicked() {
                         close = Some(i);
                         ui.close();
                     }
@@ -157,7 +158,7 @@ impl VoiceGhosttyApp {
             // 和标签文字同一条中线
             let (slot, _) = ui.allocate_exact_size(vec2(28.0, tab_h), Sense::hover());
             let at = Rect::from_center_size(pos2(slot.center().x, full.bottom() - tab_h / 2.0 - 1.0), vec2(28.0, 28.0));
-            let tip = format!("新标签页  {}", Action::NewTab.label());
+            let tip = tr!("新标签页  {}", "New tab  {}", Action::NewTab.label());
             if ui.put(at, |ui: &mut Ui| kit::icon_button(ui, Icon::Plus, false, tip)).clicked() {
                 self.new_tab(ui.ctx());
             }
@@ -220,7 +221,7 @@ impl VoiceGhosttyApp {
                             icons::paint(ui.painter(), r, 14.0, Icon::Search, p.text3);
                             let edit = ui.add(
                                 egui::TextEdit::singleline(&mut pane.search.query)
-                                    .hint_text(RichText::new("搜索历史").color(p.text3))
+                                    .hint_text(RichText::new(t("搜索历史", "Search history")).color(p.text3))
                                     .frame(egui::Frame::NONE)
                                     .background_color(Color32::TRANSPARENT)
                                     .margin(vec2(6.0, 4.0))
@@ -244,21 +245,21 @@ impl VoiceGhosttyApp {
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                if kit::icon_button_sized(ui, Icon::Close, false, 26.0, 12.0).on_hover_text("关闭  Esc").clicked() || esc {
+                                if kit::icon_button_sized(ui, Icon::Close, false, 26.0, 12.0).on_hover_text(t("关闭  Esc", "Close  Esc")).clicked() || esc {
                                     close = true;
                                 }
                                 let (sep, _) = ui.allocate_exact_size(vec2(9.0, 16.0), Sense::hover());
                                 ui.painter().vline(sep.center().x, sep.y_range(), Stroke::new(1.0, p.border));
-                                if kit::icon_button_sized(ui, Icon::ChevronDown, false, 26.0, 13.0).on_hover_text("更新的  ⇧⏎").clicked() {
+                                if kit::icon_button_sized(ui, Icon::ChevronDown, false, 26.0, 13.0).on_hover_text(t("更新的  ⇧⏎", "Newer  ⇧⏎")).clicked() {
                                     step = Some(true);
                                 }
-                                if kit::icon_button_sized(ui, Icon::ChevronUp, false, 26.0, 13.0).on_hover_text("更早的  ⏎").clicked() {
+                                if kit::icon_button_sized(ui, Icon::ChevronUp, false, 26.0, 13.0).on_hover_text(t("更早的  ⏎", "Older  ⏎")).clicked() {
                                     step = Some(false);
                                 }
                                 if let Some(forward) = step {
                                     self.search_note = match pane.search.step(&pane.session, forward) {
                                         SearchResult::Found | SearchResult::Empty => None,
-                                        SearchResult::NotFound => Some("没有结果".into()),
+                                        SearchResult::NotFound => Some(t("没有结果", "No results").into()),
                                     };
                                 }
                                 if let Some(n) = &self.search_note {
@@ -301,8 +302,9 @@ impl VoiceGhosttyApp {
             let modes = [VoiceMode::Dictation, VoiceMode::NaturalLanguage];
             let current = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
             let seg = ui.scope(|ui| kit::segmented(ui, &[modes[0].label(), modes[1].label()], current));
-            seg.response.on_hover_text(format!(
+            seg.response.on_hover_text(tr!(
                 "听写:原样上屏\n自然语言:说要做什么,生成 shell 命令\n切换  {}",
+                "Dictation: insert what you say as is\nAI: say what you want, get a shell command\nToggle  {}",
                 Action::ToggleMode.label()
             ));
             if let Some(i) = seg.inner {
@@ -319,19 +321,21 @@ impl VoiceGhosttyApp {
     fn status_right(&mut self, ui: &mut Ui, p: &Palette) {
         let usage = self.active_session().and_then(|s| s.shared.usage());
         ui.spacing_mut().item_spacing.x = 2.0;
-        if kit::icon_button(ui, Icon::Gear, self.show_settings, format!("设置  {}", Action::Settings.label())).clicked() {
+        if kit::icon_button(ui, Icon::Gear, self.show_settings, tr!("设置  {}", "Settings  {}", Action::Settings.label())).clicked() {
             self.show_settings = !self.show_settings;
         }
-        if kit::icon_button(ui, Icon::Keyboard, self.show_help, format!("快捷键与图标说明  {}", Action::Help.label())).clicked() {
+        if kit::icon_button(ui, Icon::Keyboard, self.show_help, tr!("快捷键与图标说明  {}", "Shortcuts sheet and icon guide  {}", Action::Help.label())).clicked() {
             self.show_help = !self.show_help;
         }
         if kit::icon_button(
             ui,
             Icon::Sidebar,
             self.settings.show_sidebar,
-            format!(
+            tr!(
                 "窗格列表  {}\n在顶部标签栏和左侧列表之间切换;列表里每个分屏一行,带状态灯:\n\
                  红色转动的小风扇 = 执行中\n绿灯慢闪 = 做完了还没看\n绿灯常亮 = 空闲\n黄灯快闪 = 等你输入",
+                "Pane list  {}\nSwitch between the top tab bar and a list on the left; one row per split, with a status light:\n\
+                 Spinning red fan = running\nSlow green blink = done, not yet viewed\nSteady green = idle\nFast yellow blink = waiting for you",
                 Action::Sidebar.label()
             ),
         )
@@ -343,7 +347,7 @@ impl VoiceGhosttyApp {
             ui,
             Icon::Blocks,
             self.show_loader,
-            format!("加载器  {}\n把设置里添加的文件夹中的技能、Agent、插件、MCP 加载进当前目录", Action::Loader.label()),
+            tr!("加载器  {}\n把设置里添加的文件夹中的技能、Agent、插件、MCP 加载进当前目录", "Loader  {}\nLoad skills, agents, plugins and MCP servers from the folders added in Settings into the current directory", Action::Loader.label()),
         )
         .clicked()
         {
@@ -353,7 +357,7 @@ impl VoiceGhosttyApp {
             ui,
             Icon::Chart,
             self.show_insights,
-            format!("用量洞察  {}\n按模型、项目、会话看 Token 和折合费用,以及省 token 的建议", Action::Insights.label()),
+            tr!("用量洞察  {}\n按模型、项目、会话看 Token 和折合费用,以及省 token 的建议", "Usage insights  {}\nTokens and estimated cost by model, project and session, plus tips to save tokens", Action::Insights.label()),
         )
         .clicked()
         {
@@ -361,9 +365,9 @@ impl VoiceGhosttyApp {
         }
         let remote_on = self.remote.server.is_some();
         let tip = if remote_on {
-            "手机输入(已开启)\n扫码后在手机上向终端输入、看窗格状态"
+            t("手机输入(已开启)\n扫码后在手机上向终端输入、看窗格状态", "Phone input (on)\nScan the QR code to type into the terminal and see pane status from your phone")
         } else {
-            "手机输入\n扫码后在手机上向终端输入、看窗格状态(默认关闭)"
+            t("手机输入\n扫码后在手机上向终端输入、看窗格状态(默认关闭)", "Phone input\nScan the QR code to type into the terminal and see pane status from your phone (off by default)")
         };
         let phone = kit::icon_button(ui, Icon::Phone, self.show_remote, tip);
         if remote_on {
@@ -476,7 +480,7 @@ impl VoiceGhosttyApp {
                             ui.painter().rect_filled(close_rect, 5.0, p.pressed);
                         }
                         icons::paint(ui.painter(), close_rect, 11.0, Icon::Close, if c.hovered() { p.text } else { p.text3 });
-                        if c.on_hover_text("关闭标签页").clicked() {
+                        if c.on_hover_text(t("关闭标签页", "Close tab")).clicked() {
                             close_tab = Some(i);
                         }
                     }
@@ -535,7 +539,7 @@ impl VoiceGhosttyApp {
             let ink = if resp.hovered() { p.text } else { p.text3 };
             let plus = Rect::from_center_size(pos2(row.min.x + 12.0, row.center().y), vec2(16.0, 16.0));
             icons::paint(ui.painter(), plus, 12.0, Icon::Plus, ink);
-            ui.painter().text(pos2(row.min.x + 26.0, row.center().y), Align2::LEFT_CENTER, "新标签页", style::body(), ink);
+            ui.painter().text(pos2(row.min.x + 26.0, row.center().y), Align2::LEFT_CENTER, t("新标签页", "New tab"), style::body(), ink);
             ui.painter().text(pos2(row.max.x - 6.0, row.center().y), Align2::RIGHT_CENTER, Action::NewTab.label(), style::small(), p.text3);
             if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 new_tab = true;
@@ -589,7 +593,7 @@ impl VoiceGhosttyApp {
     fn voice_capsule(&mut self, ui: &mut Ui, p: &Palette, compact: bool) {
         let voice = self.voice_ui();
         let h = 24.0;
-        let t = ui.input(|i| i.time) as f32;
+        let time = ui.input(|i| i.time) as f32;
         let font = style::body();
         let painter = ui.painter().clone();
         match voice {
@@ -598,15 +602,15 @@ impl VoiceGhosttyApp {
                 let resp = capsule(ui, h, |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, h), Sense::hover());
                     icons::paint(ui.painter(), r, 14.0, Icon::Mic, p.text2);
-                    ui.label(RichText::new("按住").color(p.text2));
+                    ui.label(RichText::new(t("按住", "Hold")).color(p.text2));
                     kit::keycap(ui, &key);
-                    ui.label(RichText::new("说话").color(p.text2));
+                    ui.label(RichText::new(t("说话", "to talk")).color(p.text2));
                     if !compact {
                         ui.label(RichText::new(&engine).font(style::small()).color(p.text3));
                     }
                 });
                 if resp
-                    .on_hover_text(format!("{engine}\n或点这里开始录音  {}", Action::ToggleRecording.label()))
+                    .on_hover_text(tr!("{engine}\n或点这里开始录音  {}", "{engine}\nOr click here to start recording  {}", Action::ToggleRecording.label()))
                     .clicked()
                 {
                     self.on_ptt(PttAction::StartRecording);
@@ -625,21 +629,21 @@ impl VoiceGhosttyApp {
                         }
                         (None, true) => {
                             icons::paint(ui.painter(), r, 14.0, Icon::Mic, p.accent);
-                            ui.label(RichText::new("下载语音模型").color(p.accent));
+                            ui.label(RichText::new(t("下载语音模型", "Download voice model")).color(p.accent));
                             if !compact {
-                                ui.label(RichText::new("一次即可,本机离线识别").font(style::small()).color(p.text3));
+                                ui.label(RichText::new(t("一次即可,本机离线识别", "One-time, recognizes offline on this computer")).font(style::small()).color(p.text3));
                             }
                         }
                         (None, false) => {
                             icons::paint(ui.painter(), r, 14.0, Icon::Alert, p.warn);
-                            ui.label(RichText::new(if compact { "语音不可用" } else { "还没有可用的语音引擎" }).color(p.warn));
+                            ui.label(RichText::new(if compact { t("语音不可用", "Voice unavailable") } else { t("还没有可用的语音引擎", "No voice engine available yet") }).color(p.warn));
                             if !compact {
-                                ui.label(RichText::new("去设置").font(style::small()).color(p.text3));
+                                ui.label(RichText::new(t("去设置", "Open Settings")).font(style::small()).color(p.text3));
                             }
                         }
                     }
                 });
-                let tip = if downloading.is_some() || fixable { "点开下载窗口".to_string() } else { format!("{why}\n点这里去设置 › 语音") };
+                let tip = if downloading.is_some() || fixable { t("点开下载窗口", "Open the download window").to_string() } else { tr!("{why}\n点这里去设置 › 语音", "{why}\nClick to open Settings › Voice") };
                 if resp.on_hover_text(tip).clicked() {
                     if downloading.is_some() || fixable {
                         self.show_model_dialog = true;
@@ -653,7 +657,7 @@ impl VoiceGhosttyApp {
                 capsule(ui, h, |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(14.0, h), Sense::hover());
                     icons::paint(ui.painter(), r, 14.0, Icon::Mic, p.text3);
-                    ui.label(RichText::new("语音已关闭").color(p.text3));
+                    ui.label(RichText::new(t("语音已关闭", "Voice is off")).color(p.text3));
                 });
             }
             VoiceUi::Recording { secs, levels } => {
@@ -663,12 +667,12 @@ impl VoiceGhosttyApp {
                 painter.rect_stroke(rect, h / 2.0, Stroke::new(1.0, alpha(p.rec, 0.45)), egui::StrokeKind::Inside);
                 let mut x = rect.min.x + 12.0;
                 let cy = rect.center().y;
-                let pulse = 0.55 + 0.45 * (t * 4.0).sin().abs();
+                let pulse = 0.55 + 0.45 * (time * 4.0).sin().abs();
                 painter.circle_filled(pos2(x + 4.0, cy), 6.5, alpha(p.rec, 0.25 * pulse));
                 painter.circle_filled(pos2(x + 4.0, cy), 4.0, p.rec);
                 x += 16.0;
                 let label = mix(p.rec, p.text, 0.35);
-                painter.text(pos2(x, cy), Align2::LEFT_CENTER, "正在听", crate::fonts::medium(12.5), label);
+                painter.text(pos2(x, cy), Align2::LEFT_CENTER, t("正在听", "Listening"), crate::fonts::medium(12.5), label);
                 x += 50.0;
                 for (i, level) in levels.iter().enumerate().take(WAVE_BARS) {
                     // 电平通常很小(说话 0.02~0.15),开方拉开层次
@@ -686,7 +690,7 @@ impl VoiceGhosttyApp {
                 let time = format!("{}:{:02}", secs as u32 / 60, secs as u32 % 60);
                 painter.text(pos2(x, cy), Align2::LEFT_CENTER, time, egui::FontId::monospace(11.5), p.text2);
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
-                if resp.on_hover_text(format!("松开{}结束;或点这里停止", self.ptt_key_label())).clicked() {
+                if resp.on_hover_text(tr!("松开{}结束;或点这里停止", "Release {} to finish, or click here to stop", self.ptt_key_label())).clicked() {
                     self.on_ptt(PttAction::StopRecording);
                 }
             }
@@ -694,11 +698,11 @@ impl VoiceGhosttyApp {
                 capsule_filled(ui, h, alpha(p.accent, if p.dark { 0.14 } else { 0.10 }), |ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(22.0, h), Sense::hover());
                     for k in 0..3 {
-                        let phase = (t * 5.0 - k as f32 * 0.7).sin() * 0.5 + 0.5;
+                        let phase = (time * 5.0 - k as f32 * 0.7).sin() * 0.5 + 0.5;
                         let c = pos2(r.min.x + 4.0 + k as f32 * 7.0, r.center().y - phase * 2.5);
                         ui.painter().circle_filled(c, 2.4, alpha(p.accent, 0.45 + 0.55 * phase));
                     }
-                    let text = if stage.is_empty() { "识别中".to_string() } else { stage.trim_end_matches('…').to_string() };
+                    let text = if stage.is_empty() { t("识别中", "Transcribing").to_string() } else { stage.trim_end_matches('…').to_string() };
                     ui.label(RichText::new(text).font(font.clone()).color(mix(p.accent, p.text, 0.4)));
                 });
                 ui.ctx().request_repaint_after(Duration::from_millis(33));
@@ -718,7 +722,7 @@ impl VoiceGhosttyApp {
                 .truncate()
                 .wrap_mode(egui::TextWrapMode::Truncate),
         );
-        resp.on_hover_text(format!("实时字幕(预览,松开后以最终识别为准)\n{text}"));
+        resp.on_hover_text(tr!("实时字幕(预览,松开后以最终识别为准)\n{text}", "Live caption (preview; the final transcription after release wins)\n{text}"));
     }
 
     /// 上一次操作的结果(已上屏 / 出错),15 秒后淡出
@@ -750,7 +754,7 @@ impl VoiceGhosttyApp {
         );
         if self.status.is_error {
             // 报错不会自己消失:点一下收起
-            let resp = resp.on_hover_text(format!("{}\n\n点击收起", self.status.text)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = resp.on_hover_text(tr!("{}\n\n点击收起", "{}\n\nClick to dismiss", self.status.text)).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 self.status = Default::default();
             }
@@ -776,7 +780,7 @@ impl VoiceGhosttyApp {
     /// 窗口窄、快捷按钮排不下时:收成一个「⋯」,点开是同样的按钮列表
     fn quick_buttons_overflow(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
-        let resp = kit::icon_button(ui, Icon::More, false, "快捷按钮(窗口窄,收起来了)");
+        let resp = kit::icon_button(ui, Icon::More, false, t("快捷按钮(窗口窄,收起来了)", "Quick buttons (collapsed: window is narrow)"));
         let mut fire = None;
         let mut edit = false;
         egui::Popup::menu(&resp).width(220.0).gap(6.0).show(|ui| {
@@ -791,7 +795,7 @@ impl VoiceGhosttyApp {
                 }
             }
             ui.separator();
-            if ui.button("编辑快捷按钮…").clicked() {
+            if ui.button(t("编辑快捷按钮…", "Edit quick buttons…")).clicked() {
                 edit = true;
                 ui.close();
             }
@@ -830,13 +834,13 @@ impl VoiceGhosttyApp {
                 continue;
             }
             let resp = quick_chip(ui, p, &b.title(), b.run);
-            let how = if b.run { "点击输入并回车执行" } else { "点击输入到当前窗格(不回车)" };
-            let resp = resp.on_hover_text(format!("{}\n\n{how} · 右键编辑", b.text.trim()));
+            let how = if b.run { t("点击输入并回车执行", "Click to type and run") } else { t("点击输入到当前窗格(不回车)", "Click to type into the current pane (no Return)") };
+            let resp = resp.on_hover_text(tr!("{}\n\n{how} · 右键编辑", "{}\n\n{how} · right-click to edit", b.text.trim()));
             if resp.clicked() {
                 fire = Some(i);
             }
             resp.context_menu(|ui| {
-                if ui.button("编辑快捷按钮…").clicked() {
+                if ui.button(t("编辑快捷按钮…", "Edit quick buttons…")).clicked() {
                     edit = true;
                     ui.close();
                 }
@@ -858,15 +862,15 @@ impl VoiceGhosttyApp {
         let mut remove = None;
         let mut add = false;
         let mut create = false;
-        let resp = kit::icon_button(ui, Icon::FolderPlay, false, "常用项目\n点开选一个目录:进入它并启动 Claude;也能在这里新建项目");
+        let resp = kit::icon_button(ui, Icon::FolderPlay, false, t("常用项目\n点开选一个目录:进入它并启动 Claude;也能在这里新建项目", "Projects\nPick a folder to cd into it and start Claude, or create a new project here"));
         egui::Popup::menu(&resp).width(260.0).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new("常用项目").font(crate::fonts::semibold(11.5)).color(p.text3));
+            ui.label(RichText::new(t("常用项目", "Projects")).font(crate::fonts::semibold(11.5)).color(p.text3));
             ui.add_space(2.0);
             let mut dirs = self.settings.claude_dirs.clone();
             dirs.sort_by_key(|d| (widgets::dir_name(d).to_lowercase(), d.clone()));
             if dirs.is_empty() {
-                ui.label(RichText::new("还没有保存的目录").font(style::small()).color(p.text3));
+                ui.label(RichText::new(t("还没有保存的目录", "No saved folders yet")).font(style::small()).color(p.text3));
             }
             for dir in dirs {
                 let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
@@ -878,14 +882,14 @@ impl VoiceGhosttyApp {
                 icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
                 ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
                 let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
-                let t = ui.interact(trash, resp.id.with("trash"), Sense::click());
-                if hovered || t.hovered() {
-                    if t.hovered() {
+                let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
+                if hovered || trash_resp.hovered() {
+                    if trash_resp.hovered() {
                         ui.painter().rect_filled(trash, 5.0, p.pressed);
                     }
-                    icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if t.hovered() { p.error } else { p.text3 });
+                    icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if trash_resp.hovered() { p.error } else { p.text3 });
                 }
-                if t.on_hover_text("移除").clicked() {
+                if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
                     remove = Some(dir.clone());
                 } else if resp.on_hover_text(format!("cd {} && claude", dir.display())).clicked() {
                     launch = Some(dir.clone());
@@ -901,7 +905,7 @@ impl VoiceGhosttyApp {
             }
             let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
             icons::paint(ui.painter(), icon_rect, 13.0, Icon::Plus, p.accent);
-            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, "添加目录…", style::body(), p.accent);
+            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("添加目录…", "Add folder…"), style::body(), p.accent);
             if resp.clicked() {
                 add = true;
                 ui.close();
@@ -912,9 +916,9 @@ impl VoiceGhosttyApp {
             }
             let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
             icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.accent);
-            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, "新建项目…", style::body(), p.accent);
+            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("新建项目…", "New project…"), style::body(), p.accent);
             let root = self.settings.projects_root();
-            if resp.on_hover_text(format!("在 {} 下新建文件夹,加入常用项目并启动 Claude", vg_core::loader::tilde(&root))).clicked() {
+            if resp.on_hover_text(tr!("在 {} 下新建文件夹,加入常用项目并启动 Claude", "Create a folder in {}, add it to Projects and start Claude", vg_core::loader::tilde(&root))).clicked() {
                 create = true;
                 ui.close();
             }
@@ -933,7 +937,7 @@ impl VoiceGhosttyApp {
         }
         if add {
             if let Some(dir) =
-                rfd::FileDialog::new().set_title("选择一个项目目录(点击菜单项会 cd 进入并启动 claude)").pick_folder()
+                rfd::FileDialog::new().set_title(t("选择一个项目目录(点击菜单项会 cd 进入并启动 claude)", "Choose a project folder (clicking it in the menu will cd into it and start claude)")).pick_folder()
             {
                 if !self.settings.claude_dirs.contains(&dir) {
                     self.settings.claude_dirs.push(dir);
@@ -964,10 +968,10 @@ impl VoiceGhosttyApp {
         let mut cancel = false;
         egui::Modal::new(egui::Id::new("new-project")).frame(frame).backdrop_color(Color32::from_black_alpha(110)).show(ctx, |ui| {
             ui.set_width(380.0);
-            ui.label(RichText::new("新建项目").font(crate::fonts::semibold(16.0)).color(p.text));
+            ui.label(RichText::new(t("新建项目", "New project")).font(crate::fonts::semibold(16.0)).color(p.text));
             ui.add_space(4.0);
             ui.label(
-                RichText::new(format!("在 {} 下新建文件夹,加入常用项目,并在当前窗格启动 Claude。父目录可在设置里改。", vg_core::loader::tilde(&root)))
+                RichText::new(tr!("在 {} 下新建文件夹,加入常用项目,并在当前窗格启动 Claude。父目录可在设置里改。", "Creates a folder in {}, adds it to Projects and starts Claude in the current pane. You can change the parent folder in Settings.", vg_core::loader::tilde(&root)))
                     .font(style::small())
                     .color(p.text2),
             );
@@ -975,7 +979,7 @@ impl VoiceGhosttyApp {
             let draft = self.new_project.get_or_insert_with(String::new);
             let edit = ui.add_sized(
                 vec2(ui.available_width(), 28.0),
-                egui::TextEdit::singleline(draft).hint_text("项目名(文件夹名)").margin(vec2(8.0, 4.0)),
+                egui::TextEdit::singleline(draft).hint_text(t("项目名(文件夹名)", "Project name (folder name)")).margin(vec2(8.0, 4.0)),
             );
             // 刚打开时把焦点从终端拿过来;之后不再抢,免得用户点别处又被拉回来
             if self.new_project_focus || ui.ctx().memory(|m| m.focused().is_none()) {
@@ -989,15 +993,15 @@ impl VoiceGhosttyApp {
             let note = match (&preview, name.is_empty()) {
                 (Some(path), _) => RichText::new(path).font(style::small()).color(p.text3),
                 (None, true) => RichText::new(" ").font(style::small()),
-                (None, false) => RichText::new("名字不能含 / 或 \\,也不能是 . 或 ..").font(style::small()).color(p.error),
+                (None, false) => RichText::new(t("名字不能含 / 或 \\,也不能是 . 或 ..", "The name can't contain / or \\, or be . or ..")).font(style::small()).color(p.error),
             };
             ui.add(egui::Label::new(note).truncate());
             ui.add_space(16.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::button(ui, "创建并启动", kit::Kind::Primary, valid).clicked() || (valid && ui.input(|i| i.key_pressed(Key::Enter))) {
+                if kit::button(ui, t("创建并启动", "Create and start"), kit::Kind::Primary, valid).clicked() || (valid && ui.input(|i| i.key_pressed(Key::Enter))) {
                     confirm = true;
                 }
-                if kit::button(ui, "取消", kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     cancel = true;
                 }
             });
@@ -1016,12 +1020,12 @@ impl VoiceGhosttyApp {
                 if !self.settings.claude_dirs.contains(&dir) {
                     self.settings.claude_dirs.push(dir.clone());
                     if let Err(e) = self.settings.save() {
-                        self.set_status(format!("设置保存失败:{e}"), true);
+                        self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
                     }
                 }
                 self.launch_claude_in(&dir);
                 let shown = vg_core::loader::tilde(&dir);
-                let msg = if created { format!("已新建 {shown},加入常用项目并启动 Claude") } else { format!("{shown} 已存在,加入常用项目并启动 Claude") };
+                let msg = if created { tr!("已新建 {shown},加入常用项目并启动 Claude", "Created {shown}, added to Projects and started Claude") } else { tr!("{shown} 已存在,加入常用项目并启动 Claude", "{shown} already exists; added to Projects and started Claude") };
                 self.set_status(msg, false);
             }
             Err(e) => self.set_status(e, true),
@@ -1040,14 +1044,14 @@ impl VoiceGhosttyApp {
         let two_cols = width >= 560.0;
         kit::window("快捷键").anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(width);
-            close = kit::window_header(ui, "快捷键", Some(&format!("随时按 {} 打开这张表", Action::Help.label())));
+            close = kit::window_header(ui, t("快捷键", "Keyboard shortcuts"), Some(&tr!("随时按 {} 打开这张表", "Press {} anytime to open this shortcuts sheet", Action::Help.label())));
             let global = self.global_hotkey_label();
             let sections = shortcuts::help_sections(&self.ptt_key_label(), global.as_deref());
-            let show_section = |col: &mut Ui, title: &str, rows: &[(String, &str)]| {
-                kit::section(col, title);
+            let show_section = |col: &mut Ui, section: &shortcuts::HelpSection| {
+                kit::section(col, section.title);
                 kit::card(col, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
-                    for (keys, desc) in rows {
+                    for (keys, desc) in &section.rows {
                         // 先放右边的按键,说明只用剩下的宽度,放不下就截断(悬停看全文),不再和按键叠在一起
                         ui.allocate_ui_with_layout(vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             shortcut_keys(ui, &p, keys);
@@ -1065,18 +1069,17 @@ impl VoiceGhosttyApp {
                 ui.add_space(10.0);
                 if two_cols {
                     // 两栏按行数大致对半分
-                    let (left, right): (Vec<_>, Vec<_>) =
-                        sections.iter().partition(|(t, _)| ["语音", "标签页", "其他"].contains(t));
+                    let (left, right): (Vec<_>, Vec<_>) = sections.iter().partition(|s| s.group.left_column());
                     ui.columns(2, |cols| {
                         for (col, list) in cols.iter_mut().zip([left, right]) {
-                            for (title, rows) in list {
-                                show_section(col, title, rows);
+                            for section in list {
+                                show_section(col, section);
                             }
                         }
                     });
                 } else {
-                    for (title, rows) in &sections {
-                        show_section(ui, title, rows);
+                    for section in &sections {
+                        show_section(ui, section);
                     }
                 }
             });
@@ -1096,17 +1099,17 @@ impl VoiceGhosttyApp {
             .inner_margin(22);
         egui::Modal::new(egui::Id::new("confirm-quit")).frame(frame).backdrop_color(Color32::from_black_alpha(110)).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.label(RichText::new("退出 VoiceGhostty?").font(crate::fonts::semibold(16.0)).color(p.text));
+            ui.label(RichText::new(t("退出 VoiceGhostty?", "Quit VoiceGhostty?")).font(crate::fonts::semibold(16.0)).color(p.text));
             ui.add_space(4.0);
             let n = self.ws.panes.len();
-            ui.label(RichText::new(format!("{n} 个窗格里的 shell,以及其中正在运行的程序,都会被挂断。")).color(p.text2));
+            ui.label(RichText::new(tr!("{n} 个窗格里的 shell,以及其中正在运行的程序,都会被挂断。", "The shells in {n} panes, and any programs running in them, will be terminated.")).color(p.text2));
             ui.add_space(18.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::button(ui, "退出", kit::Kind::Danger, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                if kit::button(ui, t("退出", "Quit"), kit::Kind::Danger, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.quit_confirmed = true;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
-                if kit::button(ui, "取消", kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                     self.confirm_quit = false;
                 }
             });
@@ -1122,16 +1125,16 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
 /// 快捷键表最上面:状态栏右下角那排图标各是什么(它们没有文字,新用户只能挨个悬停去猜)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
     let items: [(Icon, &str, &str); 8] = [
-        (Icon::FolderPlay, "常用项目", "进入保存的目录并启动 Claude,也能新建项目"),
-        (Icon::Phone, "手机输入", "扫码后在手机上向终端打字、看状态灯"),
-        (Icon::Chart, "用量洞察", "Token 用量、折合费用和省钱建议"),
-        (Icon::Blocks, "加载器", "把技能、Agent、插件、MCP 加载进当前项目"),
-        (Icon::Sidebar, "窗格列表", "左侧列出所有分屏和状态灯"),
-        (Icon::Keyboard, "快捷键", "就是这张表"),
-        (Icon::Gear, "设置", "语音引擎、麦克风、主题、快捷按钮等"),
-        (Icon::More, "快捷按钮", "窗口窄时收起来的快捷按钮;右键按钮可编辑"),
+        (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
+        (Icon::Phone, t("手机输入", "Phone input"), t("扫码后在手机上向终端打字、看状态灯", "Scan to type into the terminal and see status lights from your phone")),
+        (Icon::Chart, t("用量洞察", "Usage insights"), t("Token 用量、折合费用和省钱建议", "Token usage, estimated cost and savings tips")),
+        (Icon::Blocks, t("加载器", "Loader"), t("把技能、Agent、插件、MCP 加载进当前项目", "Load skills, agents, plugins and MCP into the current project")),
+        (Icon::Sidebar, t("窗格列表", "Pane list"), t("左侧列出所有分屏和状态灯", "Lists every split and its status light on the left")),
+        (Icon::Keyboard, t("快捷键", "Shortcuts"), t("就是这张表", "This shortcuts sheet")),
+        (Icon::Gear, t("设置", "Settings"), t("语音引擎、麦克风、主题、快捷按钮等", "Voice engine, microphone, theme, quick buttons and more")),
+        (Icon::More, t("快捷按钮", "Quick buttons"), t("窗口窄时收起来的快捷按钮;右键按钮可编辑", "Quick buttons collapsed when the window is narrow; right-click a button to edit")),
     ];
-    kit::section(ui, "状态栏图标");
+    kit::section(ui, t("状态栏图标", "Status bar icons"));
     kit::card(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 4.0;
         let cols = if two_cols { 2 } else { 1 };
@@ -1156,7 +1159,7 @@ fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
             }
         }
         ui.label(
-            RichText::new("左边是语音:点「听写 / 自然语言」切模式,点麦克风胶囊开始录音;底部的 claude 用量条可以点开看这个项目的用量")
+            RichText::new(t("左边是语音:点「听写 / 自然语言」切模式,点麦克风胶囊开始录音;底部的 claude 用量条可以点开看这个项目的用量", "On the left is voice: click Dictation / AI to switch modes, click the mic capsule to record; click the claude usage bar to see this project's usage"))
                 .font(style::small())
                 .color(p.text3),
         );
@@ -1212,46 +1215,16 @@ fn capsule_filled(ui: &mut Ui, h: f32, fill: Color32, content: impl FnOnce(&mut 
         .response
 }
 
-enum KeyToken {
-    Cap(String),
-    Text(String),
-}
-
-/// 帮助表右侧的按键拆成一串:"⌘⇧] / ⌘⇧[" → 键帽 ⌘ ⇧ ] 、文字 /、键帽 ⌘ ⇧ [;
-/// "按住空格" → 文字 按住、键帽 空格;"⌘⌥← 等方向键" → 键帽 + 文字;纯中文说明("双击标签")就是文字
-fn key_tokens(keys: &str) -> Vec<KeyToken> {
-    let is_cjk = |c: char| ('\u{4e00}'..='\u{9fff}').contains(&c);
-    let caps = |s: &str| kit::split_keys(&s.replace('^', "⌃")).into_iter().map(KeyToken::Cap).collect::<Vec<_>>();
-    let mut out = vec![];
-    for (n, part) in keys.split(" / ").enumerate() {
-        if n > 0 {
-            out.push(KeyToken::Text("/".into()));
-        }
-        if let Some(rest) = part.strip_prefix("按住") {
-            out.push(KeyToken::Text("按住".into()));
-            out.push(KeyToken::Cap(rest.into()));
-        } else if let Some((k, words)) = part.split_once(' ').filter(|(k, _)| !k.chars().any(is_cjk)) {
-            out.extend(caps(k));
-            out.push(KeyToken::Text(words.into()));
-        } else if part.chars().any(is_cjk) {
-            out.push(KeyToken::Text(part.into()));
-        } else {
-            out.extend(caps(part));
-        }
-    }
-    out
-}
-
 /// 在 right_to_left 布局里倒着放,屏幕上是正序
-fn shortcut_keys(ui: &mut Ui, p: &Palette, keys: &str) {
+fn shortcut_keys(ui: &mut Ui, p: &Palette, keys: &[KeyToken]) {
     ui.spacing_mut().item_spacing.x = 3.0;
-    for token in key_tokens(keys).into_iter().rev() {
+    for token in keys.iter().rev() {
         match token {
             KeyToken::Cap(k) => {
-                kit::keycap(ui, &k);
+                kit::keycap(ui, k);
             }
             KeyToken::Text(t) => {
-                ui.label(RichText::new(t).font(style::small()).color(p.text3));
+                ui.add(egui::Label::new(RichText::new(t).font(style::small()).color(p.text3)).extend());
             }
         }
     }
@@ -1260,30 +1233,4 @@ fn shortcut_keys(ui: &mut Ui, p: &Palette, keys: &str) {
 /// "whisper · ggml-large-v3-turbo.bin" → "whisper · large-v3-turbo"
 fn pretty_engine(name: &str) -> String {
     name.replace("ggml-", "").replace(".bin", "")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{key_tokens, KeyToken};
-
-    fn show(keys: &str) -> String {
-        key_tokens(keys)
-            .into_iter()
-            .map(|t| match t {
-                KeyToken::Cap(k) => format!("[{k}]"),
-                KeyToken::Text(t) => t,
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
-    #[test]
-    fn help_keys_become_caps_and_words() {
-        assert_eq!(show("⌘⇧] / ⌘⇧["), "[⌘] [⇧] []] / [⌘] [⇧] [[]");
-        assert_eq!(show("按住空格"), "按住 [空格]");
-        assert_eq!(show("⌘⌥← 等方向键"), "[⌘] [⌥] [←] 等方向键");
-        assert_eq!(show("双击标签"), "双击标签");
-        assert_eq!(show("⌘^1…⌘^8"), "[⌘⌃1…⌘⌃8]");
-        assert_eq!(show("Ctrl+Shift+D"), "[Ctrl] [Shift] [D]");
-    }
 }

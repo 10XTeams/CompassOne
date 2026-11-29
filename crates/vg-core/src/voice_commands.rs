@@ -30,25 +30,41 @@ impl VoiceCommand {
     /// 状态栏里显示的动作名
     pub fn label(self) -> String {
         match self {
-            VoiceCommand::ClearScreen => "清屏".into(),
-            VoiceCommand::NewTab => "新建标签页".into(),
-            VoiceCommand::CloseActive => "关闭分屏 / 标签页".into(),
-            VoiceCommand::NextTab => "下一个标签页".into(),
-            VoiceCommand::PrevTab => "上一个标签页".into(),
-            VoiceCommand::Tab(n) => format!("第 {n} 个标签页"),
-            VoiceCommand::LastTab => "最后一个标签页".into(),
-            VoiceCommand::SplitRight => "向右分屏".into(),
-            VoiceCommand::SplitDown => "向下分屏".into(),
-            VoiceCommand::Find => "搜索".into(),
-            VoiceCommand::Dictation => "听写模式".into(),
-            VoiceCommand::NaturalLanguage => "自然语言模式".into(),
-            VoiceCommand::UndoVoice => "撤销上次语音输入".into(),
-            VoiceCommand::Insights => "用量洞察".into(),
+            VoiceCommand::ClearScreen => crate::i18n::t("清屏", "Clear screen").into(),
+            VoiceCommand::NewTab => crate::i18n::t("新建标签页", "New tab").into(),
+            VoiceCommand::CloseActive => crate::i18n::t("关闭分屏 / 标签页", "Close split / tab").into(),
+            VoiceCommand::NextTab => crate::i18n::t("下一个标签页", "Next tab").into(),
+            VoiceCommand::PrevTab => crate::i18n::t("上一个标签页", "Previous tab").into(),
+            VoiceCommand::Tab(n) => crate::tr!("第 {n} 个标签页", "Tab {n}"),
+            VoiceCommand::LastTab => crate::i18n::t("最后一个标签页", "Last tab").into(),
+            VoiceCommand::SplitRight => crate::i18n::t("向右分屏", "Split right").into(),
+            VoiceCommand::SplitDown => crate::i18n::t("向下分屏", "Split down").into(),
+            VoiceCommand::Find => crate::i18n::t("搜索", "Search").into(),
+            VoiceCommand::Dictation => crate::i18n::t("听写模式", "Dictation mode").into(),
+            VoiceCommand::NaturalLanguage => crate::i18n::t("自然语言模式", "AI mode").into(),
+            VoiceCommand::UndoVoice => crate::i18n::t("撤销上次语音输入", "Undo last voice input").into(),
+            VoiceCommand::Insights => crate::i18n::t("用量洞察", "Usage insights").into(),
         }
     }
 
-    /// 帮助窗口里列的说法:(怎么说, 做什么)
+    /// 帮助窗口里列的说法:(怎么说, 做什么)。英文界面只列 FIXED / tab_number 里真能识别的英文说法
     pub fn help() -> Vec<(&'static str, &'static str)> {
+        if crate::i18n::is_en() {
+            return vec![
+                ("clear screen", "Clear the screen"),
+                ("new tab", "New tab"),
+                ("close tab / close pane", "Close the current split or tab"),
+                ("next tab / previous tab", "Switch tabs"),
+                ("tab 2 / go to tab three", "Go to tab N"),
+                ("last tab", "Last tab"),
+                ("split right / split down", "Split"),
+                ("search / find", "Open history search"),
+                ("dictation mode", "Switch to Dictation"),
+                ("natural language mode", "Switch to AI mode"),
+                ("undo", "Undo the last voice input"),
+                ("usage", "Open usage insights"),
+            ];
+        }
         vec![
             ("清屏", "清屏"),
             ("新标签 / 新建标签页", "新建标签页"),
@@ -226,5 +242,18 @@ mod tests {
         assert_eq!(parse("go to tab three"), Some(VoiceCommand::Tab(3)));
         assert_eq!(parse("第十个标签"), None);
         assert_eq!(parse("第二个文件"), None);
+    }
+
+    #[test]
+    fn help_sayings_are_recognized() {
+        for lang in [crate::i18n::Lang::Zh, crate::i18n::Lang::En] {
+            crate::i18n::set_thread_lang(Some(lang));
+            for (say, _) in VoiceCommand::help() {
+                for one in say.split(" / ") {
+                    assert!(parse(one).is_some(), "{lang:?}: {one}");
+                }
+            }
+        }
+        crate::i18n::set_thread_lang(None);
     }
 }

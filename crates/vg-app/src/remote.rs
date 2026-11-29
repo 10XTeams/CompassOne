@@ -120,6 +120,9 @@ impl Host for RemoteHost {
     }
 }
 
+/// 服务没起来时隔多久重试
+const RETRY_AFTER: Duration = Duration::from_secs(3);
+
 /// 「手机输入」的运行状态
 pub(crate) struct Remote {
     pub host: Arc<RemoteHost>,
@@ -128,6 +131,8 @@ pub(crate) struct Remote {
     pub error: Option<String>,
     /// 正在用的 token 与端口,设置变了就重启服务
     running: Option<(String, u16)>,
+    /// 上次没起来的 token / 端口和时间:隔一会儿再试,端口空出来后自己恢复
+    failed: Option<((String, u16), Instant)>,
     /// 本机局域网地址(两秒刷新一次)与选中的那个
     addrs: Vec<(String, Ipv4Addr)>,
     addrs_at: Option<Instant>,
@@ -141,6 +146,7 @@ impl Remote {
             server: None,
             error: None,
             running: None,
+            failed: None,
             addrs: Vec::new(),
             addrs_at: None,
             addr_choice: 0,
@@ -152,6 +158,7 @@ impl Remote {
         if !enabled {
             self.server = None;
             self.running = None;
+            self.failed = None;
             self.error = None;
             return;
         }
@@ -159,18 +166,36 @@ impl Remote {
         if self.running.as_ref() == Some(&want) {
             return;
         }
+        if self.failed.as_ref().is_some_and(|(w, at)| *w == want && at.elapsed() < RETRY_AFTER) {
+            return;
+        }
         // 先停旧的,释放端口
         self.server = None;
-        self.running = Some(want);
+        self.running = None;
         match Server::start(port, token, self.host.clone()) {
             Ok(s) => {
                 self.server = Some(s);
+                self.running = Some(want);
+                self.failed = None;
                 self.error = None;
             }
-            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                self.error = Some(format!("端口 {port} 已被占用,换一个端口再试"));
+            Err(e) => {
+                self.error = Some(if e.kind() == std::io::ErrorKind::AddrInUse {
+                    vg_core::tr!("端口 {port} 已被占用,换一个端口再试", "Port {port} is already in use. Try another port")
+                } else {
+                    vg_core::tr!("无法开始监听:{e}", "Couldn't start listening: {e}")
+                });
+                self.failed = Some((want, Instant::now()));
+                self.host.ctx.request_repaint_after(RETRY_AFTER);
             }
-            Err(e) => self.error = Some(format!("无法开始监听:{e}")),
+        }
+    }
+
+    /// 切了界面语言:没起来的话清掉旧语言的报错,下一帧立即重试并用新语言重写
+    pub fn relocalize(&mut self) {
+        if self.failed.take().is_some() {
+            self.error = None;
+            self.host.ctx.request_repaint();
         }
     }
 

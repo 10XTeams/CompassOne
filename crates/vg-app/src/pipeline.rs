@@ -7,6 +7,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use vg_core::i18n::t;
 use vg_core::nl2command::TerminalContext;
 use vg_core::voice_commands::{self, VoiceCommand};
 use vg_core::{nl2command, ollama, rewrite, Config};
@@ -30,8 +31,8 @@ pub enum VoiceMode {
 impl VoiceMode {
     pub fn label(self) -> &'static str {
         match self {
-            VoiceMode::Dictation => "听写",
-            VoiceMode::NaturalLanguage => "自然语言",
+            VoiceMode::Dictation => t("听写", "Dictation"),
+            VoiceMode::NaturalLanguage => t("自然语言", "AI"),
         }
     }
 }
@@ -143,12 +144,12 @@ fn run(
         Ok(e) => e,
         Err(e) => return PipelineEvent::Error(e.to_string()),
     };
-    let _ = tx.send(PipelineEvent::Stage("识别中…"));
+    let _ = tx.send(PipelineEvent::Stage(t("识别中…", "Transcribing…")));
     let opts = transcribe_options(config, hotwords);
     let text = match vg_voice::transcribe(engine.as_ref(), &clip, &opts) {
         Ok(Some(t)) => t,
         Ok(None) => return PipelineEvent::Nothing,
-        Err(e) => return PipelineEvent::Error(format!("{} 识别失败:{e:#}", engine.name())),
+        Err(e) => return PipelineEvent::Error(vg_core::tr!("{} 识别失败:{e:#}", "{} transcription failed: {e:#}", engine.name())),
     };
     // 个人词典先于一切:同音别字纠正过再往下走
     let text = rewrite::apply_dictionary(&text, &config.voice.replacements);
@@ -167,17 +168,17 @@ fn run(
         VoiceMode::NaturalLanguage => {
             // 纠错只能锦上添花:服务没开/输出异常一律用原文
             let intent = if config.correction_enabled {
-                let _ = tx.send(PipelineEvent::Stage("整理语句…"));
+                let _ = tx.send(PipelineEvent::Stage(t("整理语句…", "Tidying up…")));
                 ollama::correct(&text, &config.llm_local_model, &config.llm_local_url)
                     .unwrap_or_else(|_| text.clone())
             } else {
                 text.clone()
             };
-            let _ = tx.send(PipelineEvent::Stage("生成命令…"));
+            let _ = tx.send(PipelineEvent::Stage(t("生成命令…", "Generating command…")));
             match nl2command::translate(&intent, context, config) {
                 Ok(t) => PipelineEvent::Insert {
                     text: nl2command::strip_newlines(&t.command),
-                    explanation: Some(format!("「{intent}」→ {}", t.explanation)),
+                    explanation: Some(vg_core::tr!("「{intent}」→ {}", "\"{intent}\" → {}", t.explanation)),
                 },
                 Err(e) => PipelineEvent::Error(e.to_string()),
             }

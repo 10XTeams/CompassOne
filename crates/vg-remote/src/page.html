@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#141519">
-<title>VoiceGhostty · 手机输入</title>
+<title>VoiceGhostty</title>
 <style>
 :root{
   --bg:#141519;--term:#1b1d22;--chrome:#22242a;--control:#2c2f36;--border:#33363e;
@@ -59,21 +59,21 @@ textarea:focus{border-color:var(--accent)}
 <body>
 <header>
   <h1>VoiceGhostty</h1>
-  <div class="conn" id="conn"><i></i><span>连接中…</span></div>
+  <div class="conn" id="conn"><i></i><span></span></div>
 </header>
 <div class="banner" id="banner"></div>
-<nav class="panes" id="panes" aria-label="窗格"></nav>
+<nav class="panes" id="panes"></nav>
 <div class="status" id="status"></div>
-<pre id="screen" class="empty">正在读取窗格…</pre>
+<pre id="screen" class="empty"></pre>
 <div class="keys" id="keys">
-  <button type="button" data-key="enter">回车</button>
+  <button type="button" data-key="enter"></button>
   <button type="button" data-key="esc">Esc</button>
   <button type="button" data-key="ctrl-c">⌃C</button>
   <span class="sep"></span>
-  <button type="button" data-key="up" aria-label="上">↑</button>
-  <button type="button" data-key="down" aria-label="下">↓</button>
-  <button type="button" data-key="left" aria-label="左">←</button>
-  <button type="button" data-key="right" aria-label="右">→</button>
+  <button type="button" data-key="up">↑</button>
+  <button type="button" data-key="down">↓</button>
+  <button type="button" data-key="left">←</button>
+  <button type="button" data-key="right">→</button>
   <span class="sep"></span>
   <button type="button" data-text="1">1</button>
   <button type="button" data-text="2">2</button>
@@ -81,20 +81,39 @@ textarea:focus{border-color:var(--accent)}
   <span class="sep"></span>
   <button type="button" data-key="tab">Tab</button>
   <button type="button" data-key="shift-tab">⇧Tab</button>
-  <button type="button" data-key="backspace" aria-label="退格">⌫</button>
+  <button type="button" data-key="backspace">⌫</button>
 </div>
-<label class="opts"><input type="checkbox" id="enter"> 发送后回车</label>
+<label class="opts"><input type="checkbox" id="enter"> <span id="enter-label"></span></label>
 <form id="form">
-  <textarea id="text" rows="1" placeholder="发给终端的内容,可用键盘听写" enterkeyhint="send"></textarea>
-  <button class="send" id="send" type="submit">发送</button>
+  <textarea id="text" rows="1" enterkeyhint="send"></textarea>
+  <button class="send" id="send" type="submit"></button>
 </form>
 <script>
 (function () {
   "use strict";
+  // 界面语言跟随电脑上的 VoiceGhostty:服务端返回页面时改写 <html lang>。文案中英成对写在调用处
+  var EN = document.documentElement.lang === "en";
+  function t(zh, en) { return EN ? en : zh; }
+  var $ = function (id) { return document.getElementById(id); };
+
+  // 静态文案
+  document.title = t("VoiceGhostty · 手机输入", "VoiceGhostty · Phone input");
+  $("conn").querySelector("span").textContent = t("连接中…", "Connecting…");
+  $("panes").setAttribute("aria-label", t("窗格", "Panes"));
+  $("screen").textContent = t("正在读取窗格…", "Loading panes…");
+  var keyAria = { up: t("上", "Up"), down: t("下", "Down"), left: t("左", "Left"), right: t("右", "Right"), backspace: t("退格", "Delete") };
+  Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (b) {
+    var k = b.dataset.key;
+    if (keyAria[k]) b.setAttribute("aria-label", keyAria[k]);
+  });
+  document.querySelector('#keys button[data-key="enter"]').textContent = t("回车", "Return");
+  $("enter-label").textContent = t("发送后回车", "Press Return after sending");
+  $("text").placeholder = t("发给终端的内容,可用键盘听写", "Text for the terminal · keyboard dictation works");
+  $("send").textContent = t("发送", "Send");
+
   // token 留在地址里:刷新、加到主屏幕后还能用;作废后整条链接失效
   var token = new URLSearchParams(location.search).get("t") || "";
 
-  var $ = function (id) { return document.getElementById(id); };
   var selected = Number(sessionStorage.getItem("vg-pane")) || null;
   var panes = [];
   var stickBottom = true;
@@ -155,11 +174,11 @@ textarea:focus{border-color:var(--accent)}
     if (cur) {
       var b = document.createElement("b"); b.textContent = cur.label; st.appendChild(b);
       var info = document.createElement("span");
-      info.textContent = cur.active ? "· 电脑上正看着这个窗格" : "";
+      info.textContent = cur.active ? t("· 电脑上正看着这个窗格", "· Showing on your computer") : "";
       st.appendChild(info);
       if (!cur.active) {
         var f = document.createElement("button");
-        f.className = "focus"; f.type = "button"; f.textContent = "在电脑上切过去";
+        f.className = "focus"; f.type = "button"; f.textContent = t("在电脑上切过去", "Show on computer");
         f.onclick = function () { command({ type: "focus", pane: cur.id }); };
         st.appendChild(f);
       }
@@ -183,7 +202,7 @@ textarea:focus{border-color:var(--accent)}
   function renderScreen(text) {
     if (text === lastScreen) return;
     lastScreen = text;
-    if (!text) { screen.className = "empty"; screen.textContent = "屏幕上还没有内容"; return; }
+    if (!text) { screen.className = "empty"; screen.textContent = t("屏幕上还没有内容", "Nothing on screen yet"); return; }
     screen.className = "";
     screen.textContent = text;
     if (stickBottom) screen.scrollTop = screen.scrollHeight;
@@ -203,15 +222,15 @@ textarea:focus{border-color:var(--accent)}
       }
       renderPanes();
       if (s.screen_pane === selected) renderScreen(s.screen);
-      setConn(true, "已连接");
+      setConn(true, t("已连接", "Connected"));
       banner("");
     }).catch(function (e) {
       if (e && e.forbidden) {
-        setConn(false, "未授权");
-        banner("链接无效或已作废,请在电脑上打开「手机输入」重新扫码。");
+        setConn(false, t("未授权", "Not authorized"));
+        banner(t("链接无效或已作废,请在电脑上打开「手机输入」重新扫码。", "This link is invalid or has been revoked. Open Phone input on your computer and scan the code again."));
       } else {
-        setConn(false, "连不上");
-        banner("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。");
+        setConn(false, t("连不上", "Offline"));
+        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Phone input is on in VoiceGhostty."));
       }
     }).then(function () {
       polling = false;
@@ -222,7 +241,7 @@ textarea:focus{border-color:var(--accent)}
 
   function command(c) {
     return api("POST", "/api/command", c).then(function () { setTimeout(function () { poll(true); }, 250); })
-      .catch(function (e) { banner(e && e.forbidden ? "链接已作废,请重新扫码。" : "发送失败,请重试。"); throw e; });
+      .catch(function (e) { banner(e && e.forbidden ? t("链接已作废,请重新扫码。", "This link has been revoked. Scan the code again.") : t("发送失败,请重试。", "Couldn't send. Try again.")); throw e; });
   }
 
   $("keys").addEventListener("click", function (ev) {
@@ -253,7 +272,7 @@ textarea:focus{border-color:var(--accent)}
     }
   });
 
-  if (!token) { setConn(false, "未授权"); banner("请在电脑上打开「手机输入」扫码进入。"); }
+  if (!token) { setConn(false, t("未授权", "Not authorized")); banner(t("请在电脑上打开「手机输入」扫码进入。", "Open Phone input on your computer and scan the code to get started.")); }
   else poll(true);
 })();
 </script>

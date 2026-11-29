@@ -17,12 +17,13 @@ mod net;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use vg_core::i18n::t;
 
 pub use net::lan_addresses;
 
@@ -130,7 +131,7 @@ impl Server {
     /// 在 `0.0.0.0:port` 上开始监听(`port` 为 0 时由系统挑一个)
     pub fn start(port: u16, token: &str, host: Arc<dyn Host>) -> io::Result<Server> {
         if token.len() < 16 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "token 太短"));
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, t("token 太短", "Token is too short")));
         }
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
         let port = listener.local_addr()?.port();
@@ -196,18 +197,39 @@ pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
     Some((width, cells))
 }
 
+/// 同时处理的连接数上限:手机页面只有一两个请求在飞,多出来的直接断开,
+/// 免得局域网里有人开一堆空连接把线程耗光(token 校验在读完请求之后)
+const MAX_CONNECTIONS: usize = 32;
+
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+    let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         let Ok(stream) = stream else { continue };
+        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+            active.fetch_sub(1, Ordering::AcqRel);
+            continue; // stream 在这里 drop,连接关闭
+        }
+        // 线程结束或没起来(闭包被丢弃)时都会归还名额
+        let slot = Slot(active.clone());
         let shared = shared.clone();
         let _ = std::thread::Builder::new().name("vg-remote-conn".into()).spawn(move || {
+            let _slot = slot;
             if let Err(e) = handle(stream, &shared) {
                 log::debug!("remote: {e}");
             }
         });
+    }
+}
+
+/// 占着一个连接名额,drop 时归还
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -236,9 +258,9 @@ const HTML: &str = "text/html; charset=utf-8";
 fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -> Reply {
     if req.path == "/" && req.method == "GET" {
         if !authorized {
-            return (403, HTML, FORBIDDEN_PAGE.as_bytes().to_vec());
+            return (403, HTML, forbidden_page().into_bytes());
         }
-        return (200, HTML, PAGE.as_bytes().to_vec());
+        return (200, HTML, page().into_bytes());
     }
     if !req.path.starts_with("/api/") {
         return (404, "text/plain; charset=utf-8", b"not found".to_vec());
@@ -273,10 +295,26 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 const PAGE: &str = include_str!("page.html");
 
-const FORBIDDEN_PAGE: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+/// 手机网页跟随电脑上的界面语言(不看手机浏览器的语言):只改写 `<html lang>`,
+/// 页面 JS 据此二选一显示文案。手机开着时电脑切了语言,刷新页面生效
+fn page() -> String {
+    if !vg_core::i18n::is_en() {
+        return PAGE.to_string();
+    }
+    PAGE.replacen(r#"<html lang="zh-CN">"#, r#"<html lang="en">"#, 1)
+}
+
+fn forbidden_page() -> String {
+    format!(
+        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>VoiceGhostty</title>
-<style>body{font-family:-apple-system,system-ui,sans-serif;background:#17181c;color:#d8dae0;display:grid;place-items:center;height:100vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}p{color:#8b8f99;font-size:14px;line-height:1.6}</style>
-</head><body><div><h2>链接无效或已作废</h2><p>请在电脑上的 VoiceGhostty 打开「手机输入」,重新扫码。</p></div></body></html>"#;
+<style>body{{font-family:-apple-system,system-ui,sans-serif;background:#17181c;color:#d8dae0;display:grid;place-items:center;height:100vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}p{{color:#8b8f99;font-size:14px;line-height:1.6}}</style>
+</head><body><div><h2>{title}</h2><p>{body}</p></div></body></html>"#,
+        lang = t("zh-CN", "en"),
+        title = t("链接无效或已作废", "This link is invalid or has been revoked"),
+        body = t("请在电脑上的 VoiceGhostty 打开「手机输入」,重新扫码。", "Open Phone input in VoiceGhostty on your computer and scan the code again."),
+    )
+}
 
 #[cfg(test)]
 mod tests {
@@ -343,6 +381,21 @@ mod tests {
         assert_eq!(c, Command::Text { pane: 3, text: "hi".into(), enter: true });
         let k: Command = serde_json::from_str(r#"{"type":"key","pane":1,"key":"shift-tab"}"#).unwrap();
         assert_eq!(k, Command::Key { pane: 1, key: Key::ShiftTab });
+    }
+
+    #[test]
+    fn pages_follow_desktop_language() {
+        use vg_core::i18n::{set_thread_lang, Lang};
+        set_thread_lang(Some(Lang::Zh));
+        assert!(page().contains(r#"<html lang="zh-CN">"#));
+        assert!(forbidden_page().contains("链接无效或已作废"));
+        set_thread_lang(Some(Lang::En));
+        let en = page();
+        assert!(en.contains(r#"<html lang="en">"#) && !en.contains("zh-CN"), "注入点没找到");
+        assert!(en.contains(r#"document.documentElement.lang === "en""#));
+        let en = forbidden_page();
+        assert!(en.contains(r#"lang="en""#) && en.contains("revoked"));
+        set_thread_lang(None);
     }
 
     #[test]

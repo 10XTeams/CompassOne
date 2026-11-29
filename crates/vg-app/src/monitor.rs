@@ -78,9 +78,13 @@ impl Monitor {
 
 /// 发一条系统通知:「<目录>:已完成 / 等你输入」。多个窗格同一 tick 变灯就合成一条
 fn notify_attention(items: &[(vg_core::SessionStatus, String)]) {
-    let body = items.iter().map(|(s, name)| format!("{name}:{}", s.label())).collect::<Vec<_>>().join("\n");
+    let body = items.iter().map(|(s, name)| vg_core::tr!("{name}:{}", "{name}: {}", s.label())).collect::<Vec<_>>().join("\n");
     let waiting = items.iter().any(|(s, _)| *s == vg_core::SessionStatus::Waiting);
-    let title = if waiting { "VoiceGhostty · 等你输入" } else { "VoiceGhostty · 已完成" };
+    let title = if waiting {
+        vg_core::i18n::t("VoiceGhostty · 等你输入", "VoiceGhostty · Waiting for you")
+    } else {
+        vg_core::i18n::t("VoiceGhostty · 已完成", "VoiceGhostty · Done")
+    };
     crate::notify::send(title, &body);
 }
 

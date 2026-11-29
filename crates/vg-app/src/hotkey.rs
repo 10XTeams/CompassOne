@@ -37,16 +37,19 @@ pub fn parse(spec: &str) -> Result<Option<(u32, u32)>, String> {
             "shift" | "⇧" => modifiers |= SHIFT,
             other => {
                 if key.is_some() {
-                    return Err(format!("热键「{spec}」里有两个主键"));
+                    return Err(vg_core::tr!("热键「{spec}」里有两个主键", "Hotkey \"{spec}\" has two main keys"));
                 }
-                key = Some(key_code(other).ok_or_else(|| format!("热键「{spec}」里不认识的键「{other}」"))?);
+                key = Some(key_code(other).ok_or_else(|| vg_core::tr!("热键「{spec}」里不认识的键「{other}」", "Hotkey \"{spec}\" has an unknown key \"{other}\""))?);
             }
         }
     }
-    let Some(code) = key else { return Err(format!("热键「{spec}」缺主键(如 space、f13)")) };
+    let Some(code) = key else { return Err(vg_core::tr!("热键「{spec}」缺主键(如 space、f13)", "Hotkey \"{spec}\" is missing a main key (e.g. space, f13)")) };
     // 单独一个字母 / 数字做全局热键会把它从所有 App 里抢走,必须带修饰键;功能键可以单独用
     if modifiers == 0 && !is_function_key(code) {
-        return Err(format!("热键「{spec}」需要至少一个修饰键(ctrl / alt / cmd / shift),除非用 F 键"));
+        return Err(vg_core::tr!(
+            "热键「{spec}」需要至少一个修饰键(ctrl / alt / cmd / shift),除非用 F 键",
+            "Hotkey \"{spec}\" needs at least one modifier (ctrl / alt / cmd / shift) unless it's an F key"
+        ));
     }
     Ok(Some((code, modifiers)))
 }
@@ -213,7 +216,7 @@ mod platform {
                 let st = InstallEventHandler(target, handler, types.len() as u32, types.as_ptr(), shared as *mut c_void, &mut handler_ref);
                 if st != 0 {
                     drop(Box::from_raw(shared));
-                    return Err(format!("InstallEventHandler 失败({st})"));
+                    return Err(vg_core::tr!("InstallEventHandler 失败({st})", "InstallEventHandler failed ({st})"));
                 }
                 let id = EventHotKeyID { signature: SIGNATURE, id: 1 };
                 let st = RegisterEventHotKey(key_code, modifiers, id, target, 0, &mut hotkey_ref);
@@ -221,8 +224,12 @@ mod platform {
                     RemoveEventHandler(handler_ref);
                     drop(Box::from_raw(shared));
                     // -9878 = eventHotKeyExistsErr:被别的 App 占了
-                    let why = if st == -9878 { "已被其他程序占用" } else { "系统拒绝" };
-                    return Err(format!("注册全局热键失败:{why}({st})"));
+                    let why = if st == -9878 {
+                        vg_core::i18n::t("已被其他程序占用", "already in use by another app")
+                    } else {
+                        vg_core::i18n::t("系统拒绝", "refused by the system")
+                    };
+                    return Err(vg_core::tr!("注册全局热键失败:{why}({st})", "Couldn't register the global hotkey: {why} ({st})"));
                 }
             }
             Ok(Registration { hotkey: hotkey_ref, handler: handler_ref, shared })
@@ -263,7 +270,7 @@ impl GlobalHotkey {
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (code, mods, tx, ctx, rx);
-            Err("全局热键目前只支持 macOS".to_string())
+            Err(vg_core::i18n::t("全局热键目前只支持 macOS", "Global hotkeys are only supported on macOS").to_string())
         }
     }
 }

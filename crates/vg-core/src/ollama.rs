@@ -77,17 +77,14 @@ pub fn translate(
     });
     let raw = chat(instructions, natural_language, model, base_url, schema, Duration::from_secs(60))
         .map_err(|_| {
-            NlError::Message(format!(
+            NlError::Message(crate::tr!(
+                "本地模型不可用:Ollama 在 {base_url} 运行了吗?`{model}` 拉取了吗(ollama pull {model})?",
                 "Local model unavailable: is Ollama running at {base_url} with `{model}` pulled?"
             ))
         })?;
     let t = parse_loose(&raw);
     if t.command.is_empty() {
-        return Err(NlError::Message(if t.explanation.is_empty() {
-            "Couldn't generate a command; try rephrasing it".into()
-        } else {
-            t.explanation
-        }));
+        return Err(if t.explanation.is_empty() { NlError::cannot_generate() } else { NlError::Message(t.explanation) });
     }
     Ok(t)
 }

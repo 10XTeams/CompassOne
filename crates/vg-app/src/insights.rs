@@ -67,7 +67,7 @@ impl Insights {
                         }
                         Ok(Msg::Clear) => {
                             if let Err(e) = ledger::clear(&dir) {
-                                shared.lock().unwrap().error = Some(format!("清除失败:{e}"));
+                                shared.lock().unwrap().error = Some(vg_core::tr!("清除失败:{e}", "Couldn't clear: {e}"));
                             }
                             reload(&shared, &dir, &ctx);
                         }
@@ -134,7 +134,7 @@ fn run_scan(shared: &Arc<Mutex<Snapshot>>, source: &std::path::Path, dir: &std::
                     .newest_version
                     .filter(|v| scan::newer(v, claude::VERIFIED_VERSION));
             }
-            Err(e) => s.error = Some(format!("整理失败:{e}")),
+            Err(e) => s.error = Some(vg_core::tr!("整理失败:{e}", "Couldn't process usage data: {e}")),
         }
     }
     reload(shared, dir, ctx);

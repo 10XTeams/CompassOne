@@ -98,7 +98,7 @@ pub fn vendor_of(model: &str) -> &'static str {
     } else if m.starts_with("gemini") {
         "Google"
     } else {
-        "其他"
+        crate::i18n::t("其他", "Other")
     }
 }
 

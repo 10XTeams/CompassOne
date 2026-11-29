@@ -7,7 +7,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::i18n::t;
 use crate::nl2command::{NlError, Translation};
+use crate::tr;
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
@@ -53,7 +55,7 @@ pub fn translate(
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
-        .map_err(|e| NlError::Message(format!("Network client error: {e}")))?;
+        .map_err(|e| NlError::Message(tr!("网络客户端出错:{e}", "Network client error: {e}")))?;
 
     let response = client
         .post(ENDPOINT)
@@ -62,12 +64,12 @@ pub fn translate(
         .header("anthropic-beta", FALLBACK_BETA)
         .json(&body)
         .send()
-        .map_err(|e| NlError::Message(format!("Network request failed: {e}")))?;
+        .map_err(|e| NlError::Message(tr!("网络请求失败:{e}", "Network request failed: {e}")))?;
 
     let status = response.status().as_u16();
     let bytes = response
         .bytes()
-        .map_err(|e| NlError::Message(format!("Network request failed: {e}")))?;
+        .map_err(|e| NlError::Message(tr!("网络请求失败:{e}", "Network request failed: {e}")))?;
     if status != 200 {
         return Err(NlError::Message(error_text(status, &bytes)));
     }
@@ -76,12 +78,16 @@ pub fn translate(
 
 fn parse_response(bytes: &[u8]) -> Result<Translation, NlError> {
     let message: MessageResponse = serde_json::from_slice(bytes)
-        .map_err(|_| NlError::Message("Unexpected Claude API response".into()))?;
+        .map_err(|_| NlError::Message(t("Claude API 返回了看不懂的内容", "Unexpected Claude API response").into()))?;
 
     // 安全分类器拒绝(fallback 也没能救回):HTTP 200 + stop_reason=refusal
     if message.stop_reason.as_deref() == Some("refusal") {
         return Err(NlError::Message(
-            "This request was refused by Claude's safety policy; try rephrasing it".into(),
+            t(
+                "这个请求被 Claude 的安全策略拒绝了,换个说法试试",
+                "This request was refused by Claude's safety policy; try rephrasing it",
+            )
+            .into(),
         ));
     }
     // fallback 重跑时 content 里可能先有被中断的块,取最后一个 text 块
@@ -91,9 +97,8 @@ fn parse_response(bytes: &[u8]) -> Result<Translation, NlError> {
         .rev()
         .find(|b| b.kind == "text")
         .and_then(|b| b.text.as_deref())
-        .ok_or_else(|| NlError::Message("Couldn't generate a command; try rephrasing it".into()))?;
-    let parsed: RawSuggestion = serde_json::from_str(text)
-        .map_err(|_| NlError::Message("Couldn't generate a command; try rephrasing it".into()))?;
+        .ok_or_else(|| NlError::cannot_generate())?;
+    let parsed: RawSuggestion = serde_json::from_str(text).map_err(|_| NlError::cannot_generate())?;
     Ok(Translation {
         command: parsed.command.trim().to_string(),
         explanation: parsed.explanation,
@@ -107,16 +112,18 @@ fn error_text(status: u16, body: &[u8]) -> String {
         .ok()
         .map(|e| e.error.message);
     match status {
-        401 => "Invalid API Key; please check the llm-api-key config".into(),
-        403 => format!(
+        401 => t("API Key 无效,请检查配置里的 llm-api-key", "Invalid API Key; please check the llm-api-key config").into(),
+        403 => tr!(
+            "API Key 没有权限:{}",
             "API Key lacks permission: {}",
             api_message.unwrap_or_else(|| "permission_error".into())
         ),
-        429 => "Too many requests (rate limited); please try again later".into(),
-        500.. => "Claude service is temporarily unavailable; please try again later".into(),
-        _ => format!(
+        429 => t("请求太频繁(被限流了),请稍后再试", "Too many requests (rate limited); please try again later").into(),
+        500.. => t("Claude 服务暂时不可用,请稍后再试", "Claude service is temporarily unavailable; please try again later").into(),
+        _ => tr!(
+            "Claude API 出错({status}):{}",
             "Claude API error ({status}): {}",
-            api_message.unwrap_or_else(|| "unknown error".into())
+            api_message.unwrap_or_else(|| t("未知错误", "unknown error").into())
         ),
     }
 }
@@ -170,9 +177,11 @@ mod tests {
 
     #[test]
     fn maps_status_codes() {
+        crate::i18n::set_thread_lang(Some(crate::i18n::Lang::En));
         assert!(error_text(401, b"").contains("Invalid API Key"));
         assert!(error_text(503, b"").contains("temporarily unavailable"));
         let body = br#"{"type":"error","error":{"type":"x","message":"bad model"}}"#;
         assert!(error_text(400, body).contains("bad model"));
+        crate::i18n::set_thread_lang(None);
     }
 }

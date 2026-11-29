@@ -3,6 +3,7 @@
 //! 所以基本用 Ctrl+Shift,分屏移动这类再加 Alt。
 
 use egui::{Key, KeyboardShortcut, Modifiers};
+use vg_core::i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -154,80 +155,148 @@ impl Action {
     }
 }
 
+/// 帮助表右侧的一个片段:键帽,或键帽之间的小字(「按住」「/」「等方向键」、纯说明「双击标签」)
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyToken {
+    Cap(String),
+    Text(String),
+}
+
+/// 帮助窗口的分组标识:不随界面语言变,两栏怎么分靠它
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpGroup {
+    Voice,
+    VoiceCommands,
+    Tabs,
+    Splits,
+    View,
+    Edit,
+    Other,
+}
+
+impl HelpGroup {
+    /// 两栏布局时放左栏(按行数大致对半分)
+    pub fn left_column(self) -> bool {
+        matches!(self, HelpGroup::Voice | HelpGroup::Tabs | HelpGroup::Other)
+    }
+}
+
+pub struct HelpSection {
+    pub group: HelpGroup,
+    pub title: &'static str,
+    /// (右侧按键, 说明)
+    pub rows: Vec<(Vec<KeyToken>, &'static str)>,
+}
+
+/// 一个快捷键标签拆成键帽:"⌘⇧]" → ⌘ ⇧ ];"Ctrl+Shift+D" → Ctrl Shift D;范围("⌘1…⌘8")整体一个
+fn caps(label: &str) -> Vec<KeyToken> {
+    crate::kit::split_keys(&label.replace('^', "⌃")).into_iter().map(KeyToken::Cap).collect()
+}
+
+fn text(s: impl Into<String>) -> KeyToken {
+    KeyToken::Text(s.into())
+}
+
+/// "A / B":A 的键帽、文字 /、B 的键帽
+fn either(a: &str, b: &str) -> Vec<KeyToken> {
+    let mut v = caps(a);
+    v.push(text("/"));
+    v.extend(caps(b));
+    v
+}
+
 /// 帮助窗口的分组,按 Swift 版的结构。`ptt_key`:说话键的名字(默认「空格」);
 /// `global_hotkey`:已注册的全局热键标签,没有则不列
-pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<(&'static str, Vec<(String, &'static str)>)> {
+pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<HelpSection> {
     use Action::*;
-    let row = |a: Action, desc: &'static str| (a.label(), desc);
+    let row = |a: Action, desc: &'static str| (caps(&a.label()), desc);
+    let pair = |a: Action, b: Action, desc: &'static str| (either(&a.label(), &b.label()), desc);
+    // 键帽后面跟一句小字(「⌘⌥← 等方向键」)
+    let arrows = |a: Action, desc: &'static str| {
+        let mut keys = caps(&a.label());
+        keys.push(text(t("等方向键", "+ arrows")));
+        (keys, desc)
+    };
+    // 没有按键、只是一句操作说明(「双击标签」)
+    let gesture = |how: &'static str, desc: &'static str| (vec![text(how)], desc);
     let tab_n = if MAC { "⌘1…⌘8" } else { "Alt+1…8" };
     let move_n = if MAC { "⌘⌃1…⌘⌃8" } else { "Ctrl+Alt+1…8" };
     let mut voice = vec![
-        (format!("按住{ptt_key}"), "说话,松开结束"),
-        row(ToggleRecording, "开始 / 停止录音"),
-        row(ToggleMode, "切换听写 / 自然语言"),
-        row(UndoVoice, "撤销上一次语音上屏(之后没再敲过键才行)"),
+        (vec![text(t("按住", "Hold")), KeyToken::Cap(ptt_key.to_string())], t("说话,松开结束", "Talk; release to finish")),
+        row(ToggleRecording, t("开始 / 停止录音", "Start / stop recording")),
+        row(ToggleMode, t("切换听写 / 自然语言", "Toggle Dictation / AI")),
+        row(UndoVoice, t("撤销上一次语音上屏(之后没再敲过键才行)", "Undo the last voice input (if nothing was typed since)")),
     ];
     if let Some(g) = global_hotkey {
-        voice.push((g.to_string(), "全局热键:窗口在后台也能按住说话"));
+        voice.push((caps(g), t("全局热键:窗口在后台也能按住说话", "Global hotkey: hold to talk even in the background")));
     }
-    let spoken: Vec<(String, &'static str)> =
-        vg_core::voice_commands::VoiceCommand::help().into_iter().map(|(say, does)| (format!("说「{say}」"), does)).collect();
+    let spoken = vg_core::voice_commands::VoiceCommand::help()
+        .into_iter()
+        .map(|(say, does)| (vec![text(vg_core::tr!("说「{say}」", "\"{say}\""))], does))
+        .collect();
+    let section = |group: HelpGroup, title: &'static str, rows| HelpSection { group, title, rows };
     vec![
-        ("语音", voice),
-        ("语音命令", spoken),
-        (
-            "标签页",
+        section(HelpGroup::Voice, t("语音", "Voice"), voice),
+        section(HelpGroup::VoiceCommands, t("语音命令", "Voice commands"), spoken),
+        section(
+            HelpGroup::Tabs,
+            t("标签页", "Tabs"),
             vec![
-                row(NewTab, "新建标签页"),
-                row(Close, "关闭分屏 / 标签页"),
-                (format!("{} / {}", NextTab.label(), PrevTab.label()), "下一个 / 上一个标签页"),
-                (tab_n.into(), "跳到第 N 个标签页"),
-                row(LastTab, "最后一个标签页"),
-                ("双击标签".into(), "改名"),
-                ("右键标签".into(), "改名 / 关闭"),
+                row(NewTab, t("新建标签页", "New tab")),
+                row(Close, t("关闭分屏 / 标签页", "Close split / tab")),
+                pair(NextTab, PrevTab, t("下一个 / 上一个标签页", "Next / previous tab")),
+                (caps(tab_n), t("跳到第 N 个标签页", "Go to tab N")),
+                row(LastTab, t("最后一个标签页", "Last tab")),
+                gesture(t("双击标签", "Double-click tab"), t("改名", "Rename")),
+                gesture(t("右键标签", "Right-click tab"), t("改名 / 关闭", "Rename / close")),
             ],
         ),
-        (
-            "分屏",
+        section(
+            HelpGroup::Splits,
+            t("分屏", "Splits"),
             vec![
-                row(SplitRight, "向右分屏"),
-                row(SplitDown, "向下分屏"),
-                (format!("{} 等方向键", FocusLeft.label()), "按方向切换分屏焦点"),
-                (format!("{} 等方向键", SwapLeft.label()), "与那个方向的分屏交换位置"),
-                (move_n.into(), "移到第 N 个标签页"),
-                (format!("{} / {}", MoveToPrevTab.label(), MoveToNextTab.label()), "移到上一个 / 下一个标签页"),
-                row(MoveToNewTab, "移出成新标签页"),
-                row(ToggleZoom, "放大当前分屏 / 还原"),
-                ("拖动分隔线".into(), "调整分屏大小(双击恢复等分)"),
-                row(EqualizeSplits, "所有分屏恢复等分"),
-                ("点击某个分屏".into(), "语音与输入发往该分屏"),
+                row(SplitRight, t("向右分屏", "Split right")),
+                row(SplitDown, t("向下分屏", "Split down")),
+                arrows(FocusLeft, t("按方向切换分屏焦点", "Move focus between splits")),
+                arrows(SwapLeft, t("与那个方向的分屏交换位置", "Swap with the split in that direction")),
+                (caps(move_n), t("移到第 N 个标签页", "Move to tab N")),
+                pair(MoveToPrevTab, MoveToNextTab, t("移到上一个 / 下一个标签页", "Move to previous / next tab")),
+                row(MoveToNewTab, t("移出成新标签页", "Move to a new tab")),
+                row(ToggleZoom, t("放大当前分屏 / 还原", "Zoom split / restore")),
+                gesture(t("拖动分隔线", "Drag divider"), t("调整分屏大小(双击恢复等分)", "Resize splits (double-click to equalize)")),
+                row(EqualizeSplits, t("所有分屏恢复等分", "Equalize all splits")),
+                gesture(t("点击某个分屏", "Click a split"), t("语音与输入发往该分屏", "Voice and typing go to that split")),
             ],
         ),
-        (
-            "视图",
+        section(
+            HelpGroup::View,
+            t("视图", "View"),
             vec![
-                (format!("{} / {}", FontBigger.label(), FontSmaller.label()), "增大 / 减小字号"),
-                row(FontReset, "重置字号"),
-                row(ClearScreen, "清屏"),
-                row(Find, "搜索历史"),
+                pair(FontBigger, FontSmaller, t("增大 / 减小字号", "Bigger / smaller font")),
+                row(FontReset, t("重置字号", "Reset font size")),
+                row(ClearScreen, t("清屏", "Clear screen")),
+                row(Find, t("搜索历史", "Search history")),
             ],
         ),
-        (
-            "编辑",
-            vec![
-                ((if MAC { "⌘← / ⌘→" } else { "Home / End" }).into(), "光标跳到行首 / 行尾"),
-            ],
+        section(
+            HelpGroup::Edit,
+            t("编辑", "Editing"),
+            vec![(
+                if MAC { either("⌘←", "⌘→") } else { either("Home", "End") },
+                t("光标跳到行首 / 行尾", "Jump to line start / end"),
+            )],
         ),
-        (
-            "其他",
+        section(
+            HelpGroup::Other,
+            t("其他", "Other"),
             vec![
-                row(SelectAll, "全选"),
-                row(Sidebar, "窗格列表侧边栏(所有标签页 / 分屏的状态)"),
-                row(Loader, "加载器(技能 / Agent / 插件 / MCP)"),
-                ("右键快捷按钮".into(), "编辑快捷按钮"),
-                row(Insights, "用量洞察(Token、折合费用、省钱建议)"),
-                row(Settings, "设置"),
-                row(Help, "快捷键帮助"),
+                row(SelectAll, t("全选", "Select all")),
+                row(Sidebar, t("窗格列表侧边栏(所有标签页 / 分屏的状态)", "Pane list sidebar (status of every tab and split)")),
+                row(Loader, t("加载器(技能 / Agent / 插件 / MCP)", "Loader (skills / agents / plugins / MCP)")),
+                gesture(t("右键快捷按钮", "Right-click quick button"), t("编辑快捷按钮", "Edit quick buttons")),
+                row(Insights, t("用量洞察(Token、折合费用、省钱建议)", "Usage insights (tokens, cost, savings tips)")),
+                row(Settings, t("设置", "Settings")),
+                row(Help, t("快捷键帮助", "Shortcuts sheet")),
             ],
         ),
     ]
@@ -266,5 +335,30 @@ mod tests {
             assert!(!Action::MoveToNewTab.label().contains('^'));
         }
         assert!(!help_sections("空格", Some("⌃⌥Space")).is_empty());
+    }
+
+    fn show(keys: &[KeyToken]) -> String {
+        keys.iter()
+            .map(|t| match t {
+                KeyToken::Cap(k) => format!("[{k}]"),
+                KeyToken::Text(t) => t.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn help_keys_become_caps_and_words() {
+        assert_eq!(show(&either("⌘⇧]", "⌘⇧[")), "[⌘] [⇧] []] / [⌘] [⇧] [[]");
+        assert_eq!(show(&caps("⌘^1…⌘^8")), "[⌘⌃1…⌘⌃8]");
+        assert_eq!(show(&caps("Ctrl+Shift+D")), "[Ctrl] [Shift] [D]");
+        let sections = help_sections("空格", None);
+        let rows: Vec<String> = sections.iter().flat_map(|s| s.rows.iter().map(|(k, _)| show(k))).collect();
+        assert_eq!(rows[0], "按住 [空格]");
+        assert!(rows.contains(&"双击标签".to_string()));
+        assert!(rows.iter().any(|r| r.ends_with(" 等方向键") && r.starts_with('[')));
+        if MAC {
+            assert!(rows.contains(&"[⌥] [⌘] [←] 等方向键".to_string()));
+        }
     }
 }

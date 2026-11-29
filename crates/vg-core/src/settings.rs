@@ -79,6 +79,8 @@ pub struct Settings {
     pub insights_scan_minutes: u32,
     /// 主题 id,覆盖 theme
     pub theme: Option<String>,
+    /// 界面语言:None / "system" = 跟随系统,"zh" / "en"。和识别语言无关
+    pub ui_language: Option<String>,
     /// 终端字体,覆盖 font-family;空串 = 平台默认等宽字体
     pub font_family: Option<String>,
     /// 终端字号,覆盖 font-size
@@ -183,6 +185,7 @@ impl Default for Settings {
             remote_token: String::new(),
             remote_port: 8787,
             theme: None,
+            ui_language: None,
             font_family: None,
             font_size: None,
             voice_api_url: None,
@@ -310,19 +313,23 @@ impl Settings {
 pub fn create_project_dir(root: &Path, name: &str) -> Result<(PathBuf, bool), String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("请输入项目名".into());
+        return Err(crate::i18n::t("请输入项目名", "Enter a project name").into());
     }
     if name == "." || name == ".." || name.contains(['/', '\\', '\0']) {
-        return Err("项目名不能含 / 或 \\,也不能是 . 或 ..".into());
+        return Err(crate::i18n::t(
+            "项目名不能含 / 或 \\,也不能是 . 或 ..",
+            "Project names can't contain / or \\, and can't be . or ..",
+        )
+        .into());
     }
     let dir = root.join(name);
     if dir.is_dir() {
         return Ok((dir, false));
     }
     if dir.exists() {
-        return Err(format!("{} 已存在,但不是文件夹", dir.display()));
+        return Err(crate::tr!("{} 已存在,但不是文件夹", "{} already exists but isn't a folder", dir.display()));
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 {} 失败:{e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| crate::tr!("创建 {} 失败:{e}", "Couldn't create {}: {e}", dir.display()))?;
     Ok((dir, true))
 }
 

@@ -583,3 +583,64 @@ fn small_window_shots() {
         drop(h);
     }
 }
+
+/// 英文界面:主界面、各设置页、快捷键表、加载器、下载模型、手机输入,看英文是否放得下、有没有漏翻的中文
+#[test]
+#[ignore]
+fn english_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    for size in [SIZE, [820.0, 520.0]] {
+        let tag = format!("{}x{}", size[0], size[1]);
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_pixels_per_point(2.0)
+            .wgpu()
+            .build_eframe(|cc| {
+                let mut app = VoiceGhosttyApp::new(cc);
+                app.settings.save_history = false;
+                app.settings.quick_buttons = quick_buttons();
+                app
+            });
+        // 只切本线程,不影响并行跑的断言中文文案的测试
+        vg_core::i18n::set_thread_lang(Some(vg_core::i18n::Lang::En));
+        settle(&mut h, Duration::from_secs(2));
+        h.state_mut().set_status("This is a long status message to check truncation next to the status bar buttons", true);
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("en-{tag}-01-main"));
+        h.state_mut().preview_voice = Some(VoiceUi::Unconfigured("no engine".into()));
+        settle(&mut h, Duration::from_millis(200));
+        save(&mut h, &dir, &format!("en-{tag}-02-unconfigured"));
+        h.state_mut().preview_voice = None;
+
+        use crate::settings_ui::Tab;
+        h.state_mut().show_settings = true;
+        for tab in Tab::ALL {
+            crate::settings_ui::select_tab(&h.ctx, tab);
+            settle(&mut h, Duration::from_millis(250));
+            save(&mut h, &dir, &format!("en-{tag}-03-settings-{tab:?}"));
+        }
+        h.state_mut().show_settings = false;
+        h.state_mut().show_help = true;
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("en-{tag}-04-help"));
+        h.state_mut().show_help = false;
+        h.state_mut().toggle_loader();
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("en-{tag}-05-loader"));
+        h.state_mut().show_loader = false;
+        h.state_mut().show_model_dialog = true;
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("en-{tag}-06-model"));
+        h.state_mut().show_model_dialog = false;
+        h.state_mut().show_remote = true;
+        settle(&mut h, Duration::from_millis(300));
+        save(&mut h, &dir, &format!("en-{tag}-07-remote"));
+        h.state_mut().show_remote = false;
+        drop(h);
+    }
+    vg_core::i18n::set_thread_lang(None);
+}

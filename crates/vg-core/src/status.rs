@@ -24,6 +24,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::i18n::t;
+
 /// 交互式全屏程序(claude、codex、vim…)安静多久才算做完
 pub const TUI_SILENCE: Duration = Duration::from_millis(4500);
 
@@ -71,10 +73,10 @@ impl SessionStatus {
 
     pub fn label(self) -> &'static str {
         match self {
-            SessionStatus::Normal => "空闲",
-            SessionStatus::Busy => "执行中",
-            SessionStatus::Done => "已完成",
-            SessionStatus::Waiting => "等你输入",
+            SessionStatus::Normal => t("空闲", "Idle"),
+            SessionStatus::Busy => t("执行中", "Running"),
+            SessionStatus::Done => t("已完成", "Done"),
+            SessionStatus::Waiting => t("等你输入", "Needs input"),
         }
     }
 }

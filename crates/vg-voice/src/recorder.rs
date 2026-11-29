@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use anyhow::{anyhow, Context};
+use vg_core::i18n::t;
+use vg_core::tr;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 use crate::clip::{rms, AudioClip};
@@ -58,7 +60,7 @@ impl Recorder {
 
         let sample_rate = ready_rx
             .recv()
-            .map_err(|_| anyhow!("recorder thread exited unexpectedly"))??;
+            .map_err(|_| anyhow!(t("录音线程意外退出", "Recorder thread exited unexpectedly")))??;
         Ok(Recorder { stop_tx, handle: Some(handle), level, samples, sample_rate })
     }
 
@@ -85,7 +87,7 @@ impl Recorder {
             .take()
             .expect("stop called once")
             .join()
-            .map_err(|_| anyhow!("recorder thread panicked"))?
+            .map_err(|_| anyhow!(t("录音线程崩溃了", "Recorder thread crashed")))?
     }
 }
 
@@ -145,11 +147,15 @@ fn build_stream(
         host.input_devices()?
             .find(|d| d.name().map(|n| n == device_name).unwrap_or(false))
     }
-    .context("no microphone found (check the input device and microphone permission)")?;
+    .context(t(
+        "找不到麦克风:请检查「设置 › 语音」里选的输入设备,并在「系统设置 › 隐私与安全性 › 麦克风」里允许 VoiceGhostty",
+        "No microphone found. Check the input device in Settings › Voice, and allow VoiceGhostty in \
+         System Settings › Privacy & Security › Microphone",
+    ))?;
 
     let supported = device
         .default_input_config()
-        .context("microphone has no usable input format")?;
+        .context(t("麦克风没有可用的输入格式", "The microphone has no usable input format"))?;
     let rate = supported.sample_rate().0;
     let channels = supported.channels() as usize;
     let format = supported.sample_format();
@@ -183,9 +189,13 @@ fn build_stream(
             err_fn,
             None,
         )?,
-        other => return Err(anyhow!("unsupported microphone sample format: {other:?}")),
+        other => return Err(anyhow!(tr!("不支持的麦克风采样格式:{other:?}", "Unsupported microphone sample format: {other:?}"))),
     };
-    stream.play().context("failed to start the microphone (permission denied?)")?;
+    stream.play().context(t(
+        "麦克风启动失败:可能没有权限,请到「系统设置 › 隐私与安全性 › 麦克风」里允许 VoiceGhostty",
+        "Couldn't start the microphone. VoiceGhostty may not have permission: \
+         allow it in System Settings › Privacy & Security › Microphone",
+    ))?;
     Ok((stream, rate))
 }
 

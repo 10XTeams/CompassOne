@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use egui::{Color32, RichText};
-
+use vg_core::i18n::t;
+use vg_core::tr;
 
 use vg_core::claude_usage::ContextUsage;
 use vg_core::SessionStatus;
@@ -12,9 +13,9 @@ use crate::style::{self, Palette};
 
 pub fn language_label(code: &str) -> &'static str {
     match code {
-        "zh" => "中文",
+        "zh" => t("中文", "Chinese"),
         "en" => "English",
-        _ => "自动检测",
+        _ => t("自动检测", "Auto-detect"),
     }
 }
 
@@ -103,30 +104,32 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     } else {
         p.accent
     };
-    let mut tip = format!(
+    let mut tip = tr!(
         "上下文:{} / {} tokens({}%)\n统计到 claude 上一次请求 —— 正在进行的那次还没计入。",
+        "Context: {} / {} tokens ({}%)\nAs of claude's last request; the one in progress isn't counted yet.",
         usage.tokens,
         usage.limit,
         usage.percent()
     );
     if let Some(m) = &usage.model {
-        tip.push_str(&format!("\n模型:{m}"));
+        tip.push_str(&tr!("\n模型:{m}", "\nModel: {m}"));
     }
     if let Some(s) = &usage.session_id {
-        tip.push_str(&format!("\n会话:{s}"));
+        tip.push_str(&tr!("\n会话:{s}", "\nSession: {s}"));
     }
     tip.push_str(&format!("\n{}", usage.transcript.display()));
     let left = usage.cache_left_ms(now_ms).filter(|_| idle);
     if let Some(left) = left {
-        let ttl = if usage.cache_ttl_ms >= 3_600_000 { "1 小时" } else { "5 分钟" };
-        tip.push_str(&format!(
-            "\n\n⏱ 提示缓存({ttl})剩余时间。过期后下一句要按缓存写重付整段上下文,离开久了回来先 /compact 或 /clear 更省。"
+        let ttl = if usage.cache_ttl_ms >= 3_600_000 { t("1 小时", "1 hour") } else { t("5 分钟", "5 min") };
+        tip.push_str(&tr!(
+            "\n\n⏱ 提示缓存({ttl})剩余时间。过期后下一句要按缓存写重付整段上下文,离开久了回来先 /compact 或 /clear 更省。",
+            "\n\n⏱ Time left on the prompt cache ({ttl}). Once it expires, your next message pays the cache-write price for the whole context again; after a long break, /compact or /clear first is cheaper."
         ));
         if left <= 0 {
-            tip.push_str("\n已过期。");
+            tip.push_str(t("\n已过期。", "\nExpired."));
         }
     }
-    tip.push_str("\n\n点击查看这个项目的用量");
+    tip.push_str(t("\n\n点击查看这个项目的用量", "\n\nClick to see this project's usage"));
 
     // 外层状态栏按钮之间只留 2px,这里的标签、进度条、数字要拉开,不然挤成一团
     ui.spacing_mut().item_spacing.x = 6.0;
@@ -139,7 +142,7 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     r = match left {
         Some(left) => {
             let (text, c) = if left <= 0 {
-                ("已过期".to_string(), p.warn)
+                (t("已过期", "Expired").to_string(), p.warn)
             } else {
                 let s = (left / 1000) as u64;
                 let text = if s >= 3600 { format!("⏱ {}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("⏱ {}:{:02}", s / 60, s % 60) };
@@ -186,7 +189,11 @@ pub fn duplicate_notice(added: &[PathBuf], dirs: &[PathBuf]) -> Option<String> {
     }
     let total: usize = offenders.iter().map(|d| counts[*d]).sum();
     let names: Vec<String> = offenders.iter().map(|d| dir_name(d)).collect();
-    Some(format!("{}:有 {total} 项与上面的文件夹重名,无法从这里加载。", names.join(", ")))
+    let names = names.join(", ");
+    Some(tr!(
+        "{names}:有 {total} 项与上面的文件夹重名,无法从这里加载。",
+        "{names}: {total} item(s) share a name with a folder above and can't be loaded from here."
+    ))
 }
 
 pub fn open_in_file_manager(dir: &Path) {

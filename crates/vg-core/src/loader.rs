@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+use crate::i18n::{t, Bilingual};
 use crate::paths::home_dir;
+use crate::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
@@ -43,9 +45,9 @@ impl Kind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Skill => "技能",
+            Kind::Skill => t("技能", "Skills"),
             Kind::Agent => "Agent",
-            Kind::Plugin => "插件",
+            Kind::Plugin => t("插件", "Plugins"),
             Kind::Mcp => "MCP",
         }
     }
@@ -308,7 +310,10 @@ fn read_settings(path: &Path) -> Result<Map<String, Value>, String> {
     }
     match serde_json::from_str(&text) {
         Ok(Value::Object(map)) => Ok(map),
-        _ => Err(format!("{} 不是合法的 JSON", path.file_name().unwrap_or_default().to_string_lossy())),
+        _ => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            Err(tr!("{name} 不是合法的 JSON", "{name} isn't valid JSON"))
+        }
     }
 }
 
@@ -468,7 +473,10 @@ pub struct LoaderItem {
     pub checked: bool,
 }
 
-pub const ORPHAN_NOTE: &str = "项目里有,但没有任何已添加的文件夹提供它 —— 取消勾选即永久移除";
+pub const ORPHAN_NOTE: Bilingual = Bilingual::new(
+    "项目里有,但没有任何已添加的文件夹提供它 —— 取消勾选即永久移除",
+    "In the project, but none of the added folders provide it. Unchecking removes it for good",
+);
 
 /// 第一个文件夹拥有某个名字,之后的都是重名
 #[derive(Default)]
@@ -507,18 +515,23 @@ impl ApplyOutcome {
     pub fn summary(&self) -> String {
         let mut parts = vec![];
         if self.copied + self.removed > 0 {
-            parts.push(format!("复制 {},删除 {}", self.copied, self.removed));
+            parts.push(tr!("复制 {},删除 {}", "{} copied, {} removed", self.copied, self.removed));
         }
         if self.switched_on + self.switched_off > 0 {
-            parts.push(format!("插件启用 {},停用 {}", self.switched_on, self.switched_off));
+            parts.push(tr!("插件启用 {},停用 {}", "{} plugins enabled, {} disabled", self.switched_on, self.switched_off));
         }
         if self.mcp_added + self.mcp_removed > 0 {
-            parts.push(format!("MCP 加入 {},移除 {}(重启 claude 后生效)", self.mcp_added, self.mcp_removed));
+            parts.push(tr!(
+                "MCP 加入 {},移除 {}(重启 claude 后生效)",
+                "{} MCP servers added, {} removed (takes effect after restarting claude)",
+                self.mcp_added,
+                self.mcp_removed
+            ));
         }
         if !self.failures.is_empty() {
-            return format!("部分失败 —— {}", self.failures.join("; "));
+            return tr!("部分失败 —— {}", "Some changes failed: {}", self.failures.join("; "));
         }
-        if parts.is_empty() { "没有变化".into() } else { format!("已同步:{}", parts.join(" · ")) }
+        if parts.is_empty() { t("没有变化", "No changes").into() } else { tr!("已同步:{}", "Synced: {}", parts.join(" · ")) }
     }
 }
 
@@ -561,14 +574,14 @@ impl LoaderState {
         let mut warnings = vec![];
         let missing: Vec<String> = library_dirs.iter().filter(|d| !d.is_dir()).map(|d| tilde(d)).collect();
         if !missing.is_empty() {
-            warnings.push(format!("文件夹不存在:{}", missing.join(", ")));
+            warnings.push(tr!("文件夹不存在:{}", "Folder not found: {}", missing.join(", ")));
         }
         let mut state = LoaderState { project: project.to_path_buf(), scans, items: vec![], warning: None };
 
         let enabled = match enabled_plugin_ids(&state.settings_path()) {
             Ok(ids) => ids,
             Err(e) => {
-                warnings.push(format!("无法读取设置:{e}"));
+                warnings.push(tr!("无法读取设置:{e}", "Couldn't read settings: {e}"));
                 BTreeSet::new()
             }
         };
@@ -579,7 +592,7 @@ impl LoaderState {
         let loaded_mcp = match project_mcp_names(&state.mcp_path()) {
             Ok(names) => names,
             Err(e) => {
-                warnings.push(format!("无法读取 MCP 配置:{e}"));
+                warnings.push(tr!("无法读取 MCP 配置:{e}", "Couldn't read the MCP config: {e}"));
                 BTreeSet::new()
             }
         };
@@ -726,7 +739,7 @@ impl LoaderState {
             let managed: Vec<(String, PathBuf)> =
                 self.scans.iter().filter_map(|s| Some((s.marketplace.clone()?, s.dir.clone()))).collect();
             if let Err(e) = write_plugin_settings(&self.settings_path(), &desired, &managed) {
-                out.failures.push(format!("插件设置: {e}"));
+                out.failures.push(tr!("插件设置: {e}", "Plugin settings: {e}"));
             }
         }
 
@@ -753,14 +766,14 @@ impl LoaderState {
         let added = match write_mcp_servers(&self.mcp_path(), &add, &remove) {
             Ok(added) => added,
             Err(e) => {
-                out.failures.push(format!("MCP 配置: {e}"));
+                out.failures.push(tr!("MCP 配置: {e}", "MCP config: {e}"));
                 return;
             }
         };
         out.mcp_added = added.len();
         out.mcp_removed = remove.len();
         if let Err(e) = write_mcp_approvals(&self.settings_path(), &added, &remove) {
-            out.failures.push(format!("MCP 批准: {e}"));
+            out.failures.push(tr!("MCP 批准: {e}", "MCP approval: {e}"));
         }
     }
 }
@@ -790,11 +803,18 @@ pub fn duplicate_counts(dirs: &[PathBuf]) -> BTreeMap<PathBuf, usize> {
 
 fn blocker_detail(scans: &[Scan], blocker: Option<&Blocker>) -> Option<String> {
     Some(match blocker? {
-        Blocker::Duplicate(owner) => format!(
+        Blocker::Duplicate(owner) => tr!(
             "「{}」已经提供了同名项 —— 一个名字只能由一个文件夹加载。想改用这个,请在设置里移除那个文件夹或调整顺序。",
+            "“{}” already provides an item with this name, and each name can only be loaded from one folder. \
+             To use this one instead, remove that folder in Settings or change the folder order.",
             folder_title(scans, owner)
         ),
-        Blocker::NoMarketplace => "这个文件夹里没有 .claude-plugin/marketplace.json,项目设置无法引用它 —— 引用插件靠的是「插件名@市场名」。请改为添加收录了这个插件的 marketplace 文件夹。".into(),
+        Blocker::NoMarketplace => t(
+            "这个文件夹里没有 .claude-plugin/marketplace.json,项目设置无法引用它 —— 引用插件靠的是「插件名@市场名」。请改为添加收录了这个插件的 marketplace 文件夹。",
+            "This folder has no .claude-plugin/marketplace.json, so project settings can't reference it \
+             (plugins are referenced as plugin@marketplace). Add the marketplace folder that lists this plugin instead.",
+        )
+        .into(),
     })
 }
 

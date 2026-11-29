@@ -7,6 +7,17 @@
 
 ## [未发布]
 
+## [1.7.0] — 2026-11-28
+
+### 新增
+- 界面支持 English 和简体中文:默认跟随系统语言,也可在「设置 › 外观 › 界面语言 · Language」里固定,切换立即生效。
+  手机输入的网页、快捷键表里的语音命令说法、底层报错(麦克风权限、API Key 等)也跟着切换。
+  探测不到系统语言时用中文。
+
+### 修复
+- 手机输入启动时端口被占用(比如上一个实例还没退干净),端口空出来后会自动重试,不用再关掉重开。
+- 手机输入的服务限制同时连接数,局域网里有人开一堆空连接也耗不光线程。
+
 ## [1.6.0] — 2026-11-28
 
 ### 新增
@@ -124,7 +135,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.6.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.5.0
 [1.4.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.4.0

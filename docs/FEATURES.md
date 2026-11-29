@@ -586,13 +586,30 @@ Source: `crates/vg-app/src/settings_ui.rs`, `crates/vg-core/src/settings.rs`, `c
 
 ## 16. UI language
 
-The UI is **Chinese only**: every user-facing string is written inline at its call site, there is no string table and no
-language switch. The "Recognition language" setting (`中文` / `English` / `Auto-detect`) only decides which language
-speech recognition listens for (`voice-language`); it does not affect the UI. Low-level error messages coming from
-`vg-core` / `vg-voice` (such as `Invalid API Key`, `No speech engine configured`) are English and appear in the status
-bar as they are; the LLM prompts are English but ask for the explanation in the language the user spoke.
+The UI comes in **English** and **Simplified Chinese**. Settings › Appearance › "界面语言 · Language" (the title is
+bilingual so you can find it whichever language is showing):
 
-Source: `crates/vg-app/src/chrome.rs`, `crates/vg-app/src/settings_ui.rs`, `crates/vg-app/src/widgets.rs` (`language_label`)
+- `System` (default): Chinese if the system's preferred language is any variant of Chinese, otherwise English. macOS reads
+  the preferred-language list from system preferences (apps launched from Finder have no `LANG`); other platforms use
+  `LC_ALL` / `LC_MESSAGES` / `LANG`.
+- `中文` / `English`: fixed. Stored as `ui-language` (`zh` / `en`) in settings.json; omitted when following the system.
+
+Switching takes effect immediately, no restart; status messages already on screen keep their language. The phone-input web
+page follows the desktop UI language (after a page reload). The voice-commands section of the shortcut sheet lists the
+phrasings recognised in the current UI language. Low-level errors (microphone permission, API key, Ollama unreachable…)
+come in both languages too.
+
+"Recognition language" is a separate thing: it only decides which language speech recognition listens for
+(`voice-language`) and does not affect the UI. The LLM prompts are English but ask for the explanation in the language the
+user spoke.
+
+Implementation: strings are written inline at the call site as zh/en pairs — `t("设置", "Settings")` returns a
+`&'static str`, and `tr!("已上屏:{text}", "Inserted: {text}")` formats with arguments; the current language is a
+process-wide global that background threads can read too. There is no string table, so the two languages sit side by side
+and cannot drift apart. Keys in the shortcut sheet are described as data (keycaps / text) instead of being parsed out of
+Chinese text.
+
+Source: `crates/vg-core/src/i18n.rs`, `crates/vg-app/src/settings_ui.rs` (Appearance tab), `crates/vg-app/src/shortcuts.rs`
 
 ## 17. Configuration file
 

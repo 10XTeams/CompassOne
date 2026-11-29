@@ -11,6 +11,8 @@ use anyhow::{anyhow, bail, Context};
 use serde::Deserialize;
 
 use crate::clip::AudioClip;
+use vg_core::i18n::t;
+use vg_core::tr;
 
 #[derive(Debug, Clone)]
 pub struct TranscribeOptions {
@@ -116,18 +118,18 @@ impl SpeechEngine for HttpEngine {
         if let Some(key) = &self.api_key {
             request = request.bearer_auth(key);
         }
-        let response = request.send().context("speech API request failed")?;
+        let response = request.send().context(t("语音识别接口请求失败", "Speech API request failed"))?;
         let status = response.status();
         let body = response.text().unwrap_or_default();
         if !status.is_success() {
-            bail!("speech API error ({}): {}", status.as_u16(), api_error_message(&body));
+            bail!(tr!("语音识别接口出错({}):{}", "Speech API error ({}): {}", status.as_u16(), api_error_message(&body)));
         }
         #[derive(Deserialize)]
         struct Reply {
             text: String,
         }
         let reply: Reply = serde_json::from_str(&body)
-            .map_err(|_| anyhow!("unexpected speech API response: {}", truncate(&body, 200)))?;
+            .map_err(|_| anyhow!(tr!("语音识别接口返回了看不懂的内容:{}", "Unexpected speech API response: {}", truncate(&body, 200))))?;
         Ok(clean_transcript(&reply.text))
     }
 }
@@ -181,15 +183,16 @@ impl SpeechEngine for CommandEngine {
         } else {
             Command::new("sh").args(["-c", &command_line]).output()
         }
-        .with_context(|| format!("failed to run voice-command: {command_line}"))?;
+        .with_context(|| tr!("运行 voice-command 失败:{command_line}", "Failed to run voice-command: {command_line}"))?;
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            bail!(
+            bail!(tr!(
+                "voice-command 异常退出({}):{}",
                 "voice-command exited with {}: {}",
                 output.status,
                 truncate(stderr.trim(), 300)
-            );
+            ));
         }
         Ok(clean_transcript(&String::from_utf8_lossy(&output.stdout)))
     }

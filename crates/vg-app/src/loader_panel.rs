@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Sense, Stroke};
 
+use vg_core::i18n::t;
 use vg_core::loader::{self, Blocker, Kind, LoaderState, ORPHAN_NOTE};
 
 use crate::icons::{self, Icon};
@@ -56,10 +57,10 @@ impl LoaderPanel {
         let tab = *self.tab.get_or_insert(Kind::Skill);
 
         let Some(state) = self.state.as_mut() else {
-            notice(ui, &p, "无法确定当前终端的工作目录");
+            notice(ui, &p, t("无法确定当前终端的工作目录", "Can't determine the current terminal's working directory"));
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::button(ui, "关闭", kit::Kind::Secondary, true).clicked() {
+                if kit::button(ui, t("关闭", "Close"), kit::Kind::Secondary, true).clicked() {
                     out.close = true;
                 }
             });
@@ -88,25 +89,26 @@ impl LoaderPanel {
             ui.spacing_mut().item_spacing.x = 4.0;
             let (r, _) = ui.allocate_exact_size(vec2(16.0, 24.0), Sense::hover());
             icons::paint(ui.painter(), r, 13.0, Icon::Folder, p.text3);
-            let targets = format!(
+            let targets = vg_core::tr!(
                 "技能 → {p}/.claude/skills/\nAgent → {p}/.claude/agents/\n插件 → {p}/.claude/settings.local.json\nMCP → {p}/.mcp.json(批准写在 settings.local.json)",
+                "Skills → {p}/.claude/skills/\nAgents → {p}/.claude/agents/\nPlugins → {p}/.claude/settings.local.json\nMCP → {p}/.mcp.json (approvals go in settings.local.json)",
                 p = state.project.display()
             );
             ui.label(RichText::new(loader::tilde(&state.project)).font(style::small()).color(p.text2)).on_hover_text(targets);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if kit::icon_button_sized(ui, Icon::Refresh, false, 24.0, 13.0).on_hover_text("重新扫描").clicked() {
+                if kit::icon_button_sized(ui, Icon::Refresh, false, 24.0, 13.0).on_hover_text(t("重新扫描", "Rescan")).clicked() {
                     rescan = true;
                 }
                 if groups.len() > 1 {
                     let ids: Vec<String> = groups.iter().map(|g| g.id.clone()).collect();
                     let all_open = ids.iter().all(|id| !collapsed.contains(id));
                     if all_open {
-                        if kit::icon_button_sized(ui, Icon::Collapse, false, 24.0, 13.0).on_hover_text("全部收起").clicked() {
+                        if kit::icon_button_sized(ui, Icon::Collapse, false, 24.0, 13.0).on_hover_text(t("全部收起", "Collapse all")).clicked() {
                             collapsed.extend(ids.iter().cloned());
                             out.collapsed_changed = true;
                         }
-                    } else if kit::icon_button_sized(ui, Icon::Expand, false, 24.0, 13.0).on_hover_text("全部展开").clicked() {
+                    } else if kit::icon_button_sized(ui, Icon::Expand, false, 24.0, 13.0).on_hover_text(t("全部展开", "Expand all")).clicked() {
                         for id in &ids {
                             collapsed.remove(id);
                         }
@@ -125,7 +127,10 @@ impl LoaderPanel {
             .filter(|i| i.kind == tab && matches!(i.blocker, Some(Blocker::Duplicate(_))))
             .count();
         if dups > 0 {
-            notice(ui, &p, &format!("{dups} 项重名已跳过:同一个名字只能由一个文件夹提供"));
+            notice(ui, &p, &vg_core::tr!(
+                    "{dups} 项重名已跳过:同一个名字只能由一个文件夹提供",
+                    "Skipped {dups} duplicate name(s): each name can come from only one folder"
+                ));
         }
 
         ui.add_space(4.0);
@@ -133,17 +138,20 @@ impl LoaderPanel {
             kit::card(ui, |ui| {
                 ui.label(RichText::new(empty_message(state.scans.is_empty(), tab)).color(p.text2));
                 ui.horizontal(|ui| {
-                    if kit::button(ui, "添加文件夹…", kit::Kind::Primary, true).clicked() {
+                    if kit::button(ui, t("添加文件夹…", "Add folder…"), kit::Kind::Primary, true).clicked() {
                         let start = dirs.last().cloned().unwrap_or_else(vg_core::paths::home_dir);
                         if let Some(picked) = rfd::FileDialog::new()
-                            .set_title("选择要加载的文件夹 —— 其中的插件、技能、Agent、MCP 会自动识别(可多选)")
+                            .set_title(t(
+                                "选择要加载的文件夹 —— 其中的插件、技能、Agent、MCP 会自动识别(可多选)",
+                                "Choose folders to load — plugins, skills, agents and MCP servers inside are detected automatically (multiple allowed)",
+                            ))
                             .set_directory(start)
                             .pick_folders()
                         {
                             out.add_folders = picked.into_iter().filter(|p| !dirs.contains(p)).collect();
                         }
                     }
-                    if !state.scans.is_empty() && kit::button(ui, "管理文件夹…", kit::Kind::Secondary, true).clicked() {
+                    if !state.scans.is_empty() && kit::button(ui, t("管理文件夹…", "Manage folders…"), kit::Kind::Secondary, true).clicked() {
                         out.open_settings = true;
                     }
                 });
@@ -203,18 +211,18 @@ impl LoaderPanel {
                 ui.label(RichText::new(&self.status).font(style::small()).color(p.text2));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let apply = kit::button(ui, "应用", kit::Kind::Primary, state.has_changes())
-                    .on_hover_text("所有页签的改动一起应用,不只是当前这一页");
+                let apply = kit::button(ui, t("应用", "Apply"), kit::Kind::Primary, state.has_changes())
+                    .on_hover_text(t("所有页签的改动一起应用,不只是当前这一页", "Applies changes on all tabs, not just this one"));
                 if apply.clicked() {
                     let outcome = state.apply();
                     self.status = outcome.summary();
                     if outcome.failures.is_empty() && !outcome.reloads.is_empty() {
-                        self.status.push_str(&format!(",已发送 {}", outcome.reloads.join(" + ")));
+                        self.status.push_str(&vg_core::tr!(",已发送 {}", "; sent {}", outcome.reloads.join(" + ")));
                         out.reloads = outcome.reloads;
                     }
                     rescan = true; // 以磁盘上的实际状态刷新勾选
                 }
-                if kit::button(ui, "取消", kit::Kind::Secondary, true).clicked() {
+                if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() {
                     out.close = true;
                 }
             });
@@ -255,8 +263,8 @@ fn item_row(ui: &mut egui::Ui, p: &Palette, item: &mut loader::LoaderItem) {
     let color = if enabled { p.text } else { p.text3 };
     let name_end = ui.painter().text(pos2(row.min.x + 50.0, row.center().y), Align2::LEFT_CENTER, &item.name, style::body(), color).max.x;
     let badge = match item.blocker {
-        Some(Blocker::Duplicate(_)) => Some("重名"),
-        Some(Blocker::NoMarketplace) => Some("缺少 marketplace"),
+        Some(Blocker::Duplicate(_)) => Some(vg_core::i18n::t("重名", "Duplicate")),
+        Some(Blocker::NoMarketplace) => Some(vg_core::i18n::t("缺少 marketplace", "No marketplace")),
         None => None,
     };
     if let Some(b) = badge {
@@ -300,7 +308,7 @@ fn groups(state: &LoaderState, tab: Kind) -> Vec<Group> {
         })
         .collect();
     if mine.iter().any(|i| i.source_dir.is_none()) {
-        result.push(Group { id: format!("{}/", tab.as_str()), dir: None, title: "仅项目内".into(), tooltip: ORPHAN_NOTE.into() });
+        result.push(Group { id: format!("{}/", tab.as_str()), dir: None, title: t("仅项目内", "Project only").into(), tooltip: ORPHAN_NOTE.into() });
     }
     result
 }
@@ -308,13 +316,28 @@ fn groups(state: &LoaderState, tab: Kind) -> Vec<Group> {
 /// 每一类靠不同的标记识别,笼统一句"这里没有"会让人猜不出自己的文件夹缺了哪个
 fn empty_message(no_folders: bool, tab: Kind) -> &'static str {
     if no_folders {
-        return "还没有添加文件夹。添加之后,里面的技能、Agent、插件、MCP 服务器会被自动识别;之后可在「设置 › 加载器」里管理。";
+        return t(
+            "还没有添加文件夹。添加之后,里面的技能、Agent、插件、MCP 服务器会被自动识别;之后可在「设置 › 加载器」里管理。",
+            "No folders added yet. Once you add one, the skills, agents, plugins and MCP servers inside are detected automatically. Manage them later in Settings › Loader.",
+        );
     }
     match tab {
-        Kind::Skill => "已添加的文件夹里没有识别到技能。技能是带 SKILL.md 的文件夹,可以在添加的文件夹本层,也可以在它的 skills/ 下 —— 插件文件夹不在这里扫描,它带的技能随插件一起加载。",
-        Kind::Agent => "已添加的文件夹里没有识别到 Agent。Agent 是以 YAML front matter 开头的 .md 文件,可以在添加的文件夹本层,也可以在它的 agents/ 下 —— 插件文件夹不在这里扫描,它带的 Agent 随插件一起加载。",
-        Kind::Plugin => "已添加的文件夹里没有识别到插件。插件文件夹带 .claude-plugin/marketplace.json(或 plugin.json)。",
-        Kind::Mcp => "已添加的文件夹里没有识别到 MCP 服务器。在文件夹根目录放一个 .mcp.json(或 mcp.json),格式和 Claude Code 的一样:{\"mcpServers\": {\"名字\": {\"command\": …}}} —— 插件文件夹不在这里扫描,它带的 MCP 随插件一起加载。",
+        Kind::Skill => t(
+            "已添加的文件夹里没有识别到技能。技能是带 SKILL.md 的文件夹,可以在添加的文件夹本层,也可以在它的 skills/ 下 —— 插件文件夹不在这里扫描,它带的技能随插件一起加载。",
+            "No skills found in the added folders. A skill is a folder containing SKILL.md, either directly in an added folder or under its skills/ — plugin folders aren't scanned here; their skills load with the plugin.",
+        ),
+        Kind::Agent => t(
+            "已添加的文件夹里没有识别到 Agent。Agent 是以 YAML front matter 开头的 .md 文件,可以在添加的文件夹本层,也可以在它的 agents/ 下 —— 插件文件夹不在这里扫描,它带的 Agent 随插件一起加载。",
+            "No agents found in the added folders. An agent is a .md file starting with YAML front matter, either directly in an added folder or under its agents/ — plugin folders aren't scanned here; their agents load with the plugin.",
+        ),
+        Kind::Plugin => t(
+            "已添加的文件夹里没有识别到插件。插件文件夹带 .claude-plugin/marketplace.json(或 plugin.json)。",
+            "No plugins found in the added folders. A plugin folder contains .claude-plugin/marketplace.json (or plugin.json).",
+        ),
+        Kind::Mcp => t(
+            "已添加的文件夹里没有识别到 MCP 服务器。在文件夹根目录放一个 .mcp.json(或 mcp.json),格式和 Claude Code 的一样:{\"mcpServers\": {\"名字\": {\"command\": …}}} —— 插件文件夹不在这里扫描,它带的 MCP 随插件一起加载。",
+            "No MCP servers found in the added folders. Put a .mcp.json (or mcp.json) at the folder root, in the same format as Claude Code: {\"mcpServers\": {\"name\": {\"command\": …}}} — plugin folders aren't scanned here; their MCP servers load with the plugin.",
+        ),
     }
 }
 

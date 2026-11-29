@@ -488,11 +488,22 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 
 ## 16. 界面语言
 
-界面**只有中文**:所有面向用户的字符串直接写在调用处,没有字符串表,也没有语言切换。设置里的「识别语言」(`中文` / `English` /
-`自动检测`)只决定语音识别按哪种语言听(`voice-language`),不影响界面。来自 `vg-core` / `vg-voice` 的底层错误文案(如
-`Invalid API Key`、`No speech engine configured`)是英文,会原样显示在状态栏;LLM 提示词是英文,但要求解释用用户说话的语言。
+界面有**简体中文**和 **English** 两种。设置 › 外观 的「界面语言 · Language」(标题中英并列,看不懂当前语言也认得出):
 
-源文件:`crates/vg-app/src/chrome.rs`、`crates/vg-app/src/settings_ui.rs`、`crates/vg-app/src/widgets.rs`(`language_label`)
+- `跟随系统`(默认):系统首选语言是任何一种中文就用中文,否则英文。macOS 读系统偏好里的首选语言列表(从 Finder 启动的 app
+  没有 `LANG`),其他平台看 `LC_ALL` / `LC_MESSAGES` / `LANG`。
+- `中文` / `English`:固定。存为 settings.json 的 `ui-language`(`zh` / `en`,跟随系统时不写)。
+
+切换立即生效,不用重启;已经显示出来的状态消息保持原来的语言。手机输入的网页跟随电脑上的界面语言(刷新页面后生效)。
+快捷键表的语音命令一节按界面语言列出能识别的说法。底层报错(麦克风权限、API Key、Ollama 连不上等)也是中英两份。
+
+「识别语言」是另一回事:只决定语音识别按哪种语言听(`voice-language`),不影响界面。LLM 提示词是英文,但要求解释用用户说话的语言。
+
+实现:文案直接写在调用处、中英成对 —— `t("设置", "Settings")` 返回 `&'static str`,带参数的用 `tr!("已上屏:{text}", "Inserted: {text}")`;
+当前语言是进程级全局量,后台线程也能读。没有字符串表,两种语言挨在一起不会漂移。快捷键表的按键用数据结构描述(键帽 / 文字),
+不再靠解析中文文字来拆。
+
+源文件:`crates/vg-core/src/i18n.rs`、`crates/vg-app/src/settings_ui.rs`(外观页)、`crates/vg-app/src/shortcuts.rs`
 
 ## 17. 配置文件
 

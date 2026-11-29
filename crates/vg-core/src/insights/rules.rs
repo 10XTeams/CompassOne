@@ -110,12 +110,17 @@ fn cache_expired(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
             agent: Agent::Claude,
             model: (models.len() == 1).then(|| models.iter().next().unwrap().to_string()),
             project: Some(project.to_string()),
-            title: "缓存过期后接着聊".into(),
-            evidence: format!(
+            title: crate::i18n::t("缓存过期后接着聊", "Resumed after the cache expired").into(),
+            evidence: crate::tr!(
                 "{n} 次在缓存过期后继续对话,重新写入缓存 {} tokens",
+                "Resumed {n} times after the cache expired, rewriting {} tokens to cache",
                 crate::claude_usage::compact(tokens)
             ),
-            suggestion: "离开前先 /compact 压缩上下文,或者回来后换新任务时直接 /clear,别带着整段旧上下文重付一遍".into(),
+            suggestion: crate::i18n::t(
+                "离开前先 /compact 压缩上下文,或者回来后换新任务时直接 /clear,别带着整段旧上下文重付一遍",
+                "Run /compact before stepping away, or /clear when you come back to a new task, instead of paying for the whole old context again",
+            )
+            .into(),
             saving_cost: saving,
             action: Some(AdviceAction::TypeCommand("/compact")),
         })
@@ -153,14 +158,19 @@ fn heavy_start(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
             agent: Agent::Claude,
             model: (models.len() == 1).then(|| models.iter().next().unwrap().to_string()),
             project: Some(project.to_string()),
-            title: "起步上下文偏重".into(),
-            evidence: format!(
+            title: crate::i18n::t("起步上下文偏重", "Heavy starting context").into(),
+            evidence: crate::tr!(
                 "{} 个会话第一条请求的上下文中位数 {} tokens,你所有项目的中位数是 {}",
+                "Median first-request context across {} sessions is {} tokens, versus {} across all your projects",
                 starts.len(),
                 crate::claude_usage::compact(m),
                 crate::claude_usage::compact(baseline)
             ),
-            suggestion: "在加载器里停用这个项目用不到的技能、Agent、插件;项目里配的 MCP 服务器也是一开始就加载的".into(),
+            suggestion: crate::i18n::t(
+                "在加载器里停用这个项目用不到的技能、Agent、插件;项目里配的 MCP 服务器也是一开始就加载的",
+                "Disable skills, agents and plugins this project doesn't need in the Loader; MCP servers configured for the project also load at startup",
+            )
+            .into(),
             saving_cost: saving,
             action: Some(AdviceAction::OpenLoader),
         });

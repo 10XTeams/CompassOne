@@ -11,7 +11,7 @@ pub mod recorder;
 pub mod whisper;
 
 use anyhow::bail;
-use vg_core::{VoiceConfig, VoiceEngineKind};
+use vg_core::{tr, VoiceConfig, VoiceEngineKind};
 
 pub use clip::AudioClip;
 pub use engine::{echoes_prompt, is_hallucination, CommandEngine, HttpEngine, SpeechEngine, TranscribeOptions};
@@ -35,7 +35,7 @@ pub const MIN_SPEECH_SECS: f32 = 0.3;
 /// 按配置构造识别引擎。返回的错误是给用户看的配置提示。
 pub fn build_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
     match cfg.engine {
-        VoiceEngineKind::Off => bail!("Voice is off (voice-engine = off)"),
+        VoiceEngineKind::Off => bail!(tr!("语音已关闭(voice-engine = off)", "Voice is off (voice-engine = off)")),
         VoiceEngineKind::Command => command_engine(cfg),
         VoiceEngineKind::Http => Ok(Box::new(http_engine(cfg))),
         VoiceEngineKind::Whisper => whisper_engine(cfg),
@@ -51,10 +51,12 @@ pub fn build_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> 
             if cfg.resolved_api_key().is_some() || http.is_local() {
                 return Ok(Box::new(http));
             }
-            bail!(
+            bail!(tr!(
+                "还没有配置识别引擎:请设置 voice-command(例如 whisper.cpp)、\
+                 voice-api-key / OPENAI_API_KEY,或把 voice-api-url 指向本机服务",
                 "No speech engine configured. Set voice-command (e.g. whisper.cpp), \
                  or voice-api-key / OPENAI_API_KEY, or point voice-api-url at a local server"
-            )
+            ))
         }
     }
 }
@@ -62,20 +64,24 @@ pub fn build_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> 
 #[cfg(feature = "whisper")]
 fn whisper_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
     let model = cfg.resolved_model().ok_or_else(|| {
-        anyhow::anyhow!(
+        let dir = vg_core::config::models_dir();
+        anyhow::anyhow!(tr!(
+            "找不到 whisper 模型:请设置 voice-model,或把 ggml-*.bin 放进 {}",
             "No whisper model found: set voice-model, or put a ggml-*.bin into {}",
-            vg_core::config::models_dir().display()
-        )
+            dir.display()
+        ))
     })?;
     Ok(Box::new(whisper::WhisperEngine { model }))
 }
 
 #[cfg(not(feature = "whisper"))]
 fn whisper_engine(_cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
-    bail!(
+    bail!(tr!(
+        "这个版本没有编进内置 whisper 引擎(用 --features whisper 构建),\
+         或改用 voice-engine = command 配合 whisper.cpp 的 whisper-cli",
         "This build does not include the built-in whisper engine (build with --features whisper), \
          or use voice-engine = command with whisper.cpp's whisper-cli"
-    )
+    ))
 }
 
 /// 选了内置 whisper 时,启动就在后台载入模型
@@ -98,7 +104,10 @@ pub fn shutdown() {
 
 fn command_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
     if cfg.command.is_empty() {
-        bail!("voice-engine = command but voice-command is empty");
+        bail!(tr!(
+            "voice-engine = command,但 voice-command 是空的",
+            "voice-engine = command but voice-command is empty"
+        ));
     }
     Ok(Box::new(CommandEngine { template: cfg.command.clone() }))
 }

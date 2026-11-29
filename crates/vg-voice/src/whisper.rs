@@ -63,7 +63,7 @@ fn state(model: &Path) -> anyhow::Result<MutexGuard<'static, Option<(PathBuf, Wh
         params.flash_attn(true);
         let ctx = WhisperContext::new_with_params(model, params)
             .map_err(|e| anyhow!("{e}"))
-            .with_context(|| format!("failed to load whisper model {}", model.display()))?;
+            .with_context(|| vg_core::tr!("载入 whisper 模型失败:{}", "Failed to load whisper model {}", model.display()))?;
         let st = ctx.create_state().map_err(|e| anyhow!("{e}"))?;
         log::info!("whisper: loaded {} in {:.2}s", model.display(), started.elapsed().as_secs_f32());
         *slot = Some((model.to_path_buf(), st));
@@ -123,7 +123,7 @@ impl SpeechEngine for WhisperEngine {
         let audio_ctx = audio_ctx_for(clip.duration_secs());
         params.set_audio_ctx(audio_ctx);
 
-        state.full(params, &clip.samples).map_err(|e| anyhow!("whisper failed: {e}"))?;
+        state.full(params, &clip.samples).map_err(|e| anyhow!(vg_core::tr!("whisper 识别失败:{e}", "Whisper failed: {e}")))?;
         let mut text = Vec::new();
         for seg in state.as_iter() {
             let Ok(s) = seg.to_str_lossy() else { continue };

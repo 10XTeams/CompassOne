@@ -20,33 +20,48 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::i18n::{t, Bilingual};
+
 /// 一个可下载的模型
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelSpec {
     /// 文件名,也是下载地址的最后一段
     pub file: &'static str,
-    pub title: &'static str,
+    pub title: Bilingual,
     /// 字节数(2026-11 在两个下载源上实测),下载前显示用;进度以服务器给的长度为准
     pub bytes: u64,
-    pub note: &'static str,
+    pub note: Bilingual,
 }
 
 /// 可选模型,第一个是推荐项
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         file: "ggml-large-v3-turbo-q5_0.bin",
-        title: "large-v3-turbo 量化版",
+        title: Bilingual::new("large-v3-turbo 量化版", "large-v3-turbo (quantized)"),
         bytes: 574_041_195,
-        note: "中英文都准,体积适中",
+        note: Bilingual::new("中英文都准,体积适中", "Accurate for Chinese and English, moderate size"),
     },
     ModelSpec {
         file: "ggml-large-v3-turbo.bin",
-        title: "large-v3-turbo",
+        title: Bilingual::new("large-v3-turbo", "large-v3-turbo"),
         bytes: 1_624_555_275,
-        note: "和上面同一个模型的完整精度,略准,体积约三倍",
+        note: Bilingual::new(
+            "和上面同一个模型的完整精度,略准,体积约三倍",
+            "Full precision of the above: a bit more accurate, ~3× larger",
+        ),
     },
-    ModelSpec { file: "ggml-small.bin", title: "small", bytes: 487_601_967, note: "中文够用,识别更快" },
-    ModelSpec { file: "ggml-base.bin", title: "base", bytes: 147_951_465, note: "最小最快,适合只说英文" },
+    ModelSpec {
+        file: "ggml-small.bin",
+        title: Bilingual::new("small", "small"),
+        bytes: 487_601_967,
+        note: Bilingual::new("中文够用,识别更快", "Good enough for Chinese, faster"),
+    },
+    ModelSpec {
+        file: "ggml-base.bin",
+        title: Bilingual::new("base", "base"),
+        bytes: 147_951_465,
+        note: Bilingual::new("最小最快,适合只说英文", "Smallest and fastest, best for English only"),
+    },
 ];
 
 /// 下载源,按顺序尝试
@@ -164,7 +179,7 @@ impl Job {
         if is_ggml_model(&target) {
             return Ok(target); // 已经下过了
         }
-        std::fs::create_dir_all(&self.dir).map_err(|e| Failure::Local(format!("建不了模型目录 {}:{e}", self.dir.display())))?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| Failure::Local(crate::tr!("建不了模型目录 {}:{e}", "Couldn't create the model folder {}: {e}", self.dir.display())))?;
         let part = self.dir.join(format!("{}.part", self.file));
         let client = client().map_err(Failure::Local)?;
 
@@ -200,8 +215,10 @@ impl Job {
             }
         }
         if !fetched {
-            return Err(Failure::Source(format!(
+            return Err(Failure::Source(crate::tr!(
                 "下载失败({})。检查网络或代理后重试,已下载的部分会保留,重试时接着下",
+                "Download failed ({}). Check your network or proxy and try again; \
+                 the partial download is kept and will resume",
                 errors.join(";")
             )));
         }
@@ -209,9 +226,16 @@ impl Job {
         self.set(Phase::Verifying);
         if !is_ggml_model(&part) {
             let _ = std::fs::remove_file(&part);
-            return Err(Failure::Source("下载到的不是 whisper 模型文件(可能是代理或下载源返回了错误页面),已删除,请重试".into()));
+            return Err(Failure::Source(
+                t(
+                    "下载到的不是 whisper 模型文件(可能是代理或下载源返回了错误页面),已删除,请重试",
+                    "The downloaded file isn't a whisper model (the proxy or mirror may have returned an error page). \
+                     It was deleted; please try again",
+                )
+                .into(),
+            ));
         }
-        std::fs::rename(&part, &target).map_err(|e| Failure::Local(format!("保存模型失败:{e}")))?;
+        std::fs::rename(&part, &target).map_err(|e| Failure::Local(crate::tr!("保存模型失败:{e}", "Couldn't save the model: {e}")))?;
         Ok(target)
     }
 
@@ -262,7 +286,7 @@ impl Job {
             let n = match resp.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
-                Err(e) => return Err(Failure::Source(format!("传输中断({})", innermost(&e)))),
+                Err(e) => return Err(Failure::Source(crate::tr!("传输中断({})", "Transfer interrupted ({})", innermost(&e)))),
             };
             file.write_all(&buf[..n]).map_err(local)?;
             done += n as u64;
@@ -275,7 +299,10 @@ impl Job {
         file.flush().map_err(local)?;
         if let Some(total) = total {
             if done != total {
-                return Err(Failure::Source(format!("连接提前断开({done} / {total} 字节)")));
+                return Err(Failure::Source(crate::tr!(
+                    "连接提前断开({done} / {total} 字节)",
+                    "Connection closed early ({done} / {total} bytes)"
+                )));
             }
         }
         Ok(())
@@ -287,7 +314,7 @@ fn part_len(part: &Path) -> u64 {
 }
 
 fn local(e: std::io::Error) -> Failure {
-    Failure::Local(format!("写入模型文件失败:{e}"))
+    Failure::Local(crate::tr!("写入模型文件失败:{e}", "Couldn't write the model file: {e}"))
 }
 
 /// 文件存在且以 ggml 魔数开头
@@ -303,9 +330,9 @@ fn host_of(url: &str) -> String {
 /// 把 reqwest 的错误说成人话
 fn describe(e: &reqwest::Error) -> String {
     if e.is_timeout() {
-        "超时".into()
+        t("超时", "timed out").into()
     } else if e.is_connect() {
-        "连不上".into()
+        t("连不上", "couldn't connect").into()
     } else {
         innermost(e)
     }
@@ -336,7 +363,7 @@ fn client() -> Result<reqwest::blocking::Client, String> {
         });
         builder = builder.proxy(p);
     }
-    builder.build().map_err(|e| format!("初始化网络失败:{e}"))
+    builder.build().map_err(|e| crate::tr!("初始化网络失败:{e}", "Couldn't initialize networking: {e}"))
 }
 
 /// 要用的代理:环境变量优先,其次 macOS 系统代理
@@ -463,7 +490,8 @@ mod tests {
         d.phase()
     }
 
-    const SPEC: ModelSpec = ModelSpec { file: "ggml-test.bin", title: "test", bytes: 0, note: "" };
+    const SPEC: ModelSpec =
+        ModelSpec { file: "ggml-test.bin", title: Bilingual::new("test", "test"), bytes: 0, note: Bilingual::new("", "") };
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vg-model-dl-{name}-{}", std::process::id()));

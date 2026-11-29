@@ -12,6 +12,9 @@ use vg_core::insights::{
     TurnRecord,
 };
 
+use vg_core::i18n::t;
+use vg_core::tr;
+
 use crate::icons::{self, Icon};
 use crate::insights::Snapshot;
 use crate::kit;
@@ -70,6 +73,8 @@ struct CacheKey {
     filter: Filter,
     muted: BTreeSet<String>,
     day0: i64,
+    /// 建议、厂商分组等文案在建 View 时就按界面语言写好了,切语言要重建
+    lang: vg_core::i18n::Lang,
 }
 
 impl InsightsPanel {
@@ -112,7 +117,7 @@ impl InsightsPanel {
             models: self.models.clone(),
             project: self.project.clone(),
         };
-        let key = CacheKey { generation: snap.generation, filter: filter.clone(), muted: muted.clone(), day0 };
+        let key = CacheKey { generation: snap.generation, filter: filter.clone(), muted: muted.clone(), day0, lang: vg_core::i18n::lang() };
         if self.cache.as_ref().is_none_or(|(k, _)| *k != key) {
             let view = View::build(&snap.records, &filter, prices, muted, day0, self.days, tz_offset_ms);
             self.cache = Some((key, view));
@@ -133,7 +138,7 @@ impl InsightsPanel {
             .show(ui, |ui| {
             if let Some((done, total)) = snap.progress {
                 if snap.records.is_empty() || total > 0 {
-                    notice(ui, &p, Icon::Refresh, &format!("正在整理历史记录 {done} / {total}"), p.text2);
+                    notice(ui, &p, Icon::Refresh, &tr!("正在整理历史记录 {done} / {total}", "Processing history {done} / {total}"), p.text2);
                 }
             }
             if let Some(e) = &snap.error {
@@ -144,13 +149,20 @@ impl InsightsPanel {
                     ui,
                     &p,
                     Icon::Alert,
-                    &format!("Claude Code {v} 比验证过的 {} 新,记录格式未验证,数字可能不全", vg_core::insights::claude::VERIFIED_VERSION),
+                    &tr!(
+                        "Claude Code {v} 比验证过的 {} 新,记录格式未验证,数字可能不全",
+                        "Claude Code {v} is newer than the last verified version ({}); its log format is unverified, so numbers may be incomplete",
+                        vg_core::insights::claude::VERIFIED_VERSION
+                    ),
                     p.text3,
                 );
             }
             if snap.records.is_empty() && snap.progress.is_none() {
                 kit::card(ui, |ui| {
-                    ui.label(RichText::new("还没有用量数据。点右上角的刷新整理一次;只读本机 ~/.claude/projects 下的记录,不调 API,数据不离开本机。").color(p.text2));
+                    ui.label(RichText::new(t(
+                        "还没有用量数据。点右上角的刷新整理一次;只读本机 ~/.claude/projects 下的记录,不调 API,数据不离开本机。",
+                        "No usage data yet. Click refresh in the top-right to process it. Only local records under ~/.claude/projects are read; no API calls, and nothing leaves this computer.",
+                    )).color(p.text2));
                 });
                 return;
             }
@@ -166,8 +178,8 @@ impl InsightsPanel {
 
     fn toolbar(&mut self, ui: &mut Ui, p: &Palette, view: &View, snap: &Snapshot, out: &mut PanelOutput) {
         ui.horizontal(|ui| {
-            let advice = if view.advice.is_empty() { "建议".to_string() } else { format!("建议  {}", view.advice.len()) };
-            let tabs = [advice.as_str(), "用量", "会话"];
+            let advice = if view.advice.is_empty() { t("建议", "Advice").to_string() } else { tr!("建议  {}", "Advice  {}", view.advice.len()) };
+            let tabs = [advice.as_str(), t("用量", "Usage"), t("会话", "Sessions")];
             let current = match self.tab {
                 Tab::Advice => 0,
                 Tab::Usage => 1,
@@ -180,14 +192,14 @@ impl InsightsPanel {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let busy = snap.progress.is_some();
                 let tip = match snap.last_scan_ms {
-                    Some(t) => format!("重新整理\n上次整理:{}", local_time(t)),
-                    None => "重新整理".into(),
+                    Some(ms) => tr!("重新整理\n上次整理:{}", "Refresh\nLast processed: {}", local_time(ms)),
+                    None => t("重新整理", "Refresh").into(),
                 };
                 if kit::icon_button_sized(ui, Icon::Refresh, busy, 24.0, 13.0).on_hover_text(tip).clicked() && !busy {
                     out.refresh = true;
                 }
                 let current = if self.days == 30 { 1 } else { 0 };
-                if let Some(i) = kit::segmented(ui, &["7 天", "30 天"], current) {
+                if let Some(i) = kit::segmented(ui, &[t("7 天", "7 days"), t("30 天", "30 days")], current) {
                     self.days = if i == 1 { 30 } else { 7 };
                 }
                 let _ = p;
@@ -198,10 +210,10 @@ impl InsightsPanel {
     fn filter_bar(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            let agent_label = self.agent.map_or("全部 agent", |a| a.as_str());
+            let agent_label = self.agent.map_or(t("全部 agent", "All agents"), |a| a.as_str());
             let before = self.agent;
             egui::ComboBox::from_id_salt("insights-agent").selected_text(agent_label).width(110.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.agent, None, "全部 agent");
+                ui.selectable_value(&mut self.agent, None, t("全部 agent", "All agents"));
                 for a in Agent::ALL {
                     ui.selectable_value(&mut self.agent, Some(a), a.as_str());
                 }
@@ -218,16 +230,16 @@ impl InsightsPanel {
 
             let project_label = match &self.project {
                 Some(pr) => short_project(pr),
-                None => "全部项目".into(),
+                None => t("全部项目", "All projects").into(),
             };
             egui::ComboBox::from_id_salt("insights-project").selected_text(project_label).width(200.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.project, None, "全部项目");
+                ui.selectable_value(&mut self.project, None, t("全部项目", "All projects"));
                 for pr in &view.projects {
                     ui.selectable_value(&mut self.project, Some(pr.clone()), short_project(pr)).on_hover_text(pr);
                 }
             });
             let filtered = self.agent.is_some() || !self.models.is_empty() || self.project.is_some();
-            if filtered && kit::icon_button_sized(ui, Icon::Close, false, 22.0, 11.0).on_hover_text("清除筛选").clicked() {
+            if filtered && kit::icon_button_sized(ui, Icon::Close, false, 22.0, 11.0).on_hover_text(t("清除筛选", "Clear filters")).clicked() {
                 self.agent = None;
                 self.models.clear();
                 self.project = None;
@@ -247,7 +259,7 @@ impl InsightsPanel {
                 ui.set_min_width(240.0);
                 let groups = view.vendor_models(self.agent);
                 if groups.is_empty() {
-                    ui.label(RichText::new("这段时间没有记录").color(p.text3));
+                    ui.label(RichText::new(t("这段时间没有记录", "No records in this period")).color(p.text3));
                 }
                 for (vendor, models) in groups {
                     let picked = models.iter().filter(|m| self.models.contains(**m)).count();
@@ -277,7 +289,7 @@ impl InsightsPanel {
                 }
                 if !self.models.is_empty() {
                     ui.separator();
-                    if ui.button("全部模型").clicked() {
+                    if ui.button(t("全部模型", "All models")).clicked() {
                         self.models.clear();
                     }
                 }
@@ -289,8 +301,11 @@ impl InsightsPanel {
     fn advice_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View, out: &mut PanelOutput) {
         if view.advice.is_empty() {
             kit::card(ui, |ui| {
-                ui.label(RichText::new("这段时间没有发现明显多花 token 的习惯。").color(p.text2));
-                ui.label(RichText::new("目前检查两项:缓存过期后接着聊、起步上下文偏重。点过「不再提示」的规则不在这里显示。").font(style::small()).color(p.text3));
+                ui.label(RichText::new(t("这段时间没有发现明显多花 token 的习惯。", "No token-wasting habits found in this period.")).color(p.text2));
+                ui.label(RichText::new(t(
+                    "目前检查两项:缓存过期后接着聊、起步上下文偏重。点过「不再提示」的规则不在这里显示。",
+                    "Currently checks two things: resuming after the cache expired, and heavy starting context. Rules you've dismissed with \"Don't show again\" aren't shown here.",
+                )).font(style::small()).color(p.text3));
             });
             return;
         }
@@ -309,8 +324,8 @@ impl InsightsPanel {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let saving = match a.saving_cost {
-                            Some(s) => format!("约可省 {}", money(s)),
-                            None => "可省 —(模型无单价)".into(),
+                            Some(s) => tr!("约可省 {}", "Save ~{}", money(s)),
+                            None => t("可省 —(模型无单价)", "Savings — (no model price)").into(),
                         };
                         ui.label(RichText::new(saving).font(crate::fonts::medium(12.0)).color(p.done));
                     });
@@ -320,30 +335,30 @@ impl InsightsPanel {
                 ui.horizontal(|ui| {
                     match &a.action {
                         Some(AdviceAction::TypeCommand(cmd)) => {
-                            if kit::button(ui, &format!("敲入 {cmd}"), kit::Kind::Primary, true)
-                                .on_hover_text("只敲进当前终端,不回车")
+                            if kit::button(ui, &tr!("敲入 {cmd}", "Type {cmd}"), kit::Kind::Primary, true)
+                                .on_hover_text(t("只敲进当前终端,不回车", "Types into the current terminal without pressing Return"))
                                 .clicked()
                             {
                                 out.type_command = Some(cmd);
                             }
                         }
                         Some(AdviceAction::OpenLoader) => {
-                            if kit::button(ui, "打开加载器", kit::Kind::Primary, true).clicked() {
+                            if kit::button(ui, t("打开加载器", "Open Loader"), kit::Kind::Primary, true).clicked() {
                                 out.open_loader = true;
                             }
                         }
                         None => {}
                     }
                     if let Some(pr) = &a.project {
-                        if self.project.as_ref() != Some(pr) && kit::button(ui, "看这个项目的会话", kit::Kind::Secondary, true).clicked() {
+                        if self.project.as_ref() != Some(pr) && kit::button(ui, t("看这个项目的会话", "View this project's sessions"), kit::Kind::Secondary, true).clicked() {
                             self.project = Some(pr.clone());
                             self.tab = Tab::Sessions;
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Label::new(RichText::new("不再提示").font(style::small()).color(p.text3)).sense(Sense::click()))
+                        if ui.add(egui::Label::new(RichText::new(t("不再提示", "Don't show again")).font(style::small()).color(p.text3)).sense(Sense::click()))
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text("这一类建议以后都不再显示(可在设置里恢复)")
+                            .on_hover_text(t("这一类建议以后都不再显示(可在设置里恢复)", "Hide this kind of advice from now on (you can restore it in Settings)"))
                             .clicked()
                         {
                             out.mute = Some(a.rule);
@@ -358,15 +373,26 @@ impl InsightsPanel {
     // MARK: 用量
 
     fn usage_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
-        let t = &view.totals;
+        let tot = &view.totals;
         let main_turns = view.main_turns.max(1);
         let stats = [
-            ("Token 总量", compact(t.tokens()), format!("输入 {} · 缓存写 {} · 缓存读 {} · 输出 {}", compact(t.input), compact(t.cache_write), compact(t.cache_read), compact(t.output))),
-            ("折合费用", if t.cost_known() { money(t.cost) } else { "—".into() }, cost_note(t)),
-            ("对话轮数", view.main_turns.to_string(), format!("另有子代理 {} 段", view.subagent_rows)),
-            ("平均每轮", compact(t.tokens() / main_turns), "含子代理的用量".into()),
-            ("总等待时间", duration_label(view.main_duration_ms), "主对话各轮耗时之和".into()),
-            ("缓存命中率", t.cache_hit().map_or("—".into(), |h| format!("{:.0}%", h * 100.0)), "缓存读 / 全部输入".into()),
+            (
+                t("Token 总量", "Total tokens"),
+                compact(tot.tokens()),
+                tr!(
+                    "输入 {} · 缓存写 {} · 缓存读 {} · 输出 {}",
+                    "Input {} · Cache write {} · Cache read {} · Output {}",
+                    compact(tot.input),
+                    compact(tot.cache_write),
+                    compact(tot.cache_read),
+                    compact(tot.output)
+                ),
+            ),
+            (t("折合费用", "Est. cost"), if tot.cost_known() { money(tot.cost) } else { "—".into() }, cost_note(tot)),
+            (t("对话轮数", "Turns"), view.main_turns.to_string(), tr!("另有子代理 {} 段", "Plus {} subagent runs", view.subagent_rows)),
+            (t("平均每轮", "Avg per turn"), compact(tot.tokens() / main_turns), t("含子代理的用量", "Includes subagent usage").into()),
+            (t("总等待时间", "Total wait"), duration_label(view.main_duration_ms), t("主对话各轮耗时之和", "Sum of all main-conversation turn durations").into()),
+            (t("缓存命中率", "Cache hit rate"), tot.cache_hit().map_or("—".into(), |h| format!("{:.0}%", h * 100.0)), t("缓存读 / 全部输入", "Cache reads / all input").into()),
         ];
         let gap = 8.0;
         let w = ((ui.available_width() - gap * 5.0) / 6.0).floor();
@@ -380,12 +406,12 @@ impl InsightsPanel {
 
         kit::card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("每日用量").font(crate::fonts::semibold(12.5)).color(p.text));
+                ui.label(RichText::new(t("每日用量", "Daily usage")).font(crate::fonts::semibold(12.5)).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(i) = kit::segmented(ui, &["按类型", "按模型"], self.chart_by_model as usize) {
+                    if let Some(i) = kit::segmented(ui, &[t("按类型", "By type"), t("按模型", "By model")], self.chart_by_model as usize) {
                         self.chart_by_model = i == 1;
                     }
-                    if let Some(i) = kit::segmented(ui, &["Token", "费用"], self.chart_cost as usize) {
+                    if let Some(i) = kit::segmented(ui, &["Token", t("费用", "Cost")], self.chart_cost as usize) {
                         self.chart_cost = i == 1;
                     }
                 });
@@ -395,25 +421,25 @@ impl InsightsPanel {
         ui.add_space(10.0);
 
         kit::card(ui, |ui| {
-            ui.label(RichText::new("模型").font(crate::fonts::semibold(12.5)).color(p.text));
+            ui.label(RichText::new(t("模型", "Models")).font(crate::fonts::semibold(12.5)).color(p.text));
             let cols = [
-                Col::flex("厂家 / 模型"),
-                Col::num("轮数", 60.0),
+                Col::flex(t("厂家 / 模型", "Vendor / model")),
+                Col::num(t("轮数", "Turns"), 60.0),
                 Col::num("Token", 80.0),
-                Col::num("费用", 80.0),
-                Col::num("费用占比", 70.0),
-                Col::num("平均每轮", 80.0),
-                Col::num("平均耗时", 76.0),
-                Col::num("命中率", 64.0),
+                Col::num(t("费用", "Cost"), 80.0),
+                Col::num(t("费用占比", "Cost share"), 70.0),
+                Col::num(t("平均每轮", "Avg/turn"), 80.0),
+                Col::num(t("平均耗时", "Avg time"), 76.0),
+                Col::num(t("命中率", "Hit rate"), 64.0),
             ];
             let table = Table::begin(ui, p, "models", cols, kit::card_fill(p), 0.0);
             let cols = &table.cols;
-            let total_cost = t.cost.max(1e-9);
+            let total_cost = tot.cost.max(1e-9);
             for (vendor, vt, models) in &view.vendors {
                 let all_on = models.iter().all(|(m, _)| self.models.contains(m));
                 let cells = model_cells(vendor, vt, total_cost);
                 let r = row(ui, p, cols, &cells, RowStyle { bold: true, selected: all_on && !self.models.is_empty(), ..RowStyle::default() });
-                if r.on_hover_text("点击:勾选 / 取消整个厂家").clicked() {
+                if r.on_hover_text(t("点击:勾选 / 取消整个厂家", "Click to select or clear the whole vendor")).clicked() {
                     for (m, _) in models {
                         if all_on {
                             self.models.remove(m);
@@ -426,7 +452,7 @@ impl InsightsPanel {
                     let cells = model_cells(m, mt, total_cost);
                     let on = self.models.contains(m);
                     let r = row(ui, p, cols, &cells, RowStyle { indent: 16.0, selected: on, ..RowStyle::default() });
-                    if r.on_hover_text("点击:加入 / 移出筛选").clicked() {
+                    if r.on_hover_text(t("点击:加入 / 移出筛选", "Click to add to or remove from the filter")).clicked() {
                         if on {
                             self.models.remove(m);
                         } else {
@@ -440,14 +466,14 @@ impl InsightsPanel {
         ui.add_space(10.0);
 
         kit::card(ui, |ui| {
-            ui.label(RichText::new("项目").font(crate::fonts::semibold(12.5)).color(p.text));
-            let cols = [Col::flex("项目"), Col::num("Token", 90.0), Col::num("费用", 90.0), Col::num("轮数", 70.0)];
+            ui.label(RichText::new(t("项目", "Projects")).font(crate::fonts::semibold(12.5)).color(p.text));
+            let cols = [Col::flex(t("项目", "Project")), Col::num("Token", 90.0), Col::num(t("费用", "Cost"), 90.0), Col::num(t("轮数", "Turns"), 70.0)];
             let table = Table::begin(ui, p, "projects", cols, kit::card_fill(p), 0.0);
             for (project, pt) in &view.project_rows {
                 let cells = [short_project(project), compact(pt.tokens()), cost_cell(pt), pt.turns.to_string()];
                 let on = self.project.as_ref() == Some(project);
                 let r = row(ui, p, &table.cols, &cells, RowStyle { selected: on, ..RowStyle::default() });
-                if r.on_hover_text(format!("{project}\n点击:只看这个项目")).clicked() {
+                if r.on_hover_text(tr!("{project}\n点击:只看这个项目", "{project}\nClick to show only this project")).clicked() {
                     self.project = if on { None } else { Some(project.clone()) };
                 }
             }
@@ -459,14 +485,14 @@ impl InsightsPanel {
 
     fn sessions_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View, prices: &PriceTable) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("{} 个会话", view.sessions.len())).color(p.text2));
+            ui.label(RichText::new(tr!("{} 个会话", "{} sessions", view.sessions.len())).color(p.text2));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let current = match self.sort {
                     SessionSort::Time => 0,
                     SessionSort::Tokens => 1,
                     SessionSort::Duration => 2,
                 };
-                if let Some(i) = kit::segmented(ui, &["按时间", "按用量", "按耗时"], current) {
+                if let Some(i) = kit::segmented(ui, &[t("按时间", "By time"), t("按用量", "By usage"), t("按耗时", "By duration")], current) {
                     self.sort = [SessionSort::Time, SessionSort::Tokens, SessionSort::Duration][i];
                 }
             });
@@ -479,15 +505,15 @@ impl InsightsPanel {
             SessionSort::Duration => order.sort_by_key(|s| std::cmp::Reverse(s.main_duration_ms)),
         }
         let cols = [
-            Col::num_left("开始", 92.0),
-            Col::flex("项目"),
+            Col::num_left(t("开始", "Started"), 92.0),
+            Col::flex(t("项目", "Project")),
             Col::num_left("agent", 56.0),
-            Col::num_left("模型", 150.0),
-            Col::num("轮数", 46.0),
+            Col::num_left(t("模型", "Model"), 150.0),
+            Col::num(t("轮数", "Turns"), 46.0),
             Col::num("Token", 70.0),
-            Col::num("费用", 70.0),
-            Col::num("峰值上下文", 82.0),
-            Col::num("耗时", 64.0),
+            Col::num(t("费用", "Cost"), 70.0),
+            Col::num(t("峰值上下文", "Peak context"), 82.0),
+            Col::num(t("耗时", "Duration"), 64.0),
         ];
         let table = Table::begin(ui, p, "sessions", cols, p.surface, 0.0);
         for s in order.into_iter().take(MAX_SESSIONS) {
@@ -504,7 +530,7 @@ impl InsightsPanel {
                 duration_label(s.main_duration_ms),
             ];
             let r = row(ui, p, &table.cols, &cells, RowStyle { selected: open, chevron: Some(open), ..RowStyle::default() });
-            if r.on_hover_text(format!("{}\n会话 {}", s.project, s.id)).clicked() {
+            if r.on_hover_text(tr!("{}\n会话 {}", "{}\nSession {}", s.project, s.id)).clicked() {
                 self.expanded = if open { None } else { Some(s.id.clone()) };
             }
             if open {
@@ -513,7 +539,7 @@ impl InsightsPanel {
         }
         table.end(ui, p);
         if view.sessions.len() > MAX_SESSIONS {
-            ui.label(RichText::new(format!("只列出前 {MAX_SESSIONS} 个,用筛选缩小范围")).font(style::small()).color(p.text3));
+            ui.label(RichText::new(tr!("只列出前 {MAX_SESSIONS} 个,用筛选缩小范围", "Showing the first {MAX_SESSIONS} only; use filters to narrow it down")).font(style::small()).color(p.text3));
         }
     }
 }
@@ -521,17 +547,17 @@ impl InsightsPanel {
 /// 展开的会话:每轮一行,子代理附在后面
 fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &PriceTable) {
     let cols = [
-        Col::flex("轮 / 子代理"),
-        Col::num_left("时间", 56.0),
-        Col::num_left("模型", 130.0),
-        Col::num("耗时", 60.0),
-        Col::num("思考", 56.0),
-        Col::num("上下文增量", 80.0),
-        Col::num("输出", 64.0),
-        Col::num("工具", 44.0),
-        Col::num("最大工具输出", 92.0),
-        Col::num("等确认", 60.0),
-        Col::num("费用", 64.0),
+        Col::flex(t("轮 / 子代理", "Turn / subagent")),
+        Col::num_left(t("时间", "Time"), 56.0),
+        Col::num_left(t("模型", "Model"), 130.0),
+        Col::num(t("耗时", "Duration"), 60.0),
+        Col::num(t("思考", "Thinking"), 56.0),
+        Col::num(t("上下文增量", "Context Δ"), 80.0),
+        Col::num(t("输出", "Output"), 64.0),
+        Col::num(t("工具", "Tools"), 44.0),
+        Col::num(t("最大工具输出", "Max tool output"), 92.0),
+        Col::num(t("等确认", "Approval"), 60.0),
+        Col::num(t("费用", "Cost"), 64.0),
     ];
     ui.add_space(2.0);
     egui::Frame::NONE.fill(alpha(p.hover, 0.35)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
@@ -543,7 +569,7 @@ fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &Pr
         for &i in &s.rows {
             let r = &view.rows[i];
             let label = if r.is_subagent() {
-                format!("↳ {}", if r.subagent_type.is_empty() { "子代理" } else { &r.subagent_type })
+                format!("↳ {}", if r.subagent_type.is_empty() { t("子代理", "Subagent") } else { &r.subagent_type })
             } else {
                 (r.turn + 1).to_string()
             };
@@ -766,7 +792,7 @@ fn merge(into: &mut Totals, t: &Totals) {
 /// 按钮文字:全部模型 / 单个模型名 / "<厂家> 全部" / "N 个模型"
 fn model_filter_label(models: &BTreeSet<String>, view: &View) -> String {
     match models.len() {
-        0 => "全部模型".into(),
+        0 => t("全部模型", "All models").into(),
         1 => models.iter().next().unwrap().clone(),
         n => {
             let vendors: BTreeSet<&str> = models.iter().map(|m| vendor_of(m)).collect();
@@ -774,10 +800,10 @@ fn model_filter_label(models: &BTreeSet<String>, view: &View) -> String {
                 let vendor = *vendors.iter().next().unwrap();
                 let all = view.all_models.keys().filter(|m| vendor_of(m) == vendor).count();
                 if all == n {
-                    return format!("{vendor} 全部");
+                    return tr!("{vendor} 全部", "All {vendor}");
                 }
             }
-            format!("{n} 个模型")
+            tr!("{n} 个模型", "{n} models")
         }
     }
 }
@@ -798,10 +824,10 @@ fn daily_chart(ui: &mut Ui, p: &Palette, view: &View, cost: bool, by_model: bool
     let colors = if by_model { series_colors(p) } else { type_colors(p) };
     let names: Vec<String> = if by_model {
         let mut n = view.top_models.clone();
-        n.push("其他".into());
+        n.push(t("其他", "Other").into());
         n
     } else {
-        ["输入", "缓存写", "缓存读", "输出"].iter().map(|s| s.to_string()).collect()
+        [t("输入", "Input"), t("缓存写", "Cache write"), t("缓存读", "Cache read"), t("输出", "Output")].iter().map(|s| s.to_string()).collect()
     };
     let values = |day: &Day| -> Vec<f64> {
         if by_model {
@@ -878,14 +904,14 @@ fn daily_chart(ui: &mut Ui, p: &Palette, view: &View, cost: bool, by_model: bool
             painter.rect_filled(column, 2.0, alpha(p.hover, 0.25));
             let mut tip = day_label(view, i);
             if day.has_data {
-                tip.push_str(&format!("  合计 {}", fmt(sums[i])));
+                tip.push_str(&tr!("  合计 {}", "  Total {}", fmt(sums[i])));
                 for (k, val) in values(day).iter().enumerate() {
                     if *val > 0.0 {
                         tip.push_str(&format!("\n{}  {}", names[k], fmt(*val)));
                     }
                 }
             } else {
-                tip.push_str("  没有记录");
+                tip.push_str(t("  没有记录", "  No data"));
             }
             egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), ui.id().with("chart-tip"), egui::PopupAnchor::Pointer)
                 .show(|ui| ui.label(tip));
@@ -958,7 +984,14 @@ fn paint_header(painter: &egui::Painter, p: &Palette, cols: &[Col], rect: Rect) 
     let spans = layout(cols, rect.width());
     for (c, (x, w)) in cols.iter().zip(spans) {
         let (pos, align) = if c.right { (pos2(rect.min.x + x + w, rect.center().y), Align2::RIGHT_CENTER) } else { (pos2(rect.min.x + x, rect.center().y), Align2::LEFT_CENTER) };
-        painter.text(pos, align, c.title, crate::fonts::medium(11.0), p.text3);
+        // 英文表头比中文长,列窄时截断
+        let font = crate::fonts::medium(11.0);
+        let title = if painter.layout_no_wrap(c.title.to_string(), font.clone(), p.text3).size().x > w {
+            elide(painter, c.title, &font, w)
+        } else {
+            c.title.to_string()
+        };
+        painter.text(pos, align, title, font, p.text3);
     }
     painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, alpha(p.border, 0.7)));
 }
@@ -1055,7 +1088,7 @@ fn row(ui: &mut Ui, p: &Palette, cols: &[Col], cells: &[String], st: RowStyle) -
             w -= st.indent;
         }
         let galley = ui.painter().layout(text.clone(), font.clone(), color, f32::INFINITY);
-        let shown = if galley.size().x > w { elide(ui, text, &font, w) } else { text.clone() };
+        let shown = if galley.size().x > w { elide(ui.painter(), text, &font, w) } else { text.clone() };
         let (pos, align) = if c.right { (pos2(x + w, rect.center().y), Align2::RIGHT_CENTER) } else { (pos2(x, rect.center().y), Align2::LEFT_CENTER) };
         ui.painter().text(pos, align, shown, font.clone(), color);
     }
@@ -1063,13 +1096,13 @@ fn row(ui: &mut Ui, p: &Palette, cols: &[Col], cells: &[String], st: RowStyle) -
 }
 
 /// 放不下时截断加省略号
-fn elide(ui: &Ui, text: &str, font: &egui::FontId, width: f32) -> String {
+fn elide(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut n = chars.len();
     while n > 1 {
         n -= 1;
         let s: String = chars[..n].iter().chain(std::iter::once(&'…')).collect();
-        if ui.painter().layout_no_wrap(s.clone(), font.clone(), Color32::WHITE).size().x <= width {
+        if painter.layout_no_wrap(s.clone(), font.clone(), Color32::WHITE).size().x <= width {
             return s;
         }
     }
@@ -1094,10 +1127,15 @@ fn cost_cell(t: &Totals) -> String {
     if t.cost_known() { money(t.cost) } else { "—".into() }
 }
 
-fn cost_note(t: &Totals) -> String {
-    let mut s = "按官方单价折算,订阅套餐不按 token 计费,只用来比较轻重".to_string();
-    if t.unpriced_turns > 0 {
-        s.push_str(&format!("\n{} 轮的模型没有单价,未计入", t.unpriced_turns));
+fn cost_note(tot: &Totals) -> String {
+    let mut s = t(
+        "按官方单价折算,订阅套餐不按 token 计费,只用来比较轻重",
+        "Estimated at list prices. Subscriptions aren't billed per token, so use this only to compare",
+    )
+    .to_string();
+    if tot.unpriced_turns > 0 {
+        s.push('\n');
+        s.push_str(&tr!("{} 轮的模型没有单价,未计入", "{} turns use models with no price and aren't counted", tot.unpriced_turns));
     }
     s
 }
@@ -1146,7 +1184,7 @@ fn severity_color(p: &Palette, s: Severity) -> Color32 {
 fn short_project(path: &str) -> String {
     let parts: Vec<&str> = path.trim_end_matches('/').rsplit('/').take(2).collect();
     match parts.as_slice() {
-        [] | [""] => "(未知)".into(),
+        [] | [""] => t("(未知)", "(unknown)").into(),
         [one] => one.to_string(),
         [last, parent] => format!("{parent}/{last}"),
         _ => path.to_string(),

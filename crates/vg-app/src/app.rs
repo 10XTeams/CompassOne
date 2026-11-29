@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 
+use vg_core::i18n::t;
 use vg_core::nl2command::TerminalContext;
+use vg_core::tr;
 use vg_core::voice_commands::VoiceCommand;
 use vg_core::{Config, Settings, VoiceEngineKind};
 
@@ -147,6 +149,11 @@ pub fn effective_config(settings: &Settings) -> Config {
     config
 }
 
+/// 说话键名(egui 的 `Key::name()`,也是设置里存的值)给人看的写法
+pub(crate) fn ptt_key_display(name: &str) -> &str {
+    if name == "Space" { t("空格", "Space") } else { name }
+}
+
 impl VoiceGhosttyApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> VoiceGhosttyApp {
         if cfg!(test) {
@@ -154,6 +161,10 @@ impl VoiceGhosttyApp {
         }
         crate::monitor::clean_stale_state_files();
         let settings = Settings::load();
+        // 测试里不碰全局语言(保持默认中文),断言和截图不随运行环境的系统语言变
+        if !cfg!(test) {
+            vg_core::i18n::apply(settings.ui_language.as_deref());
+        }
         let config = effective_config(&settings);
         crate::fonts::install(&cc.egui_ctx, &config.font_family);
         style::apply(&cc.egui_ctx, &config.theme());
@@ -239,7 +250,7 @@ impl VoiceGhosttyApp {
                 Some(Pane { session, input: InputState::default(), search: SearchState::default() })
             }
             Err(e) => {
-                self.set_status(format!("无法启动 shell:{e:#}"), true);
+                self.set_status(tr!("无法启动 shell:{e:#}", "Couldn't start the shell: {e:#}"), true);
                 None
             }
         }
@@ -292,11 +303,21 @@ impl VoiceGhosttyApp {
         let has_key = vg_core::nl2command::resolve_api_key(&self.config).is_some();
         match self.config.llm_provider {
             vg_core::LlmProvider::Claude if !has_key => {
-                self.set_status("自然语言要用 Claude,但还没填 API Key:去设置 › 自然语言", true);
+                self.set_status(
+                    t(
+                        "自然语言要用 Claude,但还没填 API Key:去设置 › 自然语言",
+                        "AI mode uses Claude, but no API key is set. Go to Settings › AI",
+                    ),
+                    true,
+                );
             }
             vg_core::LlmProvider::Auto | vg_core::LlmProvider::Ollama if !has_key => {
                 self.set_status(
-                    format!("自然语言将用本机 Ollama({}),请确认它开着;也可以去设置 › 自然语言 填 Claude API Key", self.config.llm_local_model),
+                    tr!(
+                        "自然语言将用本机 Ollama({}),请确认它开着;也可以去设置 › 自然语言 填 Claude API Key",
+                        "AI mode will use local Ollama ({}); make sure it's running. Or add a Claude API key in Settings › AI",
+                        self.config.llm_local_model
+                    ),
                     false,
                 );
             }
@@ -309,7 +330,7 @@ impl VoiceGhosttyApp {
         style::apply(ctx, &self.config.theme());
         self.sync_global_hotkey(ctx);
         if let Err(e) = self.settings.save() {
-            self.set_status(format!("设置保存失败:{e}"), true);
+            self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
         }
     }
 
@@ -345,10 +366,7 @@ impl VoiceGhosttyApp {
 
     /// 说话键给人看的名字
     pub(crate) fn ptt_key_label(&self) -> String {
-        match self.ptt_key() {
-            egui::Key::Space => "空格".to_string(),
-            k => k.name().to_string(),
-        }
+        ptt_key_display(self.ptt_key().name()).to_string()
     }
 
     /// 标签名:手动改的优先;否则各分屏的目录名用 - 连起来
@@ -456,9 +474,9 @@ impl VoiceGhosttyApp {
         }
         if UndoVoice.consume(ctx) {
             if self.undo_voice() {
-                self.set_status("已撤销上一次语音输入", false);
+                self.set_status(t("已撤销上一次语音输入", "Undid the last voice input"), false);
             } else {
-                self.set_status("没有可撤销的语音输入", true);
+                self.set_status(t("没有可撤销的语音输入", "No voice input to undo"), true);
             }
         }
         if Loader.consume(ctx) {
@@ -579,7 +597,7 @@ impl VoiceGhosttyApp {
                             }
                         }
                     }
-                    let note = explanation.unwrap_or_else(|| format!("已上屏:{text}"));
+                    let note = explanation.unwrap_or_else(|| tr!("已上屏:{text}", "Inserted: {text}"));
                     self.set_status(note, false);
                 }
                 PipelineEvent::Action(cmd) => {
@@ -590,7 +608,7 @@ impl VoiceGhosttyApp {
                 PipelineEvent::Nothing => {
                     self.pipeline.finished();
                     self.caption = None;
-                    self.set_status("没听到声音", false);
+                    self.set_status(t("没听到声音", "Didn't hear anything"), false);
                 }
                 PipelineEvent::Error(e) => {
                     self.pipeline.finished();
@@ -639,7 +657,7 @@ impl VoiceGhosttyApp {
             VoiceCommand::PrevTab => self.ws.cycle_tab(-1),
             VoiceCommand::Tab(n) => {
                 if n as usize > self.ws.tabs.len() {
-                    self.set_status(format!("只有 {} 个标签页", self.ws.tabs.len()), true);
+                    self.set_status(tr!("只有 {} 个标签页", "There are only {} tabs", self.ws.tabs.len()), true);
                     return;
                 }
                 self.ws.select_tab(n as usize - 1);
@@ -660,12 +678,12 @@ impl VoiceGhosttyApp {
             }
             VoiceCommand::UndoVoice => {
                 if !self.undo_voice() {
-                    self.set_status("没有可撤销的语音输入", true);
+                    self.set_status(t("没有可撤销的语音输入", "No voice input to undo"), true);
                     return;
                 }
             }
         }
-        self.set_status(format!("已执行:{}", cmd.label()), false);
+        self.set_status(tr!("已执行:{}", "Done: {}", cmd.label()), false);
     }
 
     /// 撤销上一次语音上屏:往那个窗格发同样多个退格。只在该窗格此后没再敲过键、且它仍然存在时才做,
@@ -709,6 +727,16 @@ impl VoiceGhosttyApp {
     }
 
     // MARK: 🧩 与常用项目
+
+    /// 切了界面语言:事先拼好、存起来的提示不会自己变,清掉或重新生成
+    pub(crate) fn relocalize(&mut self) {
+        self.status = Status::default();
+        self.library_notice = None;
+        self.remote.relocalize();
+        if self.show_loader {
+            self.loader.open(self.active_cwd().as_deref(), &self.config.skill_library_dirs);
+        }
+    }
 
     fn toggle_loader(&mut self) {
         self.show_loader = !self.show_loader;
@@ -759,10 +787,13 @@ impl VoiceGhosttyApp {
         crate::kit::window("用量洞察").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(width);
             let subtitle = match snap.last_scan_ms {
-                Some(_) => "Claude Code 的本地记录 · 只读本机,不调 API · 费用按官方单价折算,仅供比较",
-                None => "Claude Code 的本地记录 · 只读本机,不调 API",
+                Some(_) => t(
+                    "Claude Code 的本地记录 · 只读本机,不调 API · 费用按官方单价折算,仅供比较",
+                    "Claude Code's local logs · read on this computer only, no API calls · costs use list prices, for comparison only",
+                ),
+                None => t("Claude Code 的本地记录 · 只读本机,不调 API", "Claude Code's local logs · read on this computer only, no API calls"),
             };
-            if crate::kit::window_header(ui, "用量洞察", Some(subtitle)) {
+            if crate::kit::window_header(ui, t("用量洞察", "Usage insights"), Some(subtitle)) {
                 open = false;
             }
             output = Some(self.insights_panel.show(ui, &snap, &prices, &muted, now, tz));
@@ -785,7 +816,7 @@ impl VoiceGhosttyApp {
                 s.type_text(cmd);
             }
             self.show_insights = false;
-            self.set_status(format!("已敲入 {cmd},回车执行"), false);
+            self.set_status(tr!("已敲入 {cmd},回车执行", "Typed {cmd}. Press Return to run it"), false);
         }
         if out.open_loader {
             self.show_insights = false;
@@ -803,7 +834,11 @@ impl VoiceGhosttyApp {
         let mut output = None;
         crate::kit::window("加载器").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
-            if crate::kit::window_header(ui, "加载器", Some("把技能、Agent、插件、MCP 加载进当前目录")) {
+            if crate::kit::window_header(
+                ui,
+                t("加载器", "Loader"),
+                Some(t("把技能、Agent、插件、MCP 加载进当前目录", "Load skills, agents, plugins and MCP servers into the current directory")),
+            ) {
                 open = false;
             }
             output = Some(self.loader.show(ui, cwd.as_deref(), &dirs, &mut collapsed));
@@ -940,7 +975,7 @@ impl VoiceGhosttyApp {
 
 /// 放大中:右下角一枚小标签,提醒其余分屏只是藏起来了、怎么还原
 fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
-    let text = format!("已放大 · {} 还原", Action::ToggleZoom.label());
+    let text = tr!("已放大 · {} 还原", "Zoomed · {} to restore", Action::ToggleZoom.label());
     let galley = ui.painter().layout_no_wrap(text, style::small(), p.text2);
     let size = galley.size() + egui::vec2(16.0, 6.0);
     let rect = egui::Rect::from_min_size(area.max - size - egui::vec2(8.0, 6.0), size);

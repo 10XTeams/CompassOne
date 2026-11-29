@@ -21,7 +21,7 @@ pub fn detail() -> String {
         .and_then(|secs| chrono::DateTime::from_timestamp(secs, 0))
         .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
         .unwrap_or_else(|| "-".into());
-    format!("版本 {VERSION}\n提交 {GIT_COMMIT}\n构建于 {built}")
+    vg_core::tr!("版本 {VERSION}\n提交 {GIT_COMMIT}\n构建于 {built}", "Version {VERSION}\nCommit {GIT_COMMIT}\nBuilt {built}")
 }
 
 #[cfg(test)]

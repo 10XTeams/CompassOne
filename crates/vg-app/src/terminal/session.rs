@@ -255,7 +255,7 @@ impl PaneShared {
         match self.cwd() {
             Some(dir) if dir == paths::home_dir() => "~".into(),
             Some(dir) => dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "/".into()),
-            None => "终端".into(),
+            None => vg_core::i18n::t("终端", "Terminal").into(),
         }
     }
 

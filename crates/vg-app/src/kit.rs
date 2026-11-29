@@ -245,7 +245,8 @@ pub fn hairline(ui: &mut Ui) {
     ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, alpha(p.border, 0.7)));
 }
 
-/// 浮窗:没有 egui 默认标题栏(折叠三角、居中标题),换成左对齐标题 + 右上角关闭
+/// 浮窗:没有 egui 默认标题栏(折叠三角、居中标题),换成左对齐标题 + 右上角关闭。
+/// `title` 不显示(标题栏关了),只当窗口 id 用 —— 传固定的中文,别按界面语言翻译,不然切语言会丢窗口状态
 pub fn window(title: &'static str) -> egui::Window<'static> {
     egui::Window::new(title).title_bar(false).collapsible(false).resizable(false)
 }
@@ -263,7 +264,7 @@ pub fn window_header(ui: &mut Ui, title: &str, subtitle: Option<&str>) -> bool {
             }
         });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            if icon_button_sized(ui, Icon::Close, false, 24.0, 13.0).on_hover_text("关闭(Esc)").clicked() {
+            if icon_button_sized(ui, Icon::Close, false, 24.0, 13.0).on_hover_text(vg_core::i18n::t("关闭(Esc)", "Close (Esc)")).clicked() {
                 close = true;
             }
         });

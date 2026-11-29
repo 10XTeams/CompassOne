@@ -26,6 +26,13 @@ pub enum NlError {
     Message(String),
 }
 
+impl NlError {
+    /// 模型给了回复但抽不出命令
+    pub fn cannot_generate() -> NlError {
+        NlError::Message(crate::i18n::t("没能生成命令,换个说法试试", "Couldn't generate a command; try rephrasing it").into())
+    }
+}
+
 /// 喂给模型的终端现场:工作目录、屏幕上最后几十行、上一条命令及其退出码。
 /// 都是可选的——拿不到就不写,模型照样能工作,只是「上面那个」「刚才的报错」没了所指。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -56,8 +63,11 @@ pub fn translate(
 
     match (config.llm_provider, api_key) {
         (LlmProvider::Claude, None) => Err(NlError::Message(
-            "llm-provider = claude but there is no API Key; please add llm-api-key to the config file"
-                .into(),
+            crate::i18n::t(
+                "llm-provider = claude,但没有 API Key:请在配置文件里填 llm-api-key,或设置环境变量 ANTHROPIC_API_KEY",
+                "llm-provider = claude but there is no API Key; add llm-api-key to the config file or set the ANTHROPIC_API_KEY environment variable",
+            )
+            .into(),
         )),
         (LlmProvider::Claude | LlmProvider::Auto, Some(key)) => {
             claude::translate(natural_language, &system, &key, &config.llm_model)
