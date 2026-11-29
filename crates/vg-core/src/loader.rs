@@ -1,13 +1,14 @@
-//! 🧩 加载器:扫描设置里添加的文件夹,把其中的技能 / Agent / 插件加载进当前项目。
+//! 🧩 加载器:扫描设置里添加的文件夹,把其中的技能 / Agent / 插件 / MCP 服务器加载进当前项目。
 //!
 //! 扫描只问文件夹"里面有什么",不问"它是什么":插件看 `.claude-plugin/`,技能看带 `SKILL.md` 的文件夹,
 //! Agent 看带 front matter 的 `.md`——在文件夹本层或其 `skills/` / `agents/` 下。
 //! 唯一的二选一是插件:**声明了插件的文件夹只贡献这个插件**,里面的技能和 Agent 属于插件、随插件加载,
-//! 单独再列一遍只会诱导重复加载。
+//! 单独再列一遍只会诱导重复加载。MCP 服务器看文件夹根目录的 `.mcp.json`(或 `mcp.json`),同样只在非插件文件夹里列。
 //!
 //! 应用时两类东西去两个地方:技能和 Agent 复制进项目的 `.claude/`;插件在项目的
 //! `.claude/settings.local.json` 里开关(用 `.local` 是因为注册插件文件夹要写绝对路径,那是本机的事实,
-//! 不属于仓库)。
+//! 不属于仓库);MCP 服务器写进项目根目录的 `.mcp.json`(Claude Code 认的项目级 MCP 配置),
+//! 同时在 `settings.local.json` 的 `enabledMcpjsonServers` 里批准它,免得每次启动都弹窗问。
 //!
 //! 一个名字只能加载一次(`.claude/skills/<name>` 只有一个,`enabledPlugins` 的键也只有一个),
 //! 所以第一个提供某名字的文件夹拥有它,后面的同名项显示为"重名"并禁用,而不是悄悄挑一个。
@@ -25,16 +26,18 @@ pub enum Kind {
     Skill,
     Agent,
     Plugin,
+    Mcp,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Skill, Kind::Agent, Kind::Plugin];
+    pub const ALL: [Kind; 4] = [Kind::Skill, Kind::Agent, Kind::Plugin, Kind::Mcp];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Skill => "skill",
             Kind::Agent => "agent",
             Kind::Plugin => "plugin",
+            Kind::Mcp => "mcp",
         }
     }
 
@@ -43,6 +46,7 @@ impl Kind {
             Kind::Skill => "技能",
             Kind::Agent => "Agent",
             Kind::Plugin => "插件",
+            Kind::Mcp => "MCP",
         }
     }
 }
@@ -86,7 +90,33 @@ impl AgentEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct McpEntry {
+    pub name: String,
+    /// `mcpServers` 里这一项的原样配置,应用时原样写进项目
+    pub config: Value,
+    /// 提供它的清单文件
+    pub path: PathBuf,
+}
+
+impl McpEntry {
+    /// 一行说明:本地命令显示命令行,远程服务显示地址
+    pub fn summary(&self) -> String {
+        if let Some(url) = self.config.get("url").and_then(Value::as_str) {
+            return url.to_string();
+        }
+        let mut parts: Vec<String> = self.config.get("command").and_then(Value::as_str).map(str::to_string).into_iter().collect();
+        if let Some(args) = self.config.get("args").and_then(Value::as_array) {
+            parts.extend(args.iter().filter_map(Value::as_str).map(str::to_string));
+        }
+        if parts.is_empty() { tilde(&self.path) } else { parts.join(" ") }
+    }
+}
+
+/// 库文件夹里会被当成 MCP 清单的文件名,靠前的优先
+pub const MCP_FILES: &[&str] = &[".mcp.json", "mcp.json"];
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Scan {
     pub dir: PathBuf,
     /// `marketplace.json` 声明的名字;只有有名字的 marketplace 能注册进项目设置
@@ -94,6 +124,7 @@ pub struct Scan {
     pub plugins: Vec<PluginEntry>,
     pub skills: Vec<SkillEntry>,
     pub agents: Vec<AgentEntry>,
+    pub mcp_servers: Vec<McpEntry>,
 }
 
 /// 扫描所有仍然存在的文件夹,保持添加顺序
@@ -105,7 +136,7 @@ pub fn scan(dir: &Path) -> Scan {
     let (marketplace, plugins) = read_plugins(dir);
     // 以清单为准而不是插件个数:列了零个插件的 marketplace 也是插件文件夹,不能把它的插件源码当技能列出来
     if marketplace.is_some() || !plugins.is_empty() {
-        return Scan { dir: dir.to_path_buf(), marketplace, plugins, skills: vec![], agents: vec![] };
+        return Scan { dir: dir.to_path_buf(), marketplace, plugins, skills: vec![], agents: vec![], mcp_servers: vec![] };
     }
     Scan {
         dir: dir.to_path_buf(),
@@ -113,7 +144,24 @@ pub fn scan(dir: &Path) -> Scan {
         plugins: vec![],
         skills: read_skills(dir),
         agents: read_agents(dir),
+        mcp_servers: read_mcp_servers(dir),
     }
+}
+
+/// MCP 服务器 = 文件夹根目录清单里 `mcpServers` 的每一项。坏清单当作没有,不影响别的
+fn read_mcp_servers(dir: &Path) -> Vec<McpEntry> {
+    let mut found: Vec<McpEntry> = vec![];
+    for file in MCP_FILES {
+        let path = dir.join(file);
+        let Some(servers) = read_object(&path).and_then(|o| o.get("mcpServers").and_then(Value::as_object).cloned()) else { continue };
+        for (name, config) in servers {
+            if config.is_object() && !found.iter().any(|m| m.name == name) {
+                found.push(McpEntry { name, config, path: path.clone() });
+            }
+        }
+    }
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
 }
 
 fn file_stem_name(dir: &Path) -> String {
@@ -306,7 +354,11 @@ pub fn write_plugin_settings(
         root.insert("extraKnownMarketplaces".into(), Value::Object(markets));
     }
 
-    // 只是浏览面板,绝不能在项目里留下一个空的设置文件
+    write_json(path, root, existed)
+}
+
+/// 写回 JSON 对象文件。原本没有的文件写出来是空对象时不写——只是浏览面板,绝不能在项目里留下空文件
+fn write_json(path: &Path, root: Map<String, Value>, existed: bool) -> Result<(), String> {
     if root.is_empty() && !existed {
         return Ok(());
     }
@@ -318,6 +370,74 @@ pub fn write_plugin_settings(
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text + "\n").map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+// MARK: - 项目 MCP 配置(`.mcp.json` 的 mcpServers + settings.local.json 的批准名单)
+
+/// 项目 `.mcp.json` 里已有的服务器名。文件或键不存在是空集
+pub fn project_mcp_names(path: &Path) -> Result<BTreeSet<String>, String> {
+    let root = read_settings(path)?;
+    Ok(root.get("mcpServers").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default())
+}
+
+/// 往 `.mcp.json` 的 mcpServers 里加入 `add`(已有同名的不覆盖)、去掉 `remove`,文件里其余内容原样保留。
+/// 返回实际加入的名字
+pub fn write_mcp_servers(path: &Path, add: &[(String, Value)], remove: &[String]) -> Result<Vec<String>, String> {
+    let existed = path.exists();
+    let mut root = read_settings(path)?;
+    let mut servers = root.get("mcpServers").and_then(Value::as_object).cloned().unwrap_or_default();
+    let mut added = vec![];
+    for (name, config) in add {
+        if !servers.contains_key(name) {
+            servers.insert(name.clone(), config.clone());
+            added.push(name.clone());
+        }
+    }
+    for name in remove {
+        servers.remove(name);
+    }
+    if servers.is_empty() {
+        root.remove("mcpServers");
+    } else {
+        root.insert("mcpServers".into(), Value::Object(servers));
+    }
+    if root.is_empty() && existed {
+        // 只剩空壳:这个文件本来就只为这些服务器存在
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+        return Ok(added);
+    }
+    write_json(path, root, existed)?;
+    Ok(added)
+}
+
+/// 在设置文件里批准 / 撤销项目 `.mcp.json` 的服务器:`enabledMcpjsonServers` 加上 `approve`、去掉 `revoke`,
+/// 批准的同时从 `disabledMcpjsonServers` 里拿掉(否则它仍被拒)。其余设置原样保留
+pub fn write_mcp_approvals(path: &Path, approve: &[String], revoke: &[String]) -> Result<(), String> {
+    let existed = path.exists();
+    let mut root = read_settings(path)?;
+    let edit = |root: &mut Map<String, Value>, key: &str, add: &[String], drop: &[String]| {
+        let mut names: Vec<String> = root
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        names.retain(|n| !drop.contains(n));
+        for n in add {
+            if !names.contains(n) {
+                names.push(n.clone());
+            }
+        }
+        if names.is_empty() {
+            root.remove(key);
+        } else {
+            root.insert(key.into(), names.into_iter().map(Value::String).collect::<Vec<_>>().into());
+        }
+    };
+    edit(&mut root, "enabledMcpjsonServers", approve, revoke);
+    if root.contains_key("disabledMcpjsonServers") {
+        edit(&mut root, "disabledMcpjsonServers", &[], approve);
+    }
+    write_json(path, root, existed)
 }
 
 // MARK: - 面板模型
@@ -333,12 +453,14 @@ pub enum Blocker {
 #[derive(Debug, Clone)]
 pub struct LoaderItem {
     pub kind: Kind,
-    /// 落地时的名字:技能文件夹名、`<agent>.md`、或 `name@marketplace`
+    /// 落地时的名字:技能文件夹名、`<agent>.md`、`name@marketplace`、或 MCP 服务器名
     pub key: String,
     pub name: String,
     /// 来源文件夹;None = 项目里已有、但没有任何已添加文件夹提供
     pub source_dir: Option<PathBuf>,
     pub source_path: Option<PathBuf>,
+    /// MCP 服务器要写进项目的配置
+    pub mcp_config: Option<Value>,
     pub detail: String,
     pub blocker: Option<Blocker>,
     /// 打开面板时就已加载
@@ -374,6 +496,8 @@ pub struct ApplyOutcome {
     pub removed: usize,
     pub switched_on: usize,
     pub switched_off: usize,
+    pub mcp_added: usize,
+    pub mcp_removed: usize,
     pub failures: Vec<String>,
     /// 需要让正在运行的 claude 执行的重载命令(技能/Agent 与插件各一个,互不覆盖)
     pub reloads: Vec<&'static str>,
@@ -387,6 +511,9 @@ impl ApplyOutcome {
         }
         if self.switched_on + self.switched_off > 0 {
             parts.push(format!("插件启用 {},停用 {}", self.switched_on, self.switched_off));
+        }
+        if self.mcp_added + self.mcp_removed > 0 {
+            parts.push(format!("MCP 加入 {},移除 {}(重启 claude 后生效)", self.mcp_added, self.mcp_removed));
         }
         if !self.failures.is_empty() {
             return format!("部分失败 —— {}", self.failures.join("; "));
@@ -408,11 +535,15 @@ impl LoaderState {
         self.project.join(".claude").join("settings.local.json")
     }
 
+    pub fn mcp_path(&self) -> PathBuf {
+        self.project.join(".mcp.json")
+    }
+
     pub fn target_dir(&self, kind: Kind) -> Option<PathBuf> {
         match kind {
             Kind::Skill => Some(self.project.join(".claude").join("skills")),
             Kind::Agent => Some(self.project.join(".claude").join("agents")),
-            Kind::Plugin => None,
+            Kind::Plugin | Kind::Mcp => None,
         }
     }
 
@@ -445,6 +576,13 @@ impl LoaderState {
             state.target_dir(Kind::Skill).map(|d| subfolders(&d)).unwrap_or_default().into_iter().collect();
         let loaded_agents: BTreeSet<String> =
             state.target_dir(Kind::Agent).map(|d| markdown_files(&d)).unwrap_or_default().into_iter().collect();
+        let loaded_mcp = match project_mcp_names(&state.mcp_path()) {
+            Ok(names) => names,
+            Err(e) => {
+                warnings.push(format!("无法读取 MCP 配置:{e}"));
+                BTreeSet::new()
+            }
+        };
 
         let mut items = vec![];
         let mut owners = Ownership::default();
@@ -465,6 +603,7 @@ impl LoaderState {
                     name: plugin.name.clone(),
                     source_dir: Some(scan.dir.clone()),
                     source_path: None,
+                    mcp_config: None,
                     detail: blocker_detail(&state.scans, blocker.as_ref()).unwrap_or(fallback),
                     blocker,
                     loaded,
@@ -480,6 +619,7 @@ impl LoaderState {
                     name: skill.name.clone(),
                     source_dir: Some(scan.dir.clone()),
                     source_path: Some(skill.path.clone()),
+                    mcp_config: None,
                     detail: blocker_detail(&state.scans, blocker.as_ref()).unwrap_or_else(|| tilde(&skill.path)),
                     blocker,
                     loaded,
@@ -495,7 +635,24 @@ impl LoaderState {
                     name: agent.name(),
                     source_dir: Some(scan.dir.clone()),
                     source_path: Some(agent.path.clone()),
+                    mcp_config: None,
                     detail: blocker_detail(&state.scans, blocker.as_ref()).unwrap_or_else(|| tilde(&agent.path)),
+                    blocker,
+                    loaded,
+                    checked: loaded,
+                });
+            }
+            for server in &scan.mcp_servers {
+                let blocker = owners.claim(Kind::Mcp, &server.name, &scan.dir).map(dup);
+                let loaded = blocker.is_none() && loaded_mcp.contains(&server.name);
+                items.push(LoaderItem {
+                    kind: Kind::Mcp,
+                    key: server.name.clone(),
+                    name: server.name.clone(),
+                    source_dir: Some(scan.dir.clone()),
+                    source_path: Some(server.path.clone()),
+                    mcp_config: Some(server.config.clone()),
+                    detail: blocker_detail(&state.scans, blocker.as_ref()).unwrap_or_else(|| server.summary()),
                     blocker,
                     loaded,
                     checked: loaded,
@@ -510,6 +667,7 @@ impl LoaderState {
             name,
             source_dir: None,
             source_path: None,
+            mcp_config: None,
             detail: ORPHAN_NOTE.into(),
             blocker: None,
             loaded: true,
@@ -520,6 +678,9 @@ impl LoaderState {
         }
         for name in loaded_agents.iter().filter(|n| !owners.is_claimed(Kind::Agent, n)) {
             items.push(orphan(Kind::Agent, name.clone(), name.strip_suffix(".md").unwrap_or(name).to_string()));
+        }
+        for name in loaded_mcp.iter().filter(|n| !owners.is_claimed(Kind::Mcp, n)) {
+            items.push(orphan(Kind::Mcp, name.clone(), name.clone()));
         }
         // 插件按名字认领、按 id 开启——所以这里按设置文件里的 id 匹配
         let offered: HashSet<String> = items.iter().filter(|i| i.kind == Kind::Plugin).map(|i| i.key.clone()).collect();
@@ -536,7 +697,7 @@ impl LoaderState {
     /// 插件只在确有开关变化时重写一次设置文件
     pub fn apply(&self) -> ApplyOutcome {
         let mut out = ApplyOutcome::default();
-        for item in self.items.iter().filter(|i| i.kind != Kind::Plugin && i.checked != i.loaded) {
+        for item in self.items.iter().filter(|i| i.checked != i.loaded) {
             let Some(dir) = self.target_dir(item.kind) else { continue };
             let target = dir.join(&item.key);
             let result = if item.checked {
@@ -569,6 +730,8 @@ impl LoaderState {
             }
         }
 
+        self.apply_mcp(&mut out);
+
         if out.copied + out.removed > 0 {
             out.reloads.push("/reload-skills");
         }
@@ -576,6 +739,29 @@ impl LoaderState {
             out.reloads.push("/reload-plugins");
         }
         out
+    }
+
+    /// MCP:改动只写一次 `.mcp.json`、一次批准名单。已有同名的不覆盖,也就不去批准它——那不是我们放的
+    fn apply_mcp(&self, out: &mut ApplyOutcome) {
+        let changed: Vec<&LoaderItem> = self.items.iter().filter(|i| i.kind == Kind::Mcp && i.checked != i.loaded).collect();
+        if changed.is_empty() {
+            return;
+        }
+        let add: Vec<(String, Value)> =
+            changed.iter().filter(|i| i.checked).filter_map(|i| Some((i.key.clone(), i.mcp_config.clone()?))).collect();
+        let remove: Vec<String> = changed.iter().filter(|i| !i.checked).map(|i| i.key.clone()).collect();
+        let added = match write_mcp_servers(&self.mcp_path(), &add, &remove) {
+            Ok(added) => added,
+            Err(e) => {
+                out.failures.push(format!("MCP 配置: {e}"));
+                return;
+            }
+        };
+        out.mcp_added = added.len();
+        out.mcp_removed = remove.len();
+        if let Err(e) = write_mcp_approvals(&self.settings_path(), &added, &remove) {
+            out.failures.push(format!("MCP 批准: {e}"));
+        }
     }
 }
 
@@ -593,6 +779,9 @@ pub fn duplicate_counts(dirs: &[PathBuf]) -> BTreeMap<PathBuf, usize> {
         }
         for a in &scan.agents {
             n += owners.claim(Kind::Agent, &a.file_name, &scan.dir).is_some() as usize;
+        }
+        for m in &scan.mcp_servers {
+            n += owners.claim(Kind::Mcp, &m.name, &scan.dir).is_some() as usize;
         }
         counts.insert(scan.dir.clone(), n);
     }
@@ -765,6 +954,62 @@ mod tests {
         assert!(settings.get("enabledPlugins").is_none());
         assert!(settings.get("extraKnownMarketplaces").is_none());
         assert_eq!(settings["permissions"]["allow"][0], "Bash(ls)");
+    }
+
+    #[test]
+    fn mcp_servers_are_added_approved_and_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let (lib, mkt, proj) = (d.path().join("lib"), d.path().join("mkt"), d.path().join("proj"));
+        write(&lib.join(".mcp.json"), r#"{"mcpServers":{"blender":{"command":"/bin/blender-mcp","args":["--x"]},"web":{"type":"http","url":"https://e.x/mcp"}}}"#);
+        // 插件文件夹里的 .mcp.json 属于插件,不单独列
+        write(&mkt.join(".claude-plugin/marketplace.json"), r#"{"name":"m","plugins":[]}"#);
+        write(&mkt.join(".mcp.json"), r#"{"mcpServers":{"inner":{"command":"x"}}}"#);
+        // 项目原有的服务器和设置都要保留;禁用名单里的 blender 被批准后要拿掉
+        write(&proj.join(".mcp.json"), r#"{"mcpServers":{"mine":{"command":"keep"}}}"#);
+        write(&proj.join(".claude/settings.local.json"), r#"{"disabledMcpjsonServers":["blender","other"]}"#);
+
+        let dirs = [lib.clone(), mkt.clone()];
+        let mut st = LoaderState::load(&proj, &dirs);
+        let names: Vec<&str> = st.items.iter().filter(|i| i.kind == Kind::Mcp).map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["blender", "web", "mine"]); // mine 是孤儿
+        assert_eq!(st.items[0].detail, "/bin/blender-mcp --x");
+        assert_eq!(st.items[1].detail, "https://e.x/mcp");
+        for item in st.items.iter_mut().filter(|i| i.name == "blender") {
+            item.checked = true;
+        }
+        let out = st.apply();
+        assert_eq!(out.mcp_added, 1, "{:?}", out.failures);
+        let read = |p: &Path| -> Value { serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap() };
+        let mcp = read(&proj.join(".mcp.json"));
+        assert_eq!(mcp["mcpServers"]["blender"]["args"][0], "--x");
+        assert_eq!(mcp["mcpServers"]["mine"]["command"], "keep");
+        let settings = read(&proj.join(".claude/settings.local.json"));
+        assert_eq!(settings["enabledMcpjsonServers"], json!(["blender"]));
+        assert_eq!(settings["disabledMcpjsonServers"], json!(["other"]));
+
+        // 取消勾选:从两个文件里都去掉;孤儿 mine 也取消 → 文件只剩空壳,删掉
+        let mut st = LoaderState::load(&proj, &dirs);
+        for item in st.items.iter_mut().filter(|i| i.kind == Kind::Mcp) {
+            item.checked = false;
+        }
+        let out = st.apply();
+        assert_eq!(out.mcp_removed, 2, "{:?}", out.failures);
+        assert!(!proj.join(".mcp.json").exists());
+        let settings = read(&proj.join(".claude/settings.local.json"));
+        assert!(settings.get("enabledMcpjsonServers").is_none());
+    }
+
+    #[test]
+    fn existing_mcp_server_is_never_overwritten() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join(".mcp.json");
+        write(&path, r#"{"mcpServers":{"a":{"command":"old"}}}"#);
+        let added = write_mcp_servers(&path, &[("a".into(), json!({"command":"new"}))], &[]).unwrap();
+        assert!(added.is_empty());
+        assert!(std::fs::read_to_string(&path).unwrap().contains("old"));
+        write(&path, "{ broken");
+        assert!(write_mcp_servers(&path, &[], &["a".into()]).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ broken");
     }
 
     #[test]

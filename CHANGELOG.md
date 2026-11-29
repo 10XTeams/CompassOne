@@ -7,6 +7,28 @@
 
 ## [未发布]
 
+## [1.5.0] — 2026-11-27
+
+### 新增
+- 手机输入:状态栏的手机图标打开「手机输入」,开启后用手机扫码,在手机浏览器里看各窗格的状态灯和屏幕、向窗格输入文字(可选随后回车)、
+  按 Esc / ⌃C / 方向键 / Tab 等,回答 Claude 的确认。只走局域网、不经第三方服务器;没有 token 的连接一律拒绝,可一键作废链接;默认关闭。
+
+## [1.4.0] — 2026-11-26
+
+### 新增
+- 加载器新增「MCP」页签:设置里添加的文件夹根目录有 `.mcp.json`(或 `mcp.json`)时,其中每个 MCP 服务器都能勾选加载进当前项目 ——
+  写进项目的 `.mcp.json` 并在 `settings.local.json` 里批准,取消勾选则一并撤销;已有同名项不覆盖,重启 claude 后生效。
+
+## [1.3.0] — 2026-11-25
+
+### 新增
+- 用量洞察的表格:表头滚出去后吸在顶上(展开的会话里,会话表头和轮次表头叠在一起);拖动表头里的列边界可以改列宽。
+- 展开会话后第一列改为「轮 / 子代理」并加宽,子代理名称(Explore、general-purpose 等)直接看得到,悬停显示全名。
+
+### 修复
+- 鼠标拖选时拖出终端上沿 / 下沿会自动滚动(离边缘越远滚得越快),超过一屏的历史也能一次选完。
+- 状态栏的 claude 上下文计量:「claude」、进度条、token 数、百分比之间留出间距,不再挤在一起。
+
 ## [1.2.1] — 2026-11-24
 
 ### 修复
@@ -78,7 +100,10 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.2.1...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.5.0
+[1.4.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.4.0
+[1.3.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.3.0
 [1.2.1]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.1
 [1.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.0
 [1.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.1.0

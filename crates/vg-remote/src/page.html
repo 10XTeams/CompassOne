@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#141519">
+<title>VoiceGhostty · 手机输入</title>
+<style>
+:root{
+  --bg:#141519;--term:#1b1d22;--chrome:#22242a;--control:#2c2f36;--border:#33363e;
+  --text:#e4e6eb;--text2:#a4a8b2;--text3:#7d818c;--accent:#5cc8ff;
+  --busy:#ff5f57;--done:#3ccb7f;--waiting:#f5c542;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:15px/1.4 -apple-system,BlinkMacSystemFont,"PingFang SC","Segoe UI",system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px 6px}
+header h1{font-size:15px;font-weight:600;margin:0;flex:1}
+.conn{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text3)}
+.conn i{width:8px;height:8px;border-radius:50%;background:var(--text3)}
+.conn.ok i{background:var(--done)}.conn.bad i{background:var(--busy)}
+.panes{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 8px;scrollbar-width:none}
+.panes::-webkit-scrollbar{display:none}
+.pane{flex:none;display:flex;align-items:center;gap:7px;min-height:36px;padding:0 12px;border-radius:18px;
+  border:1px solid var(--border);background:var(--chrome);color:var(--text2);font:inherit;font-size:13px}
+.pane.sel{border-color:var(--accent);color:var(--text);background:#1f3442}
+.pane small{color:var(--text3);font-size:11px}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--done)}
+.dot.busy{background:var(--busy);animation:pulse 1s infinite}
+.dot.done{background:var(--done);animation:pulse 1.6s infinite}
+.dot.waiting{background:var(--waiting);animation:pulse .6s infinite}
+@keyframes pulse{50%{opacity:.35}}
+.status{padding:0 14px 6px;font-size:12px;color:var(--text3);display:flex;gap:8px;align-items:center}
+.status b{font-weight:500;color:var(--text2)}
+.status .focus{margin-left:auto;background:none;border:0;color:var(--accent);font:inherit;font-size:12px;padding:4px 0}
+#screen{flex:1;min-height:0;margin:0 10px;padding:10px;border-radius:10px;background:var(--term);
+  border:1px solid var(--border);overflow:auto;white-space:pre;font:11.5px/1.35 ui-monospace,Menlo,"SF Mono",monospace;color:#d6d8de}
+#screen.empty{display:grid;place-items:center;color:var(--text3);white-space:normal;text-align:center;font-family:inherit;font-size:13px}
+.keys{display:flex;gap:6px;overflow-x:auto;padding:8px 10px 2px;scrollbar-width:none}
+.keys::-webkit-scrollbar{display:none}
+.keys button{flex:none;min-width:44px;height:38px;padding:0 10px;border-radius:9px;border:1px solid var(--border);
+  background:var(--control);color:var(--text);font:inherit;font-size:13px}
+.keys button:active,.send:active{filter:brightness(1.3)}
+.keys .sep{flex:none;width:1px;background:var(--border);margin:6px 2px}
+form{display:flex;gap:8px;align-items:flex-end;padding:8px 10px 10px}
+textarea{flex:1;min-height:44px;max-height:30vh;resize:none;padding:11px 12px;border-radius:12px;
+  border:1px solid var(--border);background:var(--chrome);color:var(--text);font:inherit;font-size:16px;outline:none}
+textarea:focus{border-color:var(--accent)}
+.send{height:44px;min-width:64px;border:0;border-radius:12px;background:var(--accent);color:#06202e;font:inherit;font-weight:600}
+.send:disabled{opacity:.4}
+.opts{display:flex;align-items:center;gap:6px;padding:0 14px 4px;font-size:12px;color:var(--text3)}
+.opts input{accent-color:var(--accent);width:16px;height:16px;margin:0}
+.banner{margin:0 10px 6px;padding:8px 12px;border-radius:9px;background:#3a1d1d;color:#ffb4ae;font-size:13px;display:none}
+.banner.show{display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1>VoiceGhostty</h1>
+  <div class="conn" id="conn"><i></i><span>连接中…</span></div>
+</header>
+<div class="banner" id="banner"></div>
+<nav class="panes" id="panes" aria-label="窗格"></nav>
+<div class="status" id="status"></div>
+<pre id="screen" class="empty">正在读取窗格…</pre>
+<div class="keys" id="keys">
+  <button type="button" data-key="enter">回车</button>
+  <button type="button" data-key="esc">Esc</button>
+  <button type="button" data-key="ctrl-c">⌃C</button>
+  <span class="sep"></span>
+  <button type="button" data-key="up" aria-label="上">↑</button>
+  <button type="button" data-key="down" aria-label="下">↓</button>
+  <button type="button" data-key="left" aria-label="左">←</button>
+  <button type="button" data-key="right" aria-label="右">→</button>
+  <span class="sep"></span>
+  <button type="button" data-text="1">1</button>
+  <button type="button" data-text="2">2</button>
+  <button type="button" data-text="3">3</button>
+  <span class="sep"></span>
+  <button type="button" data-key="tab">Tab</button>
+  <button type="button" data-key="shift-tab">⇧Tab</button>
+  <button type="button" data-key="backspace" aria-label="退格">⌫</button>
+</div>
+<label class="opts"><input type="checkbox" id="enter"> 发送后回车</label>
+<form id="form">
+  <textarea id="text" rows="1" placeholder="发给终端的内容,可用键盘听写" enterkeyhint="send"></textarea>
+  <button class="send" id="send" type="submit">发送</button>
+</form>
+<script>
+(function () {
+  "use strict";
+  // token 留在地址里:刷新、加到主屏幕后还能用;作废后整条链接失效
+  var token = new URLSearchParams(location.search).get("t") || "";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var selected = Number(sessionStorage.getItem("vg-pane")) || null;
+  var panes = [];
+  var stickBottom = true;
+  var lastScreen = null;
+  var enterBox = $("enter");
+  enterBox.checked = localStorage.getItem("vg-enter") !== "0";
+  enterBox.onchange = function () { localStorage.setItem("vg-enter", enterBox.checked ? "1" : "0"); };
+
+  function setConn(ok, text) {
+    var c = $("conn");
+    c.className = "conn " + (ok ? "ok" : "bad");
+    c.querySelector("span").textContent = text;
+  }
+  function banner(text) {
+    var b = $("banner");
+    b.textContent = text || "";
+    b.className = "banner" + (text ? " show" : "");
+  }
+
+  function api(method, path, body) {
+    return fetch(path, {
+      method: method,
+      headers: { "X-VG-Token": token, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      cache: "no-store"
+    }).then(function (r) {
+      if (r.status === 403) throw { forbidden: true };
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  function current() {
+    for (var i = 0; i < panes.length; i++) if (panes[i].id === selected) return panes[i];
+    return null;
+  }
+
+  function renderPanes() {
+    var nav = $("panes");
+    nav.textContent = "";
+    panes.forEach(function (p) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "pane" + (p.id === selected ? " sel" : "");
+      var d = document.createElement("span");
+      d.className = "dot " + p.status;
+      b.appendChild(d);
+      var t = document.createElement("span");
+      t.textContent = p.tab + " " + p.title;
+      b.appendChild(t);
+      if (p.claude) { var s = document.createElement("small"); s.textContent = "claude"; b.appendChild(s); }
+      b.onclick = function () { select(p.id); };
+      nav.appendChild(b);
+    });
+    var cur = current();
+    var st = $("status");
+    st.textContent = "";
+    if (cur) {
+      var b = document.createElement("b"); b.textContent = cur.label; st.appendChild(b);
+      var info = document.createElement("span");
+      info.textContent = cur.active ? "· Mac 上正看着这个窗格" : "";
+      st.appendChild(info);
+      if (!cur.active) {
+        var f = document.createElement("button");
+        f.className = "focus"; f.type = "button"; f.textContent = "在 Mac 上切过去";
+        f.onclick = function () { command({ type: "focus", pane: cur.id }); };
+        st.appendChild(f);
+      }
+    }
+  }
+
+  function select(id) {
+    selected = id;
+    sessionStorage.setItem("vg-pane", String(id));
+    lastScreen = null;
+    stickBottom = true;
+    renderPanes();
+    poll(true);
+  }
+
+  var screen = $("screen");
+  screen.addEventListener("scroll", function () {
+    stickBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 24;
+  });
+
+  function renderScreen(text) {
+    if (text === lastScreen) return;
+    lastScreen = text;
+    if (!text) { screen.className = "empty"; screen.textContent = "屏幕上还没有内容"; return; }
+    screen.className = "";
+    screen.textContent = text;
+    if (stickBottom) screen.scrollTop = screen.scrollHeight;
+  }
+
+  var polling = false, timer = null;
+  function poll(now) {
+    clearTimeout(timer);
+    if (polling && !now) return;
+    polling = true;
+    var q = selected ? "?pane=" + selected : "";
+    api("GET", "/api/state" + q).then(function (s) {
+      panes = s.panes || [];
+      if (!current()) {
+        var active = panes.filter(function (p) { return p.active; })[0] || panes[0];
+        selected = active ? active.id : null;
+      }
+      renderPanes();
+      if (s.screen_pane === selected) renderScreen(s.screen);
+      setConn(true, "已连接");
+      banner("");
+    }).catch(function (e) {
+      if (e && e.forbidden) {
+        setConn(false, "未授权");
+        banner("链接无效或已作废,请在 Mac 上打开「手机输入」重新扫码。");
+      } else {
+        setConn(false, "连不上");
+        banner("连不上 Mac:确认手机和 Mac 在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。");
+      }
+    }).then(function () {
+      polling = false;
+      if (!document.hidden) timer = setTimeout(poll, 1000);
+    });
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(true); });
+
+  function command(c) {
+    return api("POST", "/api/command", c).then(function () { setTimeout(function () { poll(true); }, 250); })
+      .catch(function (e) { banner(e && e.forbidden ? "链接已作废,请重新扫码。" : "发送失败,请重试。"); throw e; });
+  }
+
+  $("keys").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button");
+    if (!b || !selected) return;
+    if (b.dataset.key) command({ type: "key", pane: selected, key: b.dataset.key });
+    else if (b.dataset.text) command({ type: "text", pane: selected, text: b.dataset.text, enter: false });
+  });
+
+  var ta = $("text");
+  function grow() { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.3) + "px"; }
+  ta.addEventListener("input", grow);
+  $("form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var text = ta.value;
+    if (!selected || (!text && !enterBox.checked)) return;
+    $("send").disabled = true;
+    command({ type: "text", pane: selected, text: text, enter: enterBox.checked })
+      .then(function () { ta.value = ""; grow(); stickBottom = true; })
+      .catch(function () {})
+      .then(function () { $("send").disabled = false; });
+  });
+  // 桌面键盘:回车发送,Shift+回车换行。手机上输入法的回车照常换行,用「发送」按钮
+  ta.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && matchMedia("(pointer:fine)").matches) {
+      ev.preventDefault();
+      $("form").requestSubmit();
+    }
+  });
+
+  if (!token) { setConn(false, "未授权"); banner("请在 Mac 上打开「手机输入」扫码进入。"); }
+  else poll(true);
+})();
+</script>
+</body>
+</html>

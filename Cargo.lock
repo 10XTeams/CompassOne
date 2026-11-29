@@ -3406,6 +3406,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4605,7 +4611,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-app"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4621,12 +4627,13 @@ dependencies = [
  "rfd",
  "tempfile",
  "vg-core",
+ "vg-remote",
  "vg-voice",
 ]
 
 [[package]]
 name = "vg-core"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4639,8 +4646,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vg-remote"
+version = "1.5.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "libc",
+ "log",
+ "qrcode",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "vg-voice"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
  "anyhow",
  "cpal",

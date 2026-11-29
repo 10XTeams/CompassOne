@@ -1,5 +1,5 @@
-//! 🧩 加载面板:技能 / Agent / 插件三个页签,来自设置里添加的文件夹,每个文件夹一组。
-//! 三个页签是同一份列表的三个视图:在一页勾的在另一页也保留,"应用"一次提交全部页签。
+//! 🧩 加载面板:技能 / Agent / 插件 / MCP 四个页签,来自设置里添加的文件夹,每个文件夹一组。
+//! 四个页签是同一份列表的三个视图:在一页勾的在另一页也保留,"应用"一次提交全部页签。
 //! 逻辑都在 `vg_core::loader`,这里只管界面。
 
 use std::collections::BTreeSet;
@@ -85,7 +85,7 @@ impl LoaderPanel {
             let (r, _) = ui.allocate_exact_size(vec2(16.0, 24.0), Sense::hover());
             icons::paint(ui.painter(), r, 13.0, Icon::Folder, p.text3);
             let targets = format!(
-                "技能 → {p}/.claude/skills/\nAgent → {p}/.claude/agents/\n插件 → {p}/.claude/settings.local.json",
+                "技能 → {p}/.claude/skills/\nAgent → {p}/.claude/agents/\n插件 → {p}/.claude/settings.local.json\nMCP → {p}/.mcp.json(批准写在 settings.local.json)",
                 p = state.project.display()
             );
             ui.label(RichText::new(loader::tilde(&state.project)).font(style::small()).color(p.text2)).on_hover_text(targets);
@@ -185,7 +185,7 @@ impl LoaderPanel {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let apply = kit::button(ui, "应用", kit::Kind::Primary, state.has_changes())
-                    .on_hover_text("三个页签的改动一起应用,不只是当前这一页");
+                    .on_hover_text("所有页签的改动一起应用,不只是当前这一页");
                 if apply.clicked() {
                     let outcome = state.apply();
                     self.status = outcome.summary();
@@ -289,12 +289,13 @@ fn groups(state: &LoaderState, tab: Kind) -> Vec<Group> {
 /// 每一类靠不同的标记识别,笼统一句"这里没有"会让人猜不出自己的文件夹缺了哪个
 fn empty_message(no_folders: bool, tab: Kind) -> &'static str {
     if no_folders {
-        return "还没有添加文件夹。去设置里添加,里面的技能、Agent、插件会被自动识别。";
+        return "还没有添加文件夹。去设置里添加,里面的技能、Agent、插件、MCP 服务器会被自动识别。";
     }
     match tab {
         Kind::Skill => "已添加的文件夹里没有识别到技能。技能是带 SKILL.md 的文件夹,可以在添加的文件夹本层,也可以在它的 skills/ 下 —— 插件文件夹不在这里扫描,它带的技能随插件一起加载。",
         Kind::Agent => "已添加的文件夹里没有识别到 Agent。Agent 是以 YAML front matter 开头的 .md 文件,可以在添加的文件夹本层,也可以在它的 agents/ 下 —— 插件文件夹不在这里扫描,它带的 Agent 随插件一起加载。",
         Kind::Plugin => "已添加的文件夹里没有识别到插件。插件文件夹带 .claude-plugin/marketplace.json(或 plugin.json)。",
+        Kind::Mcp => "已添加的文件夹里没有识别到 MCP 服务器。在文件夹根目录放一个 .mcp.json(或 mcp.json),格式和 Claude Code 的一样:{\"mcpServers\": {\"名字\": {\"command\": …}}} —— 插件文件夹不在这里扫描,它带的 MCP 随插件一起加载。",
     }
 }
 

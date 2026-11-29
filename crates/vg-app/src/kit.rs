@@ -177,10 +177,15 @@ pub fn setting_row(ui: &mut Ui, label: &str, hint: Option<&str>, control: impl F
 }
 
 /// 一组设置的卡片底
+/// 卡片底色(不透明),卡片里需要盖住内容时用
+pub fn card_fill(p: &style::Palette) -> Color32 {
+    if p.dark { style::mix(p.surface, Color32::WHITE, 0.025) } else { p.chrome }
+}
+
 pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
     let p = palette(ui.ctx());
     egui::Frame::NONE
-        .fill(if p.dark { style::mix(p.surface, Color32::WHITE, 0.025) } else { p.chrome })
+        .fill(card_fill(&p))
         .stroke(Stroke::new(1.0, alpha(p.border, 0.7)))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(egui::Margin::symmetric(14, 10))

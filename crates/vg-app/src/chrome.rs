@@ -316,7 +316,7 @@ impl VoiceGhosttyApp {
                     ui,
                     Icon::Blocks,
                     self.show_loader,
-                    format!("加载器  {}\n把设置里添加的文件夹中的技能、Agent、插件加载进当前目录", Action::Loader.label()),
+                    format!("加载器  {}\n把设置里添加的文件夹中的技能、Agent、插件、MCP 加载进当前目录", Action::Loader.label()),
                 )
                 .clicked()
                 {
@@ -331,6 +331,21 @@ impl VoiceGhosttyApp {
                 .clicked()
                 {
                     self.toggle_insights(crate::insights_panel::Tab::Advice, false);
+                }
+                let remote_on = self.remote.server.is_some();
+                let tip = if remote_on {
+                    "手机输入(已开启)\n扫码后在手机上向终端输入、看窗格状态"
+                } else {
+                    "手机输入\n扫码后在手机上向终端输入、看窗格状态(默认关闭)"
+                };
+                let phone = kit::icon_button(ui, Icon::Phone, self.show_remote, tip);
+                if remote_on {
+                    // 开着时右上角一个小绿点,提醒局域网里有个口子开着
+                    let c = phone.rect.right_top() + egui::vec2(-7.0, 7.0);
+                    kit::dot(ui, c, 2.5, p.done, false);
+                }
+                if phone.clicked() {
+                    self.show_remote = !self.show_remote;
                 }
                 self.projects_menu(ui);
                 self.quick_buttons_bar(ui, &p);

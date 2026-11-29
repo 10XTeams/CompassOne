@@ -105,7 +105,7 @@ The transcript goes through a **local correction pass** before reaching the LLM 
 - **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution. Both the dictation and the natural-language path go through this.
 - **Empty results are reported**, not silently dropped ("didn't hear anything").
 - **Explanation first.** Natural-language mode surfaces "『intent』 → explanation" in the status bar, with dangerous operations flagged by the prompt contract.
-- Only three paths in the whole app press Return, and all are explicit clicks: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
+- Only four paths in the whole app press Return, and all are explicit clicks: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
 
 Source: `crates/vg-core/src/nl2command.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
 
@@ -392,9 +392,9 @@ Source: `crates/vg-core/src/insights/`, `crates/vg-app/src/insights.rs`, `crates
 
 ## 13. Claude Code loader (🧩)
 
-Opened with <kbd>⌘L</kbd> or the 🧩 button in the status bar. One centred panel, **three tabs — Skill / Agent / Plugin**.
+Opened with <kbd>⌘L</kbd> or the 🧩 button in the status bar. One centred panel, **four tabs — Skill / Agent / Plugin / MCP**.
 The target project is the active pane's working directory (when it cannot be determined the panel says so); hovering
-the directory name shows where each of the three kinds goes. A folder added in Settings is never asked *what it is*,
+the directory name shows where each kind goes. A folder added in Settings is never asked *what it is*,
 only *what it has*, so the same folder can contribute its skills, its agents and its plugin at once, each landing in
 the matching tab. Add as many folders as you like; inside a tab they stay one group per folder.
 
@@ -412,6 +412,7 @@ Scanning is per kind (`crates/vg-core/src/loader.rs`), reading the same markers 
 | Plugin | `.claude-plugin/marketplace.json` (each of its `plugins[]`; a marketplace without a readable name takes the folder's name), else `.claude-plugin/plugin.json` | the folder's root |
 | Skill | a subfolder holding `SKILL.md` | `<folder>/skills/` and `<folder>/` — **only when the folder declares no plugin** |
 | Agent | a `.md` file opening with YAML front matter (`---`), judged from its first 512 bytes | `<folder>/agents/` and `<folder>/` — **only when the folder declares no plugin** |
+| MCP | each entry of `mcpServers` in `.mcp.json` (or `mcp.json`), the same format as Claude Code's project MCP config; on a name clash `.mcp.json` wins | the folder's root — **only when the folder declares no plugin** |
 
 - **A folder declaring a plugin contributes only that plugin** — it is not searched for skills or agents at
   all. What is inside it is the plugin's own and arrives when the plugin loads; offering it separately would
@@ -461,6 +462,14 @@ silent coin toss, and nothing overwritten.
 - Items already in the project that no added folder offers are still listed (checked), so something left
   behind by a folder since removed stays switchable; unchecking removes it for good.
 
+- **MCP servers** are written into the project's root `.mcp.json`: only the entries whose checkbox changed are
+  added to or removed from `mcpServers`; every other server and key stays, and an existing entry of the same name
+  is never overwritten. When nothing but an empty shell would remain, the file is deleted. Checking one also
+  approves it in `settings.local.json` (`enabledMcpjsonServers`, and drops it from `disabledMcpjsonServers`), so
+  Claude Code does not ask whether to trust it on every start; unchecking revokes the approval. `.mcp.json` is shared
+  through the repo, so a machine-local command path in it is useless to others — add it to `.gitignore` if that
+  matters. MCP has no hot-reload command: **changes take effect when claude restarts**, as the status line says.
+
 ### 13.4 The list itself
 
 - Items are pre-checked when they are already loaded in the project; the whole row is clickable.
@@ -508,6 +517,27 @@ Terminal tab.
 Add, edit, remove and reorder them in Settings › Terminal › Quick buttons; changes show up in the status bar immediately.
 
 Source: `crates/vg-core/src/settings.rs` (`QuickButton`), `crates/vg-app/src/chrome.rs` (`quick_buttons_bar`, `quick_chip`), `crates/vg-app/src/settings_ui.rs` (`quick_buttons_section`), `crates/vg-app/src/terminal/session.rs` (`paste`)
+
+### 14.2 Phone input (scan to pair)
+
+Type into a pane from your phone when you're away from the Mac. The phone icon in the status bar opens the "Phone input" window: turn on
+"Allow devices on the local network to send commands to the terminal" (**off by default**), scan the QR code with the phone camera, and a web
+page opens in the phone browser — no app to install. While it's on, the icon carries a small green dot.
+
+- **What the page does**: lists panes (tab number, name, status light, tagged `claude` when claude runs there); shows the selected pane's screen
+  (visible area, refreshed every second); sends text (the phone keyboard's dictation works), optionally followed by Return ("Return after send",
+  sent 120 ms later so claude doesn't take it as a newline inside a paste); multi-line text is written as a paste; keys Return / Esc / ⌃C / arrows /
+  Tab / ⇧Tab / Backspace, plus 1 / 2 / 3 for answering claude's choices (typed, no Return); "Switch on Mac" focuses that pane on the Mac.
+- **Doesn't depend on the Mac redrawing**: reading the screen and writing input happen on the server thread, so it keeps working while the Mac is locked or the window is minimized.
+- **Address**: the QR code holds `http://<LAN IP>:<port>/?t=<token>`. The IP prefers a private address on the Wi-Fi / Ethernet interface and skips
+  198.18/15 (TUN proxies); with several addresses you can switch in the window. Port 8787 by default, editable (avoid 5000 / 7000).
+- **Security**: requests without the token get 403; there is no unauthenticated mode. The token is 128 random bits, stored as `remote-token` in
+  `settings.json`; "Revoke link" issues a new one and connected phones stop working at once. No third-party server is involved. It's **plain HTTP**:
+  anyone on the same network can sniff the link and terminal contents, so don't enable it on office or public Wi-Fi; the link equals control of
+  the terminal, don't share it. The window lists devices that polled in the last 6 seconds.
+- **If the phone can't connect**: both must be on the same Wi-Fi; routers with "AP isolation" block it; the first time, the macOS firewall may ask whether to allow incoming connections (possibly again after a rebuild).
+
+Source: `crates/vg-remote/` (HTTP server, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)
 
 ## 15. Settings panel (⚙️)
 

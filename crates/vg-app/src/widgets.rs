@@ -128,6 +128,9 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     }
     tip.push_str("\n\n点击查看这个项目的用量");
 
+    // 外层状态栏按钮之间只留 2px,这里的标签、进度条、数字要拉开,不然挤成一团
+    ui.spacing_mut().item_spacing.x = 6.0;
+
     // right_to_left 布局:先加的在右边
     let mut r = match left {
         Some(left) => {

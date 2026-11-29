@@ -443,5 +443,82 @@ fn insights_shots() {
         settle(&mut h, Duration::from_millis(300));
         save(&mut h, &dir, name);
     }
+    // 展开一个会话并往下滚:表头应吸顶(外层会话表头 + 内层轮次表头叠在一起)
+    h.state_mut().insights_panel.expand_first_session();
+    settle(&mut h, Duration::from_millis(300));
+    h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(560.0, 450.0)));
+    h.run_steps(2);
+    for _ in 0..6 {
+        h.input_mut().events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -30.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move });
+        h.run_steps(1);
+    }
+    settle(&mut h, Duration::from_millis(600));
+    save(&mut h, &dir, "insights-4-sessions-scrolled");
 }
 
+
+fn remote_app(h_size: [f32; 2]) -> Harness<'static, VoiceGhosttyApp> {
+    let mut h = Harness::builder()
+        .with_size(h_size)
+        .with_pixels_per_point(2.0)
+        .wgpu()
+        .build_eframe(|cc| {
+            let mut app = VoiceGhosttyApp::new(cc);
+            app.settings.save_history = false;
+            app.settings.remote_enabled = true;
+            app.settings.remote_token = "0123456789abcdef0123456789abcdef".into();
+            // 系统挑一个空闲端口,不和真在跑的 VoiceGhostty 抢 8787
+            app.settings.remote_port = 0;
+            app.sync_remote();
+            app
+        });
+    settle(&mut h, Duration::from_secs(2));
+    h
+}
+
+fn phone_post(port: u16, token: &str, body: &str) -> String {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let req = format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out
+}
+
+/// 手机发来的文字要落进指定窗格;token 不对的什么也写不进去
+#[test]
+fn phone_input_reaches_pane() {
+    let mut h = remote_app(SIZE);
+    let port = h.state().remote.server.as_ref().expect("server running").port();
+    let pane = h.state().ws.active_pane_id().unwrap();
+    let token = h.state().settings.remote_token.clone();
+
+    let bad = phone_post(port, "ffffffffffffffffffffffffffffffff", &format!(r#"{{"type":"text","pane":{pane},"text":"echo NOPE","enter":true}}"#));
+    assert!(bad.starts_with("HTTP/1.1 403"), "{bad}");
+
+    let ok = phone_post(port, &token, &format!(r#"{{"type":"text","pane":{pane},"text":"echo from-phone-$((40+2))","enter":true}}"#));
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    settle(&mut h, Duration::from_secs(2));
+    let screen = h.state().active_session().unwrap().screen_tail(40);
+    assert!(screen.contains("from-phone-42"), "{screen}");
+    assert!(!screen.contains("NOPE"), "{screen}");
+    drop(h);
+    vg_voice::shutdown();
+}
+
+#[test]
+#[ignore]
+fn remote_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = remote_app(SIZE);
+    h.state_mut().show_remote = true;
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "11-remote");
+    drop(h);
+    vg_voice::shutdown();
+}

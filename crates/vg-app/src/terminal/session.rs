@@ -285,10 +285,61 @@ impl PaneShared {
     }
 }
 
+/// 窗格的输入口:往 PTY 写字节、读当前屏幕。可以克隆到别的线程(手机输入的服务线程),
+/// 这样 Mac 不重绘(锁屏、窗口最小化)时手机发来的输入照样能写进去
+#[derive(Clone)]
+pub struct PaneHandle {
+    pub shared: Arc<PaneShared>,
+    sender: EventLoopSender,
+}
+
+impl PaneHandle {
+    pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        self.shared.signals.note_input();
+        let _ = self.sender.send(Msg::Input(bytes.into()));
+    }
+
+    pub fn type_text(&self, text: &str) {
+        self.shared.term.lock().scroll_display(Scroll::Bottom);
+        self.write(text.as_bytes().to_vec());
+    }
+
+    pub fn paste(&self, text: &str) {
+        let mode = {
+            let mut term = self.shared.term.lock();
+            term.scroll_display(Scroll::Bottom);
+            *term.mode()
+        };
+        if mode.contains(TermMode::BRACKETED_PASTE) {
+            // 去掉内容里的结束标记,防止粘贴内容"逃出"括号模式直接执行
+            let clean = text.replace("\x1b[201~", "");
+            self.write(format!("\x1b[200~{clean}\x1b[201~").into_bytes());
+        } else {
+            self.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
+        }
+    }
+
+    /// 程序开着应用光标模式(方向键要发 `ESC O x`)
+    pub fn app_cursor(&self) -> bool {
+        self.shared.term.lock().mode().contains(TermMode::APP_CURSOR)
+    }
+
+    pub fn screen_tail(&self, max_lines: usize) -> String {
+        let term = self.shared.term.lock();
+        let rows = term.grid().screen_lines();
+        let mut lines: Vec<String> = (0..rows).map(|i| line_text(&term, Line(i as i32))).collect();
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        let start = lines.len().saturating_sub(max_lines);
+        lines[start..].join("\n")
+    }
+}
+
 pub struct TerminalSession {
     pub shared: Arc<PaneShared>,
     pub term: Arc<FairMutex<Term<EventProxy>>>,
-    sender: EventLoopSender,
+    io: PaneHandle,
     events: Receiver<Event>,
     pub title: String,
     pub exited: bool,
@@ -354,9 +405,9 @@ impl TerminalSession {
         });
 
         Ok(TerminalSession {
+            io: PaneHandle { shared: shared.clone(), sender },
             shared,
             term,
-            sender,
             events,
             title: short_name(&program),
             exited: false,
@@ -365,30 +416,22 @@ impl TerminalSession {
     }
 
     pub fn write(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.shared.signals.note_input();
-        let _ = self.sender.send(Msg::Input(bytes.into()));
+        self.io.write(bytes);
     }
 
     /// 只把文本打到光标处,不回车(语音上屏的唯一入口,执行永远由用户按回车)
     pub fn type_text(&self, text: &str) {
-        self.term.lock().scroll_display(Scroll::Bottom);
-        self.write(text.as_bytes().to_vec());
+        self.io.type_text(text);
     }
 
     /// 按粘贴的方式写入:程序开着括号粘贴就包起来(内容里的换行不会逐行执行),否则把换行转成回车
     pub fn paste(&self, text: &str) {
-        let mode = {
-            let mut term = self.term.lock();
-            term.scroll_display(Scroll::Bottom);
-            *term.mode()
-        };
-        if mode.contains(TermMode::BRACKETED_PASTE) {
-            // 去掉内容里的结束标记,防止粘贴内容"逃出"括号模式直接执行
-            let clean = text.replace("\x1b[201~", "");
-            self.write(format!("\x1b[200~{clean}\x1b[201~").into_bytes());
-        } else {
-            self.write(text.replace("\r\n", "\r").replace('\n', "\r").into_bytes());
-        }
+        self.io.paste(text);
+    }
+
+    /// 能在别的线程里写入、读屏幕的把手(手机输入的服务线程用)
+    pub fn handle(&self) -> PaneHandle {
+        self.io.clone()
     }
 
     /// 改这个窗格保留的历史行数,立即生效(缩小会马上丢掉最老的行)
@@ -413,7 +456,7 @@ impl TerminalSession {
         }
         self.size = size;
         self.term.lock().resize(TermSize::new(size.cols as usize, size.rows as usize));
-        let _ = self.sender.send(Msg::Resize(size.window_size()));
+        let _ = self.io.sender.send(Msg::Resize(size.window_size()));
     }
 
     /// 处理终端发回来的事件(标题、需要回写 PTY 的查询应答…)
@@ -448,14 +491,7 @@ impl TerminalSession {
     /// 屏幕可见区域最后 `max_lines` 行非空内容(不含滚出去的历史),喂给自然语言模式当现场。
     /// 不管当前滚到哪,看的都是实时屏幕;末尾的空行去掉。
     pub fn screen_tail(&self, max_lines: usize) -> String {
-        let term = self.term.lock();
-        let rows = term.grid().screen_lines();
-        let mut lines: Vec<String> = (0..rows).map(|i| line_text(&term, Line(i as i32))).collect();
-        while lines.last().is_some_and(|l| l.is_empty()) {
-            lines.pop();
-        }
-        let start = lines.len().saturating_sub(max_lines);
-        lines[start..].join("\n")
+        self.io.screen_tail(max_lines)
     }
 
     /// 标签页显示名:当前目录的文件夹名(家目录显示 ~),拿不到时用终端标题
@@ -473,7 +509,7 @@ impl Drop for TerminalSession {
         // 窗格关闭前把屏幕上剩下的行也写进记录
         self.shared.flush_history(true);
         let _ = std::fs::remove_file(&self.shared.state_file);
-        let _ = self.sender.send(Msg::Shutdown);
+        let _ = self.io.sender.send(Msg::Shutdown);
     }
 }
 

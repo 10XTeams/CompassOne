@@ -98,6 +98,9 @@ pub struct VoiceGhosttyApp {
     pub(crate) insights: Insights,
     pub(crate) insights_panel: InsightsPanel,
     pub(crate) show_insights: bool,
+    /// 手机输入:局域网服务与「手机输入」浮窗
+    pub(crate) remote: crate::remote::Remote,
+    pub(crate) show_remote: bool,
     /// 延时依次打进终端的命令。claude 执行第一条斜杠命令时第二条若到达,会停在输入框里不提交,所以要间隔开
     pending_commands: VecDeque<(Instant, String)>,
     /// 设置页添加文件夹后的重名提示
@@ -168,6 +171,8 @@ impl VoiceGhosttyApp {
             insights,
             insights_panel: InsightsPanel::default(),
             show_insights: false,
+            remote: crate::remote::Remote::new(cc.egui_ctx.clone()),
+            show_remote: false,
             font_size: config.font_size,
             monitor: Monitor::start(cc.egui_ctx.clone(), settings.done_sound, settings.notify_in_background),
             config,
@@ -209,6 +214,10 @@ impl VoiceGhosttyApp {
             preview_voice: None,
         };
         app.sync_global_hotkey(&cc.egui_ctx);
+        // 测试(截图)里不开端口
+        if !cfg!(test) {
+            app.sync_remote();
+        }
         // 首次启动:编进了 whisper 却没有模型、也没有别的引擎可用,直接问要不要下载
         app.show_model_dialog = vg_voice::needs_model(&app.config.voice) && !app.settings.model_prompt_dismissed;
         let first_cwd = app.settings.default_dir.clone();
@@ -771,7 +780,7 @@ impl VoiceGhosttyApp {
         let mut output = None;
         crate::kit::window("加载器").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(420.0);
-            if crate::kit::window_header(ui, "加载器", Some("把技能、Agent、插件加载进当前目录")) {
+            if crate::kit::window_header(ui, "加载器", Some("把技能、Agent、插件、MCP 加载进当前目录")) {
                 open = false;
             }
             output = Some(self.loader.show(ui, cwd.as_deref(), &dirs, &mut collapsed));
@@ -907,6 +916,7 @@ fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
 impl eframe::App for VoiceGhosttyApp {
     /// 退出时把各窗格屏幕上剩下的行写进记录(窗格 drop 时完成),并挂断 shell;再释放 whisper 模型
     fn on_exit(&mut self) {
+        self.remote.server = None;
         self.ws.panes.clear();
         vg_voice::shutdown();
     }
@@ -929,6 +939,7 @@ impl eframe::App for VoiceGhosttyApp {
         self.focused_widget = ctx.memory(|m| m.focused());
         self.handle_shortcuts(&ctx);
         self.pump(&ctx);
+        self.pump_remote();
         // 当前标签页之外的窗格:不是你正看着的,照常推进状态灯
         let visible: Vec<_> = self.ws.active_tab().map(|t| t.panes()).unwrap_or_default();
         for (id, pane) in &self.ws.panes {
@@ -980,6 +991,9 @@ impl eframe::App for VoiceGhosttyApp {
         if self.show_help {
             self.help_window(&ctx);
         }
+        if self.show_remote {
+            self.remote_window(&ctx);
+        }
         if self.confirm_quit {
             self.quit_dialog(&ctx);
         }
@@ -995,6 +1009,9 @@ impl eframe::App for VoiceGhosttyApp {
 
 #[path = "chrome.rs"]
 mod chrome;
+
+#[path = "remote_ui.rs"]
+mod remote_ui;
 
 #[cfg(test)]
 #[path = "shots.rs"]

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 vg-core.workspace = true
 vg-voice.workspace = true
+vg-remote.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger.workspace = true

@@ -84,6 +84,12 @@ impl InsightsPanel {
         }
     }
 
+    /// 截图用:展开最新的一个会话
+    #[cfg(test)]
+    pub fn expand_first_session(&mut self) {
+        self.expanded = self.cache.as_ref().and_then(|(_, v)| v.sessions.iter().max_by_key(|s| s.start_ms)).map(|s| s.id.clone());
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -398,12 +404,13 @@ impl InsightsPanel {
                 Col::num("平均耗时", 76.0),
                 Col::num("命中率", 64.0),
             ];
-            header(ui, p, &cols);
+            let table = Table::begin(ui, p, "models", cols, kit::card_fill(p), 0.0);
+            let cols = &table.cols;
             let total_cost = t.cost.max(1e-9);
             for (vendor, vt, models) in &view.vendors {
                 let all_on = models.iter().all(|(m, _)| self.models.contains(m));
                 let cells = model_cells(vendor, vt, total_cost);
-                let r = row(ui, p, &cols, &cells, RowStyle { bold: true, selected: all_on && !self.models.is_empty(), ..RowStyle::default() });
+                let r = row(ui, p, cols, &cells, RowStyle { bold: true, selected: all_on && !self.models.is_empty(), ..RowStyle::default() });
                 if r.on_hover_text("点击:勾选 / 取消整个厂家").clicked() {
                     for (m, _) in models {
                         if all_on {
@@ -416,7 +423,7 @@ impl InsightsPanel {
                 for (m, mt) in models {
                     let cells = model_cells(m, mt, total_cost);
                     let on = self.models.contains(m);
-                    let r = row(ui, p, &cols, &cells, RowStyle { indent: 16.0, selected: on, ..RowStyle::default() });
+                    let r = row(ui, p, cols, &cells, RowStyle { indent: 16.0, selected: on, ..RowStyle::default() });
                     if r.on_hover_text("点击:加入 / 移出筛选").clicked() {
                         if on {
                             self.models.remove(m);
@@ -426,21 +433,23 @@ impl InsightsPanel {
                     }
                 }
             }
+            table.end(ui, p);
         });
         ui.add_space(10.0);
 
         kit::card(ui, |ui| {
             ui.label(RichText::new("项目").font(crate::fonts::semibold(12.5)).color(p.text));
             let cols = [Col::flex("项目"), Col::num("Token", 90.0), Col::num("费用", 90.0), Col::num("轮数", 70.0)];
-            header(ui, p, &cols);
+            let table = Table::begin(ui, p, "projects", cols, kit::card_fill(p), 0.0);
             for (project, pt) in &view.project_rows {
                 let cells = [short_project(project), compact(pt.tokens()), cost_cell(pt), pt.turns.to_string()];
                 let on = self.project.as_ref() == Some(project);
-                let r = row(ui, p, &cols, &cells, RowStyle { selected: on, ..RowStyle::default() });
+                let r = row(ui, p, &table.cols, &cells, RowStyle { selected: on, ..RowStyle::default() });
                 if r.on_hover_text(format!("{project}\n点击:只看这个项目")).clicked() {
                     self.project = if on { None } else { Some(project.clone()) };
                 }
             }
+            table.end(ui, p);
         });
     }
 
@@ -478,7 +487,7 @@ impl InsightsPanel {
             Col::num("峰值上下文", 82.0),
             Col::num("耗时", 64.0),
         ];
-        header(ui, p, &cols);
+        let table = Table::begin(ui, p, "sessions", cols, p.surface, 0.0);
         for s in order.into_iter().take(MAX_SESSIONS) {
             let open = self.expanded.as_ref() == Some(&s.id);
             let cells = [
@@ -492,7 +501,7 @@ impl InsightsPanel {
                 compact(s.peak_context),
                 duration_label(s.main_duration_ms),
             ];
-            let r = row(ui, p, &cols, &cells, RowStyle { selected: open, chevron: Some(open), ..RowStyle::default() });
+            let r = row(ui, p, &table.cols, &cells, RowStyle { selected: open, chevron: Some(open), ..RowStyle::default() });
             if r.on_hover_text(format!("{}\n会话 {}", s.project, s.id)).clicked() {
                 self.expanded = if open { None } else { Some(s.id.clone()) };
             }
@@ -500,6 +509,7 @@ impl InsightsPanel {
                 turn_table(ui, p, view, s, prices);
             }
         }
+        table.end(ui, p);
         if view.sessions.len() > MAX_SESSIONS {
             ui.label(RichText::new(format!("只列出前 {MAX_SESSIONS} 个,用筛选缩小范围")).font(style::small()).color(p.text3));
         }
@@ -509,9 +519,9 @@ impl InsightsPanel {
 /// 展开的会话:每轮一行,子代理附在后面
 fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &PriceTable) {
     let cols = [
-        Col::num_left("轮", 40.0),
-        Col::num_left("时间", 60.0),
-        Col::flex("模型"),
+        Col::flex("轮 / 子代理"),
+        Col::num_left("时间", 56.0),
+        Col::num_left("模型", 130.0),
         Col::num("耗时", 60.0),
         Col::num("思考", 56.0),
         Col::num("上下文增量", 80.0),
@@ -524,7 +534,9 @@ fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &Pr
     ui.add_space(2.0);
     egui::Frame::NONE.fill(alpha(p.hover, 0.35)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        header(ui, p, &cols);
+        // 吸顶时让出外层会话表的表头
+        let bg = style::mix(p.surface, p.hover, 0.35 * p.hover.a() as f32 / 255.0);
+        let table = Table::begin(ui, p, "turns", cols, bg, HEAD_H);
         let mut prev_peak = 0u64;
         for &i in &s.rows {
             let r = &view.rows[i];
@@ -554,8 +566,12 @@ fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &Pr
                 r.cost(prices).map_or("—".into(), money),
             ];
             let dim = r.is_subagent();
-            row(ui, p, &cols, &cells, RowStyle { dim, height: 24.0, ..RowStyle::default() });
+            let resp = row(ui, p, &table.cols, &cells, RowStyle { dim, height: 24.0, ..RowStyle::default() });
+            if dim {
+                resp.on_hover_text(&cells[0]);
+            }
         }
+        table.end(ui, p);
     });
     ui.add_space(4.0);
 }
@@ -934,14 +950,83 @@ fn layout(cols: &[Col], width: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn header(ui: &mut Ui, p: &Palette, cols: &[Col]) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+const HEAD_H: f32 = 22.0;
+
+fn paint_header(painter: &egui::Painter, p: &Palette, cols: &[Col], rect: Rect) {
     let spans = layout(cols, rect.width());
     for (c, (x, w)) in cols.iter().zip(spans) {
         let (pos, align) = if c.right { (pos2(rect.min.x + x + w, rect.center().y), Align2::RIGHT_CENTER) } else { (pos2(rect.min.x + x, rect.center().y), Align2::LEFT_CENTER) };
-        ui.painter().text(pos, align, c.title, crate::fonts::medium(11.0), p.text3);
+        painter.text(pos, align, c.title, crate::fonts::medium(11.0), p.text3);
     }
-    ui.painter().hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, alpha(p.border, 0.7)));
+    painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, alpha(p.border, 0.7)));
+}
+
+/// 一张表:表头滚出视口后吸在顶上;表头里的列边界可拖动改列宽,宽度按表名记在 egui 内存里。
+/// 用法:`begin` 画表头 → 用 `cols` 画行 → `end`。
+struct Table {
+    id: egui::Id,
+    cols: Vec<Col>,
+    head: Rect,
+    /// 吸顶时表头的底色(要不透明,盖住滚上来的行)
+    bg: Color32,
+    /// 吸顶位置离视口顶的距离,嵌套表用它让出外层表头
+    top: f32,
+}
+
+impl Table {
+    fn begin<const N: usize>(ui: &mut Ui, p: &Palette, key: &str, cols: [Col; N], bg: Color32, top: f32) -> Table {
+        let id = egui::Id::new(("insights-table", key));
+        let mut cols = Vec::from(cols);
+        if let Some(ws) = ui.data(|d| d.get_temp::<Vec<f32>>(id)) {
+            if ws.len() == cols.len() {
+                for (c, w) in cols.iter_mut().zip(ws) {
+                    if c.width > 0.0 {
+                        c.width = w;
+                    }
+                }
+            }
+        }
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEAD_H), Sense::hover());
+        paint_header(ui.painter(), p, &cols, head);
+        Table { id, cols, head, bg, top }
+    }
+
+    fn end(mut self, ui: &mut Ui, p: &Palette) {
+        let clip = ui.clip_rect();
+        let bottom = ui.cursor().min.y;
+        let y = (clip.min.y + self.top).min(bottom - HEAD_H).max(self.head.min.y);
+        let head = Rect::from_min_size(pos2(self.head.min.x, y), self.head.size());
+        if y > self.head.min.y + 0.5 {
+            ui.painter().rect_filled(head.expand2(vec2(4.0, 0.0)), 0.0, self.bg);
+            paint_header(ui.painter(), p, &self.cols, head);
+            // 挡住压在下面的行,免得点表头点到行
+            let _ = ui.interact(head, self.id.with("sticky"), Sense::click());
+        }
+        // 列边界:弹性列左边的列拖右边界改自己,右边的列拖左边界改自己
+        let flex = self.cols.iter().position(|c| c.width == 0.0).unwrap_or(self.cols.len());
+        let spans = layout(&self.cols, head.width());
+        let mut changed = false;
+        for i in 0..self.cols.len().saturating_sub(1) {
+            let (x, w) = spans[i];
+            let edge = head.min.x + x + w + 4.0;
+            let r = Rect::from_center_size(pos2(edge, head.center().y), vec2(8.0, HEAD_H));
+            let resp = ui.interact(r, self.id.with(("edge", i)), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeColumn);
+            if resp.hovered() || resp.dragged() {
+                ui.painter().vline(edge, head.y_range().shrink(4.0), Stroke::new(1.5, p.accent));
+            }
+            if resp.dragged() {
+                let dx = resp.drag_delta().x;
+                let (j, dx) = if i < flex { (i, dx) } else { (i + 1, -dx) };
+                self.cols[j].width = (self.cols[j].width + dx).clamp(32.0, 480.0);
+                changed = true;
+            }
+        }
+        if changed {
+            let ws: Vec<f32> = self.cols.iter().map(|c| c.width).collect();
+            ui.data_mut(|d| d.insert_temp(self.id, ws));
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 fn row(ui: &mut Ui, p: &Palette, cols: &[Col], cells: &[String], st: RowStyle) -> egui::Response {

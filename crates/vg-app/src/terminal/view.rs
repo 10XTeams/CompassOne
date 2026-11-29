@@ -35,6 +35,8 @@ pub struct InputState {
     selecting: bool,
     last_click: Option<(Instant, Pos2)>,
     click_count: u8,
+    /// 拖选拖出上下边缘时的自动滚动:不足一行的累计量
+    drag_scroll: f32,
     /// 链接识别(正则只编译一次)与 ⌘+悬停时指针下的链接范围(画下划线用)
     links: LinkFinder,
     hovered_link: Option<Match>,
@@ -332,6 +334,7 @@ fn handle_mouse(
         session.term.lock().selection = Some(Selection::new(ty, point, side));
         state.selecting = true;
     } else if down && state.selecting {
+        drag_autoscroll(ui, session, state, rect, ch, pos);
         let (point, side) = grid_point(session, rect, cw, ch, pos);
         if let Some(sel) = session.term.lock().selection.as_mut() {
             sel.update(point, side);
@@ -339,6 +342,7 @@ fn handle_mouse(
     }
     if released && state.selecting {
         state.selecting = false;
+        state.drag_scroll = 0.0;
         // 单击没拖动:清掉空选区
         let mut term = session.term.lock();
         let was_click = term.selection.as_ref().is_some_and(|s| s.is_empty());
@@ -355,6 +359,35 @@ fn handle_mouse(
         }
     }
     None
+}
+
+/// 拖选时指针拖出终端上沿 / 下沿:往历史里滚 / 往回滚,离边缘越远滚得越快,
+/// 指针停着不动也继续滚(每帧重绘),这样超过一屏的内容也能一次选完。
+/// 选区记的是网格坐标,滚动不会弄丢已选的部分;备用屏没有历史,不滚
+fn drag_autoscroll(ui: &egui::Ui, session: &TerminalSession, state: &mut InputState, rect: Rect, ch: f32, pos: Pos2) {
+    let over = if pos.y < rect.min.y {
+        rect.min.y - pos.y // 正数:往上(历史)滚
+    } else if pos.y > rect.max.y {
+        rect.max.y - pos.y // 负数:往下滚
+    } else {
+        state.drag_scroll = 0.0;
+        return;
+    };
+    let mut term = session.term.lock();
+    if term.mode().contains(TermMode::ALT_SCREEN) {
+        return;
+    }
+    // 每秒滚动的行数:贴着边缘约 8 行,每再远一行字高快 12 行,封顶 300
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    let speed = (8.0 + over.abs() / ch * 12.0).min(300.0);
+    state.drag_scroll += speed * dt * over.signum();
+    let whole = state.drag_scroll.trunc() as i32;
+    if whole != 0 {
+        state.drag_scroll -= whole as f32;
+        term.scroll_display(Scroll::Delta(whole));
+    }
+    drop(term);
+    ui.ctx().request_repaint();
 }
 
 /// 点击命令行时把光标移到点击处所需的按键字节;条件不满足返回 None

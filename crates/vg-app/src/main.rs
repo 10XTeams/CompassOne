@@ -14,6 +14,7 @@ mod macos;
 mod monitor;
 mod notify;
 mod pipeline;
+mod remote;
 mod ptt;
 mod settings_ui;
 mod shortcuts;

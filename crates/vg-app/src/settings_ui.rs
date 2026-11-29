@@ -703,7 +703,7 @@ impl VoiceGhosttyApp {
         kit::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(
-                RichText::new("加载器从这些文件夹识别技能、Agent、插件;同名时靠上的优先")
+                RichText::new("加载器从这些文件夹识别技能、Agent、插件、MCP;同名时靠上的优先")
                     .font(style::small())
                     .color(p.text3),
             );
@@ -754,7 +754,7 @@ impl VoiceGhosttyApp {
             if kit::button(ui, "添加文件夹…", kit::Kind::Secondary, true).clicked() {
                 let start = dirs.last().cloned().unwrap_or_else(vg_core::paths::home_dir);
                 if let Some(picked) = rfd::FileDialog::new()
-                    .set_title("选择要加载的文件夹 —— 其中的插件、技能、Agent 会自动识别(可多选)")
+                    .set_title("选择要加载的文件夹 —— 其中的插件、技能、Agent、MCP 会自动识别(可多选)")
                     .set_directory(start)
                     .pick_folders()
                 {
@@ -865,7 +865,7 @@ fn path_row(ui: &mut egui::Ui, title: &str, hint: &str, dir: &std::path::Path) {
     });
 }
 
-fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+pub(crate) fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let p = palette(ui.ctx());
     let size = vec2(34.0, 20.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());

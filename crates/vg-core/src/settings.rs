@@ -101,6 +101,12 @@ pub struct Settings {
     pub insights_prices: std::collections::BTreeMap<String, [f64; 5]>,
     /// 状态栏上的快捷按钮,整个应用一套,与窗口 / 标签页无关
     pub quick_buttons: Vec<QuickButton>,
+    /// 手机输入:允许局域网内扫码的设备向终端发文字和按键。默认关,在「手机输入」浮窗里手动打开
+    pub remote_enabled: bool,
+    /// 手机输入的 token(扫码链接里带的那串);空 = 还没生成。作废时换新
+    pub remote_token: String,
+    /// 手机输入监听的端口
+    pub remote_port: u16,
 }
 
 /// 状态栏快捷按钮:点一下把 `text` 输入到当前活动窗格
@@ -170,6 +176,9 @@ impl Default for Settings {
             insights_scan_minutes: 60,
             insights_prices: std::collections::BTreeMap::new(),
             quick_buttons: Vec::new(),
+            remote_enabled: false,
+            remote_token: String::new(),
+            remote_port: 8787,
             theme: None,
             font_family: None,
             font_size: None,

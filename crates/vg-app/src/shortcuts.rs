@@ -222,7 +222,7 @@ pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<(&'stati
             vec![
                 row(SelectAll, "全选"),
                 row(Sidebar, "窗格列表侧边栏(所有标签页 / 分屏的状态)"),
-                row(Loader, "加载器(技能 / Agent / 插件)"),
+                row(Loader, "加载器(技能 / Agent / 插件 / MCP)"),
                 row(Insights, "用量洞察(Token、折合费用、省钱建议)"),
                 row(Settings, "设置"),
                 row(Help, "快捷键帮助"),
