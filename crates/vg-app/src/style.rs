@@ -2,7 +2,7 @@
 //! 换主题(Dark / Light / Solarized / Dracula)时整套界面跟着换,不会出现"终端是紫的、外框是灰的"。
 //!
 //! 层次(深色主题下从暗到亮):chrome(标签栏、状态栏)< 终端底色 < surface(浮窗)< hover。
-//! 终端是主角,所以外框比它暗半档,当前标签页与终端同色,看上去是从终端里"长"出来的。
+//! 终端是主角,所以外框比它暗半档。当前标签页比终端再亮一档(`tab_active`),一眼能找到;它和终端之间不画线,仍连成一片。
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Vec2};
 
@@ -16,6 +16,8 @@ pub struct Palette {
     pub term: Color32,
     /// 标签栏、状态栏
     pub chrome: Color32,
+    /// 当前标签页底色:比终端浅一档,和暗下去的标签栏拉开对比
+    pub tab_active: Color32,
     /// 浮窗、菜单、输入框外的卡片
     pub surface: Color32,
     /// 按钮常态
@@ -71,6 +73,7 @@ impl Palette {
                 dark,
                 term,
                 chrome: mix(term, black, 0.22),
+                tab_active: mix(term, white, 0.10),
                 surface: mix(term, white, 0.045),
                 control: mix(term, white, 0.075),
                 hover: mix(term, white, 0.11),
@@ -93,6 +96,7 @@ impl Palette {
                 dark,
                 term,
                 chrome: mix(term, black, 0.045),
+                tab_active: mix(term, white, 0.6),
                 surface: term,
                 control: mix(term, black, 0.055),
                 hover: mix(term, black, 0.085),

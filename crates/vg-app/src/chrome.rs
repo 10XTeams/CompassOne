@@ -61,7 +61,7 @@ impl VoiceGhosttyApp {
 
                 if active {
                     let r = CornerRadius { nw: 9, ne: 9, sw: 0, se: 0 };
-                    ui.painter().rect_filled(rect, r, p.term);
+                    ui.painter().rect_filled(rect, r, p.tab_active);
                     active_span = Some(rect.x_range());
                 } else if hovered {
                     ui.painter().rect_filled(rect.shrink2(vec2(0.0, 4.0)).translate(vec2(0.0, -2.0)), 7.0, alpha(p.hover, 0.55));
