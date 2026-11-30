@@ -16,6 +16,7 @@
 - Bundle ID 改为 `com.10xteams.compassone`:macOS 会把它当成新 App,**麦克风权限需要重新授予一次**。
 - 终端里的 `TERM_PROGRAM` 从 `VoiceGhostty` 改为 `CompassOne`,按这个值做判断的脚本要跟着改。
 - Homebrew cask 改名为 `compassone`:`brew uninstall --cask voiceghostty && brew install --cask 10xteams/tap/compassone`。
+- 新图标:指南针罗盘配一圈声波刻度,替换原来的幽灵图标;配色沿用紫蓝。
 
 ## [1.8.0] — 2026-11-29
 
