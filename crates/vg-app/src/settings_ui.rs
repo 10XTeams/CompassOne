@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Sense};
 use vg_core::settings::{clamp_scrollback, FONT_SIZE_RANGE, HISTORY_SAVE_RANGE, SCROLLBACK_RANGE};
 use vg_core::{LlmProvider, Theme, VoiceEngineKind};
 
-use crate::app::VoiceGhosttyApp;
+use crate::app::CompassOneApp;
 use crate::icons::{self, Icon};
 use crate::kit;
 use crate::style::{self, palette};
@@ -53,7 +53,7 @@ pub(crate) fn select_tab(ctx: &egui::Context, tab: Tab) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_ID), tab));
 }
 
-impl VoiceGhosttyApp {
+impl CompassOneApp {
     pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
         let p = palette(ctx);
         let mut changed = false;
@@ -133,7 +133,7 @@ impl VoiceGhosttyApp {
                     changed = true;
                 }
                 if kit::icon_button_sized(ui, Icon::Play, false, 26.0, 13.0).on_hover_text(t("试一条", "Send a test")).clicked() {
-                    crate::notify::send("VoiceGhostty", t("通知就长这样", "This is what notifications look like"));
+                    crate::notify::send("CompassOne", t("通知就长这样", "This is what notifications look like"));
                 }
             });
             kit::hairline(ui);
@@ -927,7 +927,7 @@ fn settings_footer(ui: &mut egui::Ui, p: &style::Palette) {
     // 版本 + 提交号:一眼确认跑的是哪个构建(市场版本跨构建不变,单看它分不出新旧)
     ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.label(RichText::new(format!("VoiceGhostty {}", crate::version::label())).font(style::small()).color(p.text3))
+        ui.label(RichText::new(format!("CompassOne {}", crate::version::label())).font(style::small()).color(p.text3))
             .on_hover_text(crate::version::detail());
     });
 }

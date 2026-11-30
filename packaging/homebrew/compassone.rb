@@ -1,10 +1,10 @@
-cask "voiceghostty" do
+cask "compassone" do
   version "0.1.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/10XTeams/VoiceGhostty/releases/download/v#{version}/VoiceGhostty-v#{version}.zip",
+  url "https://github.com/10XTeams/VoiceGhostty/releases/download/v#{version}/CompassOne-v#{version}.zip",
       verified: "github.com/10XTeams/VoiceGhostty/"
-  name "VoiceGhostty"
+  name "CompassOne"
   desc "Voice-first terminal for Claude Code"
   homepage "https://github.com/10XTeams/VoiceGhostty"
 
@@ -15,7 +15,7 @@ cask "voiceghostty" do
 
   depends_on macos: :ventura   # macOS 13+, matching LSMinimumSystemVersion
 
-  app "VoiceGhostty.app"
+  app "CompassOne.app"
 
   # The build is ad-hoc signed, not notarized (no paid Developer ID), so Gatekeeper would refuse to
   # open it. Homebrew *adds* a quarantine flag by default — `quarantine: true` in cask/installer.rb —
@@ -25,22 +25,26 @@ cask "voiceghostty" do
   # around any check they weren't already making themselves by choosing to tap this repo.
   postflight do
     system_command "/usr/bin/xattr",
-                   args: ["-cr", "#{appdir}/VoiceGhostty.app"],
+                   args: ["-cr", "#{appdir}/CompassOne.app"],
                    sudo: false
   end
 
   caveats <<~EOS
-    VoiceGhostty is ad-hoc signed and NOT notarized by Apple.
+    CompassOne is ad-hoc signed and NOT notarized by Apple.
 
     This cask cleared the quarantine flag for you after install, which is what lets the app open at
     all. If you would rather Gatekeeper stayed in charge, uninstall and build from source instead:
       https://github.com/10XTeams/VoiceGhostty#option-c--build-from-source
 
     On first launch macOS will ask for Microphone access. For offline speech recognition, put a
-    whisper.cpp model (ggml-*.bin) into ~/.config/voiceghostty/models/ — see the README.
+    whisper.cpp model (ggml-*.bin) into ~/.config/compassone/models/ — see the README.
   EOS
 
   zap trash: [
+    "~/.config/compassone",
+    "~/Library/Preferences/com.10xteams.compassone.plist",
+    "~/Library/Saved Application State/com.10xteams.compassone.savedState",
+    # 更名前(VoiceGhostty)留下的
     "~/.config/voiceghostty",
     "~/Library/Preferences/com.10xteams.voiceghostty.plist",
     "~/Library/Saved Application State/com.10xteams.voiceghostty.savedState",

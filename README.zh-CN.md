@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="packaging/macos/AppIcon.png" width="120" alt="VoiceGhostty icon" />
+<img src="packaging/macos/AppIcon.png" width="120" alt="CompassOne icon" />
 
-# VoiceGhostty
+# CompassOne
 
 **为 Claude Code 打造的语音优先终端 —— 按住空格说话,话就落在命令行上。**
 
@@ -14,7 +14,7 @@
 
 [**English →**](README.md)
 
-![VoiceGhostty 演示](docs/demo.gif)
+![CompassOne 演示](docs/demo.gif)
 
 </div>
 
@@ -34,10 +34,10 @@
 ## 安装
 
 ```bash
-brew install --cask 10xteams/tap/voiceghostty
+brew install --cask 10xteams/tap/compassone
 ```
 
-或从 [Releases](https://github.com/10XTeams/VoiceGhostty/releases) 下载,移到 `/Applications` 后执行 `xattr -cr /Applications/VoiceGhostty.app`(未经 Apple 公证)。
+或从 [Releases](https://github.com/10XTeams/VoiceGhostty/releases) 下载,移到 `/Applications` 后执行 `xattr -cr /Applications/CompassOne.app`(未经 Apple 公证)。
 首次启动会提示下载语音模型,点一下即可。
 
 从源码构建(需要 Rust 和 cmake):
@@ -63,7 +63,7 @@ Linux / Windows 上大多用 <kbd>Ctrl⇧</kbd> 代替 <kbd>⌘</kbd>,以 app �
 
 ## 配置
 
-大部分选项在设置窗口(<kbd>⌘,</kbd>)里改。进阶选项写在 `~/.config/voiceghostty/config`,全部键见 [FEATURES](docs/FEATURES.zh-CN.md#17-配置文件)。
+大部分选项在设置窗口(<kbd>⌘,</kbd>)里改。进阶选项写在 `~/.config/compassone/config`,全部键见 [FEATURES](docs/FEATURES.zh-CN.md#17-配置文件)。
 
 ## 技术栈
 

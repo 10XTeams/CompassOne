@@ -1,4 +1,4 @@
-//! 台账:`~/.config/voiceghostty/usage/`,按月一个 `YYYY-MM.tsv`,每轮一行,只存数字。
+//! 台账:`~/.config/compassone/usage/`,按月一个 `YYYY-MM.tsv`,每轮一行,只存数字。
 //! 旁边的 `cursors.json` 记每个源文件读到哪、上次成功扫描的时刻。
 //!
 //! 只追加不改写:同一轮(去重键相同)可能被写多次(最后一轮没结束时每次扫描都会再写),

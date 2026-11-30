@@ -78,7 +78,7 @@ pub(crate) enum VoiceUi {
     Working(String),
 }
 
-pub struct VoiceGhosttyApp {
+pub struct CompassOneApp {
     pub(crate) config: Config,
     pub(crate) settings: Settings,
     pub(crate) ws: Workspace<Pane>,
@@ -154,8 +154,8 @@ pub(crate) fn ptt_key_display(name: &str) -> &str {
     if name == "Space" { t("空格", "Space") } else { name }
 }
 
-impl VoiceGhosttyApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> VoiceGhosttyApp {
+impl CompassOneApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> CompassOneApp {
         if cfg!(test) {
             vg_core::settings::disable_saving();
         }
@@ -178,7 +178,7 @@ impl VoiceGhosttyApp {
 
         // 测试(截图)里不在后台扫描真实记录,数据由测试注入
         let insights = Insights::start(cc.egui_ctx.clone(), settings.insights_scan_minutes, settings.insights_enabled && !cfg!(test));
-        let mut app = VoiceGhosttyApp {
+        let mut app = CompassOneApp {
             insights,
             insights_panel: InsightsPanel::default(),
             show_insights: false,
@@ -936,7 +936,7 @@ impl VoiceGhosttyApp {
     }
 }
 
-impl VoiceGhosttyApp {
+impl CompassOneApp {
     /// 分隔线:悬停变调整大小的光标并高亮,拖动改两侧比例,双击把这一排恢复等分。
     /// 在窗格之后注册,判定区又只落在窗格内边距里,所以不会和终端的点击 / 拖选冲突
     fn split_dividers(&mut self, ui: &mut egui::Ui, area: egui::Rect, p: &style::Palette) {
@@ -983,7 +983,7 @@ fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, p.text2);
 }
 
-impl eframe::App for VoiceGhosttyApp {
+impl eframe::App for CompassOneApp {
     /// 退出时把各窗格屏幕上剩下的行写进记录(窗格 drop 时完成),并挂断 shell;再释放 whisper 模型
     fn on_exit(&mut self) {
         self.remote.server = None;
@@ -1019,7 +1019,7 @@ impl eframe::App for VoiceGhosttyApp {
         }
 
         if let Some(s) = self.active_session() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — VoiceGhostty", s.title)));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{} — CompassOne", s.title)));
         }
 
         let p = style::palette(&ctx);

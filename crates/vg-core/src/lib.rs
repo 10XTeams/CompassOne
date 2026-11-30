@@ -1,4 +1,4 @@
-//! VoiceGhostty 核心库。与平台、GUI 无关的逻辑都放这里,便于单测和跨平台复用。
+//! CompassOne 核心库。与平台、GUI 无关的逻辑都放这里,便于单测和跨平台复用。
 
 pub mod claude;
 pub mod claude_usage;

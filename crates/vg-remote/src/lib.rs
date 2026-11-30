@@ -307,12 +307,12 @@ fn page() -> String {
 fn forbidden_page() -> String {
     format!(
         r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>VoiceGhostty</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>CompassOne</title>
 <style>body{{font-family:-apple-system,system-ui,sans-serif;background:#17181c;color:#d8dae0;display:grid;place-items:center;height:100vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}p{{color:#8b8f99;font-size:14px;line-height:1.6}}</style>
 </head><body><div><h2>{title}</h2><p>{body}</p></div></body></html>"#,
         lang = t("zh-CN", "en"),
         title = t("链接无效或已作废", "This link is invalid or has been revoked"),
-        body = t("请在电脑上的 VoiceGhostty 打开「手机输入」,重新扫码。", "Open Phone input in VoiceGhostty on your computer and scan the code again."),
+        body = t("请在电脑上的 CompassOne 打开「手机输入」,重新扫码。", "Open Phone input in CompassOne on your computer and scan the code again."),
     )
 }
 

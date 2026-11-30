@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#141519">
-<title>VoiceGhostty</title>
+<title>CompassOne</title>
 <style>
 :root{
   --bg:#141519;--term:#1b1d22;--chrome:#22242a;--control:#2c2f36;--border:#33363e;
@@ -60,7 +60,7 @@ textarea:focus{border-color:var(--accent)}
 </head>
 <body>
 <header>
-  <h1>VoiceGhostty</h1>
+  <h1>CompassOne</h1>
   <div class="conn" id="conn"><i></i><span></span></div>
 </header>
 <div class="banner" id="banner"></div>
@@ -93,13 +93,13 @@ textarea:focus{border-color:var(--accent)}
 <script>
 (function () {
   "use strict";
-  // 界面语言跟随电脑上的 VoiceGhostty:服务端返回页面时改写 <html lang>。文案中英成对写在调用处
+  // 界面语言跟随电脑上的 CompassOne:服务端返回页面时改写 <html lang>。文案中英成对写在调用处
   var EN = document.documentElement.lang === "en";
   function t(zh, en) { return EN ? en : zh; }
   var $ = function (id) { return document.getElementById(id); };
 
   // 静态文案
-  document.title = t("VoiceGhostty · 手机输入", "VoiceGhostty · Phone input");
+  document.title = t("CompassOne · 手机输入", "CompassOne · Phone input");
   $("conn").querySelector("span").textContent = t("连接中…", "Connecting…");
   $("panes").setAttribute("aria-label", t("窗格", "Panes"));
   $("screen").textContent = t("正在读取窗格…", "Loading panes…");
@@ -232,7 +232,7 @@ textarea:focus{border-color:var(--accent)}
         banner(t("链接无效或已作废,请在电脑上打开「手机输入」重新扫码。", "This link is invalid or has been revoked. Open Phone input on your computer and scan the code again."));
       } else {
         setConn(false, t("连不上", "Offline"));
-        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 VoiceGhostty 里「手机输入」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Phone input is on in VoiceGhostty."));
+        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「手机输入」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Phone input is on in CompassOne."));
       }
     }).then(function () {
       polling = false;

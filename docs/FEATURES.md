@@ -1,4 +1,4 @@
-# VoiceGhostty — Feature Inventory
+# CompassOne — Feature Inventory
 
 A complete inventory of what the app currently does, derived from the source. Each row names the file that
 implements it, so this doubles as a map of the codebase.
@@ -113,7 +113,7 @@ Source: `crates/vg-core/src/nl2command.rs` (`strip_newlines`), `crates/vg-app/sr
 
 | Feature | Detail | Source |
 |---|---|---|
-| Real PTY shell | alacritty_terminal's `Term` state machine plus its `EventLoop` (pty I/O runs on its own thread; the UI thread only takes a brief lock on the grid while drawing). Runs `$SHELL` (`/bin/sh` if unset); zsh / bash / fish / sh / ksh get `-l` so they start as a **login shell** (reading `.zprofile` for the full PATH); Windows prefers `pwsh.exe`, falling back to `powershell.exe`, with `-NoLogo`. Starts in the user's home directory. Environment: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=VoiceGhostty`, `VG_STATE_FILE` (see § 9). | `crates/vg-app/src/terminal/session.rs`, `crates/vg-core/src/shell.rs` |
+| Real PTY shell | alacritty_terminal's `Term` state machine plus its `EventLoop` (pty I/O runs on its own thread; the UI thread only takes a brief lock on the grid while drawing). Runs `$SHELL` (`/bin/sh` if unset); zsh / bash / fish / sh / ksh get `-l` so they start as a **login shell** (reading `.zprofile` for the full PATH); Windows prefers `pwsh.exe`, falling back to `powershell.exe`, with `-NoLogo`. Starts in the user's home directory. Environment: `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=CompassOne`, `VG_STATE_FILE` (see § 9). | `crates/vg-app/src/terminal/session.rs`, `crates/vg-core/src/shell.rs` |
 | Rendering | Each frame recomputes columns and rows from the pane's available area and resizes the pty. The grid is drawn by hand: foreground/background, inverse, dim, underline, strikethrough, wide characters (CJK glyphs are narrower than two cells and are centred across both so spacing stays even), the 256-colour cube and greys, 24-bit truecolour; block / beam / underline cursor, outlined only when unfocused; the glyph under the cursor drawn inverted. | `crates/vg-app/src/terminal/view.rs` |
 | Font | egui's bundled fonts have neither CJK glyphs nor symbols like ⌘⇧, so a set is assembled from system fonts at startup: the terminal uses `font-family` (searched by file name in the system font directories, skipping bold/italic variants) → SF Mono on macOS → egui's bundled Hack; the UI uses SF Pro (a variable font, from which Medium and Semibold weights are derived) → Ubuntu; then CJK fallbacks (PingFang / Hiragino Sans GB / Microsoft YaHei / Noto CJK / WenQuanYi) and a symbol font. CJK fonts have a much taller line height, which would float Chinese ~0.21 em above the Latin baseline; the baseline difference is measured at startup and corrected through `y_offset_factor`. Live resize <kbd>⌘+</kbd> / <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd>, clamped to 8–48; the size is global and applies to every pane. Default 13. | `crates/vg-app/src/fonts.rs`, `crates/vg-app/src/app.rs` |
 | Themes | Dark / Light / Solarized Dark / Dracula — each a full 16-colour ANSI palette plus foreground/background/cursor. **The entire UI palette** (tab bar, status bar, popups, buttons, text tiers) is derived from the terminal theme, so switching themes recolours the chrome too — never a purple terminal in a grey frame. The swatches in Settings switch instantly and are saved (`theme` in `settings.json`, which wins over the config file); `foreground` / `background` can override any theme. | `crates/vg-core/src/theme.rs`, `crates/vg-app/src/style.rs`, `crates/vg-app/src/settings_ui.rs` |
@@ -134,7 +134,7 @@ Source: `crates/vg-core/src/nl2command.rs` (`strip_newlines`), `crates/vg-app/sr
 |---|---|
 | Create / close | <kbd>⌘T</kbd> new tab; <kbd>⌘W</kbd> closes the active split first, then the tab. The tab's ✕ and a middle-click close it as well. Closing the last tab quits the app (an explicit action, so no confirmation). |
 | Switch | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> cycle (wrapping around), <kbd>⌘1</kbd>…<kbd>⌘8</kbd> jump, <kbd>⌘9</kbd> last tab (Ghostty-compatible). |
-| Smart titles | The tab name is derived from each pane's **current directory** (home shown as `~`, split panes joined with `-`). The directory does not rely on shell integration: the shell process's cwd is asked of the OS (`proc_pidinfo` on macOS, `/proc/<pid>/cwd` on Linux), refreshed by the monitor thread every 0.5 s; when the lookup fails the previous value is kept so the title never flickers back. Without a directory the terminal title is used; with no panes, `shell`. The window title is "<active pane's terminal title> — VoiceGhostty". |
+| Smart titles | The tab name is derived from each pane's **current directory** (home shown as `~`, split panes joined with `-`). The directory does not rely on shell integration: the shell process's cwd is asked of the OS (`proc_pidinfo` on macOS, `/proc/<pid>/cwd` on Linux), refreshed by the monitor thread every 0.5 s; when the lookup fails the previous value is kept so the title never flickers back. Without a directory the terminal title is used; with no panes, `shell`. The window title is "<active pane's terminal title> — CompassOne". |
 | Rename | Double-click a tab to set a custom name; <kbd>Esc</kbd> cancels, <kbd>Return</kbd> or blur commits, an empty name restores the derived title. |
 | Chrome | Per tab: index number, status lights (one per pane, at most 4, picked by priority when there are more; running is a spinning red fan, done / waiting blink with a glow), title (cut to 26 characters), close button (always on the active tab, on hover elsewhere); width clamped to 120–240; hovering lists the panes' terminal titles; a trailing `+` creates a tab. A hairline along the bottom breaks under the active tab so tab and terminal read as one surface. |
 
@@ -209,7 +209,7 @@ Yellow means it needs you (a finished result to look at, or a question to answer
 Running is told apart by shape, not only colour, so red–green colour-blind users can still distinguish it from steady
 green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when the window is in the background.
 
-- **Seen.** VoiceGhostty is in front and the pane has held focus for **1 s** (`status::SEEN_AFTER`): the yellow ↔ green blink turns
+- **Seen.** CompassOne is in front and the pane has held focus for **1 s** (`status::SEEN_AFTER`): the yellow ↔ green blink turns
   steady green. Flicking through tabs with <kbd>⌘1</kbd>…<kbd>⌘9</kbd> does not count. A pane you have just switched to (under 1 s)
   advances normally but neither chimes nor notifies.
 
@@ -240,7 +240,7 @@ green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when
 - **Heuristic fallback.** Without shell integration (a shell other than zsh): terminal bell, or "had output then went
   silent for ≥ 2 s", counts as done; recent output counts as busy.
 - Once seen, the pane you are looking at (in a split, the focused one) still shows the red fan while it works, but never
-  blinks or chimes — a terminal never nags you with its own light — and only while VoiceGhostty is in front. Sent to the
+  blinks or chimes — a terminal never nags you with its own light — and only while CompassOne is in front. Sent to the
   background, that pane advances like any other, since its finish is exactly what you left to wait for; back in front,
   1 s of focus stops the blinking. In a split the other panes report independently; panes in other tabs always advance.
 - **Chime on green** (Settings → Terminal → Done chime, on by default, with a ▶ preview next to it). No audio file
@@ -266,22 +266,22 @@ Source: `crates/vg-core/src/status.rs` (state machine and marker parsing — pur
 
 ## 9. zsh shell integration
 
-Installed through a generated **ZDOTDIR wrapper** at `~/.config/voiceghostty/shell-rs/`, whose `.zshenv` /
+Installed through a generated **ZDOTDIR wrapper** at `~/.config/compassone/shell-rs/`, whose `.zshenv` /
 `.zprofile` / `.zshrc` / `.zlogin` source your real `~/.z*` first and then append the integration. It is regenerated
 every time a pane is opened. Running inside `.zshrc` means everything is in place *before the first prompt is drawn* —
 no startup flash, and your own prompt is left untouched. (The directory is `shell-rs/` rather than `shell/` so it never
 overwrites the one the old Swift app wrote.)
 
 - **Input line colouring** — a `line-pre-redraw` ZLE hook colours the command you are typing. It re-reads
-  `~/.config/voiceghostty/input-color` on every redraw using the `read` builtin (no subprocess), so changing
+  `~/.config/compassone/input-color` on every redraw using the `read` builtin (no subprocess), so changing
   the colour in Settings applies live in every open tab; when the file is unreadable the default `#5CC8FF` is used.
   Past output and full-screen TUIs like `claude` are untouched.
 - **Command boundaries** — `preexec` / `precmd` hooks write `C <n>` (followed by the command text on the next line) / `D <n> <exit code>` into `$VG_STATE_FILE` with a zsh builtin
   redirect (no subprocess), driving the precise status lights; the command text and exit code also feed the natural-language LLM (see § 3 "Terminal scene"). They still emit **OSC 133** `C` / `D` markers and an
-  **OSC 7** working-directory report — VoiceGhostty itself does not use them, but the same `.zshrc` keeps working in
+  **OSC 7** working-directory report — CompassOne itself does not use them, but the same `.zshrc` keeps working in
   other terminals.
 - **`COLORTERM=truecolor`** is exported.
-- State files live at `~/.config/voiceghostty/run/<app pid>-<pane id>.state` and are deleted when the pane closes; at
+- State files live at `~/.config/compassone/run/<app pid>-<pane id>.state` and are deleted when the pane closes; at
   startup any left behind by a process that no longer exists (an instance that was killed) are cleaned up.
 
 Only zsh is instrumented; other shells run unmodified (and therefore get neither precise lights nor input colouring,
@@ -304,7 +304,7 @@ Source: `crates/vg-app/src/terminal/search.rs`, `crates/vg-app/src/chrome.rs` (`
 
 ## 11. Session history files
 
-Each pane's transcript is appended to `~/.config/voiceghostty/history/<folder>-<yyyyMMdd-HHmmss>.log`, where
+Each pane's transcript is appended to `~/.config/compassone/history/<folder>-<yyyyMMdd-HHmmss>.log`, where
 `<folder>` is the directory the pane was working in when the file was created (panes all start in the home
 directory, so waiting for real output usually names the file after the project you `cd`'d into; still at home it is
 `home`). Toggleable in Settings; on by default; applies to panes opened from then on.
@@ -378,7 +378,7 @@ Source: `crates/vg-core/src/claude_usage.rs`, `crates/vg-app/src/terminal/proc.r
   opens the Sessions tab filtered to that project). Tabs: Advice / Usage / Sessions; 7 or 30 days; filter by agent,
   model (vendor → model, multi-select) and project, applied to every tab.
 - **Ledger.** A background thread reads `~/.claude/projects/**` (main sessions and `subagents/agent-*.jsonl`) into
-  `~/.config/voiceghostty/usage/YYYY-MM.tsv`, one row per turn, numbers only. Per-file byte cursors; the last turn is
+  `~/.config/compassone/usage/YYYY-MM.tsv`, one row per turn, numbers only. Per-file byte cursors; the last turn is
   re-parsed each scan and the newest row per key wins, so nothing is double-counted. Repeated assistant records of one
   response (same `message.id`) are counted once. Scans on start if a period (default 60 min) has passed, every period
   while running, and whenever the panel opens. Kept forever (Claude Code deletes its own records after ~30 days);
@@ -562,7 +562,7 @@ moves into the scroll area. Each row's hint wraps to the left of its control ins
 | Terminal | Quick buttons | Per row: name, text to enter, "Return" tick, move up, remove; "Add button…" appends a row. See § 14.1. |
 | Appearance | Theme | Four swatches (terminal background, three ANSI colour dots and a foreground stroke); clicking recolours the whole UI and is saved (`theme`). |
 | Appearance | Terminal font / size | Font name (or part of the file name) is committed on blur and the fonts are reinstalled at once; an unknown name is flagged in the hint and falls back to the default monospace font. Size 8–48; ⌘0 returns to it. |
-| Appearance | Command input colour | Colour picker; mirrored to `~/.config/voiceghostty/input-color` and picked up live by the zsh hook in every open tab. |
+| Appearance | Command input colour | Colour picker; mirrored to `~/.config/compassone/input-color` and picked up live by the zsh hook in every open tab. |
 | Voice | API URL / key / model | Shown when the engine is "HTTP"; the key is a password field. |
 | Voice | Recognition command | Shown when the engine is "External command"; `{wav}` / `{lang}` placeholders. |
 | Natural language | Provider, screen context, correction | Map to `llm-provider`, `llm-screen-context`, `correction`. |
@@ -571,10 +571,10 @@ moves into the scroll area. Each row's hint wraps to the left of its control ins
 | Loader | Load folders | The source directories the 🧩 panel reads. **Add folder…** takes several at once; hovering a row reveals "move up (higher priority)" and "remove"; the index is the priority for duplicate names; adding a folder immediately reports how many of its items collide with the folders above. Removing every row is allowed and sticks — with no folders, the 🧩 panel lists only what is already loaded in the project. |
 
 A footer line notes that hotwords, hold time, colour overrides and the rest live in
-`~/.config/voiceghostty/config`; clicking the path reveals its folder in the file manager. The bottom-right corner shows
-the version and commit (`VoiceGhostty v1.0.0 (abc1234+)`, see § 18), with the build time on hover.
+`~/.config/compassone/config`; clicking the path reveals its folder in the file manager. The bottom-right corner shows
+the version and commit (`CompassOne v1.0.0 (abc1234+)`, see § 18), with the build time on hover.
 
-Settings made here are stored in `~/.config/voiceghostty/settings.json` (keys: `default-language`, `voice-engine`,
+Settings made here are stored in `~/.config/compassone/settings.json` (keys: `default-language`, `voice-engine`,
 `adds-punctuation`, `scrollback`, `save-history`, `input-color`, `done-sound`, `skill-library-dirs`,
 `loader-groups-collapsed`, `claude-dirs`, `default-dir`, `projects-dir`, `history-save-seconds`, `theme`, `font-family`,
 `font-size`, `voice-api-url`, `voice-api-key`, `voice-api-model`, `voice-command`, `voice-device`, `llm-*`, `quick-buttons`). Text fields commit on blur; clearing one falls back to the config file / default. For the keys it shares with the config file the GUI setting wins; a key never
@@ -615,9 +615,11 @@ Source: `crates/vg-core/src/i18n.rs`, `crates/vg-app/src/settings_ui.rs` (Appear
 
 ## 17. Configuration file
 
-`~/.config/voiceghostty/config` (`%APPDATA%\voiceghostty\config` on Windows), minimal `key = value`, `#` comments;
+`~/.config/compassone/config` (`%APPDATA%\compassone\config` on Windows), minimal `key = value`, `#` comments;
 unknown keys, malformed lines and empty values are ignored (never an error). Booleans: `off` / `false` / `no` / `0` are
 false, anything else is true. **23 keys:**
+
+> Before the rename (VoiceGhostty) the whole config folder lived at `~/.config/voiceghostty/`. On first launch, if `~/.config/compassone/` doesn't exist yet, the old folder is renamed into place — config, settings, models, history and usage ledger all come along (`vg_core::paths::migrate_legacy_dir`).
 
 | Key | Default | Purpose |
 |---|---|---|
@@ -659,7 +661,7 @@ Source: `crates/vg-core/src/config.rs`, `crates/vg-core/src/paths.rs`
 ## 18. App & window behaviour
 
 - An eframe native window, 960×600 at launch, minimum 400×240; the window title follows the active pane's terminal
-  title ("<title> — VoiceGhostty").
+  title ("<title> — CompassOne").
 - Layout: tab bar on top (38 pt), status bar at the bottom (34 pt), terminals in between. The status bar is **always in
   the layout**, empty or not, and never wraps past one line (long text truncates, the tooltip holds all of it). A strip
   that appeared and disappeared with each message — or grew a second line — would resize the terminal under whatever is
@@ -668,7 +670,7 @@ Source: `crates/vg-core/src/config.rs`, `crates/vg-core/src/paths.rs`
 - Status bar, left to right: the voice-mode segmented control, the voice capsule (§ 1), the result of the last action;
   at the right end quick buttons (§ 14.1), ✨ favourite projects, 🧩 loader, ⌨ shortcut reference, ⚙️ Settings, and the claude usage meter (§ 12).
 - **Closing the window asks first**: the system's close request is intercepted (on macOS the Quit menu item and <kbd>⌘Q</kbd> go the same way: at startup that item's action is changed from a direct `terminate:` to `performClose:`, the same path as the ✕ button, see `crates/vg-app/src/macos.rs`) and a modal
-  "Quit VoiceGhostty?" states how many panes' shells would be hung up; <kbd>Return</kbd> quits, <kbd>Esc</kbd> cancels.
+  "Quit CompassOne?" states how many panes' shells would be hung up; <kbd>Return</kbd> quits, <kbd>Esc</kbd> cancels.
   Exceptions: closing the last split or tab with <kbd>⌘W</kbd> / ✕ is an explicit action and quits without asking, as
   does every shell exiting on its own.
 - On exit: each pane writes its final log and sends Shutdown to its pty; then the built-in whisper model is released
@@ -683,7 +685,7 @@ Source: `crates/vg-core/src/config.rs`, `crates/vg-core/src/paths.rs`
   there and tab titles fall back to the terminal title.
 - **Packaging** (`make-app.sh`): `cargo build --release -p vg-app --features whisper-metal` (`VG_FEATURES` overrides
   the feature list; empty skips whisper and the cmake requirement) → kill any running instance (otherwise `open` would
-  only bring the old process to the front) → assemble `build/VoiceGhostty.app` from `packaging/macos/Info.plist` and
+  only bring the old process to the front) → assemble `build/CompassOne.app` from `packaging/macos/Info.plist` and
   `AppIcon.icns` → write the version info → ad-hoc codesign → launch; `--no-open` only builds and packages (for CI). The
   microphone permission dialog depends on the bundle's `NSMicrophoneUsageDescription`, so a bare `cargo run` binary is
   not granted access. `LSMinimumSystemVersion` is 13.0.

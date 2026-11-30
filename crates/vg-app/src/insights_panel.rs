@@ -1227,7 +1227,7 @@ pub fn sample_snapshot(now_ms: i64) -> Snapshot {
             continue; // 留一天空着,看虚线
         }
         for (k, m) in models.iter().enumerate().take(1 + (d as usize % 4)) {
-            let project = if k % 2 == 0 { "/Users/me/work/VoiceGhostty" } else { "/Users/me/work/Opera" };
+            let project = if k % 2 == 0 { "/Users/me/work/CompassOne" } else { "/Users/me/work/Opera" };
             let session = format!("s{d}{k}");
             for t in 0..3 {
                 rs.push(rec(now_ms - d * DAY_MS - 3_600_000 + t as i64 * 60_000, m, project, &session, t, ""));

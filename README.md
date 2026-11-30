@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="packaging/macos/AppIcon.png" width="120" alt="VoiceGhostty icon" />
+<img src="packaging/macos/AppIcon.png" width="120" alt="CompassOne icon" />
 
-# VoiceGhostty
+# CompassOne
 
 **A voice-first terminal for Claude Code — hold space, talk, and your words land at the command line.**
 
@@ -14,7 +14,7 @@
 
 [**中文文档 →**](README.zh-CN.md)
 
-![VoiceGhostty demo](docs/demo.gif)
+![CompassOne demo](docs/demo.gif)
 
 </div>
 
@@ -34,10 +34,10 @@ Full feature list: [docs/FEATURES.md](docs/FEATURES.md)
 ## Install
 
 ```bash
-brew install --cask 10xteams/tap/voiceghostty
+brew install --cask 10xteams/tap/compassone
 ```
 
-Or download from [Releases](https://github.com/10XTeams/VoiceGhostty/releases), move it to `/Applications`, and run `xattr -cr /Applications/VoiceGhostty.app` (the build isn't notarized).
+Or download from [Releases](https://github.com/10XTeams/VoiceGhostty/releases), move it to `/Applications`, and run `xattr -cr /Applications/CompassOne.app` (the build isn't notarized).
 On first launch you'll be offered a one-click speech-model download.
 
 Build from source (needs Rust and cmake):
@@ -63,7 +63,7 @@ On Linux / Windows most use <kbd>Ctrl⇧</kbd> in place of <kbd>⌘</kbd>; the i
 
 ## Configuration
 
-Most options live in the Settings window (<kbd>⌘,</kbd>). Advanced ones go in `~/.config/voiceghostty/config`; every key is listed in [FEATURES](docs/FEATURES.md).
+Most options live in the Settings window (<kbd>⌘,</kbd>). Advanced ones go in `~/.config/compassone/config`; every key is listed in [FEATURES](docs/FEATURES.md).
 
 ## Built with
 

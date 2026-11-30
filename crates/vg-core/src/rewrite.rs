@@ -265,11 +265,11 @@ mod tests {
     #[test]
     fn dictionary_longest_first_and_trims() {
         let rules = vec![
-            ("语音 ghostty".to_string(), "VoiceGhostty".to_string()),
+            ("语音 ghostty".to_string(), "CompassOne".to_string()),
             ("ghostty".to_string(), "Ghostty".to_string()),
             ("  ".to_string(), "x".to_string()),
         ];
-        assert_eq!(apply_dictionary("打开 语音 ghostty 的仓库", &rules), "打开 VoiceGhostty 的仓库");
+        assert_eq!(apply_dictionary("打开 语音 ghostty 的仓库", &rules), "打开 CompassOne 的仓库");
         assert_eq!(apply_dictionary("ghostty 1.3", &rules), "Ghostty 1.3");
     }
 

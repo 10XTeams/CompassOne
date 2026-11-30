@@ -1,4 +1,4 @@
-# VoiceGhostty — 功能清单
+# CompassOne — 功能清单
 
 按源码扫描整理的完整功能清单。每一项都标出了实现文件,所以这份文档同时也是代码地图。
 
@@ -108,7 +108,7 @@
 
 | 功能 | 说明 | 源文件 |
 |---|---|---|
-| 真 PTY shell | alacritty_terminal 的 `Term` 状态机 + `EventLoop`(PTY 读写在它自己的 IO 线程里,UI 线程只在绘制时短暂加锁读网格)。启动 `$SHELL`(空则 `/bin/sh`),zsh / bash / fish / sh / ksh 带 `-l` 作为**登录 shell**(读 `.zprofile` 拿到完整 PATH);Windows 优先 `pwsh.exe`,没有再用 `powershell.exe`,带 `-NoLogo`。起始目录固定为用户主目录。环境变量:`TERM=xterm-256color`、`COLORTERM=truecolor`、`TERM_PROGRAM=VoiceGhostty`、`VG_STATE_FILE`(见第 9 节)。 | `crates/vg-app/src/terminal/session.rs`、`crates/vg-core/src/shell.rs` |
+| 真 PTY shell | alacritty_terminal 的 `Term` 状态机 + `EventLoop`(PTY 读写在它自己的 IO 线程里,UI 线程只在绘制时短暂加锁读网格)。启动 `$SHELL`(空则 `/bin/sh`),zsh / bash / fish / sh / ksh 带 `-l` 作为**登录 shell**(读 `.zprofile` 拿到完整 PATH);Windows 优先 `pwsh.exe`,没有再用 `powershell.exe`,带 `-NoLogo`。起始目录固定为用户主目录。环境变量:`TERM=xterm-256color`、`COLORTERM=truecolor`、`TERM_PROGRAM=CompassOne`、`VG_STATE_FILE`(见第 9 节)。 | `crates/vg-app/src/terminal/session.rs`、`crates/vg-core/src/shell.rs` |
 | 渲染 | 每帧按窗格可用区域重算列数行数并 resize PTY。自绘网格:前景/背景、反色、DIM、下划线、删除线、宽字符(CJK 字形比两格窄,放在两格正中,字距才均匀)、256 色立方与灰阶、24 位真彩;光标 block / beam / underline,失焦时只描边;光标下的字反色画。 | `crates/vg-app/src/terminal/view.rs` |
 | 字体 | egui 自带字体没有中日韩字形也没有 ⌘⇧ 符号,启动时从系统字体组一套:终端用 `font-family`(在系统字体目录按文件名找,跳过 bold/italic 变体)→ macOS 的 SF Mono → egui 自带的 Hack;界面用 SF Pro(可变字体,另派生 Medium / Semibold 两个字重)→ Ubuntu;之后依次是 CJK 后备(苹方 / 冬青黑体 / 微软雅黑 / Noto CJK / 文泉驿)和符号字体。CJK 字体行高比拉丁字体大得多,中文基线会高出一截(约 0.21em),启动时实测两者基线差并用 `y_offset_factor` 拉回。<kbd>⌘+</kbd> / <kbd>⌘=</kbd> / <kbd>⌘-</kbd> / <kbd>⌘0</kbd> 实时缩放,限制在 8–48,字号是全局的,所有窗格同步;默认 13。 | `crates/vg-app/src/fonts.rs`、`crates/vg-app/src/app.rs` |
 | 主题 | 暗色 / 亮色 / Solarized Dark / Dracula,每套含完整 16 色 ANSI 调色板 + 前景/背景/光标色。**整套界面的颜色**(标签栏、状态栏、浮窗、按钮、文字层次)都从终端主题推导 —— 换主题时外框跟着换,不会出现「终端是紫的、外框是灰的」。设置面板的色块点选即换并保存(`settings.json` 的 `theme`,优先于配置文件);`foreground` / `background` 可在任意主题之上覆盖。 | `crates/vg-core/src/theme.rs`、`crates/vg-app/src/style.rs`、`crates/vg-app/src/settings_ui.rs` |
@@ -129,7 +129,7 @@
 |---|---|
 | 新建 / 关闭 | <kbd>⌘T</kbd> 新建;<kbd>⌘W</kbd> 先关活动分屏,无分屏则关标签页。标签上的 ✕ 或鼠标中键也能关。关掉最后一个标签页即退出 App(这是明确的操作,不再弹确认)。 |
 | 切换 | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> 前后切换(首尾循环),<kbd>⌘1</kbd>…<kbd>⌘8</kbd> 直达,<kbd>⌘9</kbd> 最后一个(与 Ghostty 一致)。 |
-| 智能标题 | 标签名由各分屏的**当前目录**推导(主目录显示为 `~`,多个分屏用 `-` 连接)。目录不靠 shell 集成,而是直接向操作系统查 shell 进程的 cwd(macOS `proc_pidinfo`,Linux `/proc/<pid>/cwd`),监视线程每 0.5 秒刷新;查不到时保留上次的值,别让标签名闪回。拿不到目录时退回终端标题;没有窗格显示 `shell`。窗口标题是「<活动分屏的终端标题> — VoiceGhostty」。 |
+| 智能标题 | 标签名由各分屏的**当前目录**推导(主目录显示为 `~`,多个分屏用 `-` 连接)。目录不靠 shell 集成,而是直接向操作系统查 shell 进程的 cwd(macOS `proc_pidinfo`,Linux `/proc/<pid>/cwd`),监视线程每 0.5 秒刷新;查不到时保留上次的值,别让标签名闪回。拿不到目录时退回终端标题;没有窗格显示 `shell`。窗口标题是「<活动分屏的终端标题> — CompassOne」。 |
 | 重命名 | 双击标签自定义名称;<kbd>Esc</kbd> 取消、<kbd>回车</kbd> 或失焦提交,留空则恢复自动标题。 |
 | 标签栏 | 每个标签:序号、状态灯(每个分屏一个,最多 4 个;超过 4 个按优先级挑,执行中是转动的红风扇,做完 / 等你输入的闪烁带光晕)、标题(截到 26 字)、关闭按钮(当前标签常驻,其他标签悬停才出现);宽度夹在 120–240 之间;悬停显示各分屏的终端标题;末尾 `+` 新建。底边一条细线在当前标签处断开,标签页和终端连成一片。 |
 
@@ -190,7 +190,7 @@
 
 执行中用风扇的形状而不只是颜色区分,红绿色弱也分得出它和常亮的绿灯。灯在动时界面约 30 帧重绘,窗口在后台降到 5 帧。
 
-- **看过。** VoiceGhostty 在前台、这个窗格持有焦点**满 1 秒**(`status::SEEN_AFTER`),黄绿交替闪就变常亮绿 —— 用 <kbd>⌘1</kbd>…<kbd>⌘9</kbd>
+- **看过。** CompassOne 在前台、这个窗格持有焦点**满 1 秒**(`status::SEEN_AFTER`),黄绿交替闪就变常亮绿 —— 用 <kbd>⌘1</kbd>…<kbd>⌘9</kbd>
   快速切标签时扫过的灯不算看过。刚切过来、还没满 1 秒的窗格照常推进,但不响、不发通知。
 
 - **等输入(黄红交替)。** 命令还在跑、安静了 ≥ 2 秒,而且光标附近十来行里出现了像在提问的文字 —— Claude Code 的「Do you want to…」「Yes, and don't ask again」「Esc to cancel」,通用的 `[y/N]` `(yes/no)` `continue?`,`Password:`,中文的「是否继续」「请输入」等(词表在 `status::looks_like_prompt`,偏保守)。这时黄红交替闪,**不响**(窗口在后台时仍发系统通知);安静再久也不会被当成做完。你回答后程序继续输出就回到红风扇。汇总优先级 黄红交替闪 > 黄绿交替闪 > 红风扇 > 绿常亮。监视线程每 0.5 秒只在命令运行中才读屏幕判断,很便宜。
@@ -211,7 +211,7 @@
   所以那种情况不会误判。
 - **启发式兜底。** 没有 shell 集成(非 zsh)时:终端响铃、或「有过输出后静默 ≥ 2 秒」算完成;近期有输出算忙。
 - 你正盯着的那个窗格(分屏时是持有焦点的那一格)看过以后执行中照常转红风扇,但不闪、也不响 —— 终端不该用自己的灯来烦自己 ——
-  仅限 VoiceGhostty 在前台时。切到别的应用后,它和其他分屏一样正常推进:它跑完正是你离开时要等的事;切回前台盯满 1 秒闪烁会停。
+  仅限 CompassOne 在前台时。切到别的应用后,它和其他分屏一样正常推进:它跑完正是你离开时要等的事;切回前台盯满 1 秒闪烁会停。
   分屏时其余格子各自独立报告;其他标签页里的格子始终照常推进。
 - **转绿提示音**(设置 → 终端 → 完成提示音,默认开,旁边有「试听」)。不用音频文件也不依赖系统音效:用 cpal 输出流
   现场合成 —— E6 / B6 / E7 三个泛音叠加指数衰减,5 ms 起音防「咔哒」,长 0.9 秒,近似玻璃声,各平台一致。限流为每 5 秒
@@ -229,19 +229,19 @@
 
 ## 9. zsh Shell 集成
 
-通过生成在 `~/.config/voiceghostty/shell-rs/` 的 **ZDOTDIR 包装层**安装:其中的 `.zshenv` / `.zprofile` / `.zshrc` / `.zlogin`
+通过生成在 `~/.config/compassone/shell-rs/` 的 **ZDOTDIR 包装层**安装:其中的 `.zshenv` / `.zprofile` / `.zshrc` / `.zlogin`
 先 source 你真正的 `~/.z*`,再追加集成内容。每次开新窗格都重新生成。因为跑在 `.zshrc` 里,所以**第一个提示符画出来之前**
 一切就已就位 —— 没有启动闪烁,也完全不动你自己的提示符。(目录叫 `shell-rs/` 而不是 `shell/`,是为了不和旧 Swift 版
 写的那份互相覆盖。)
 
 - **输入行着色** —— `line-pre-redraw` ZLE 钩子给你正在敲的命令行整行上色。每次重绘都用内建 `read` 重读
-  `~/.config/voiceghostty/input-color`(不起子进程),所以在设置里改颜色,所有已打开标签页立刻生效;文件读不到时用默认
+  `~/.config/compassone/input-color`(不起子进程),所以在设置里改颜色,所有已打开标签页立刻生效;文件读不到时用默认
   `#5CC8FF`。历史输出和 `claude` 这类全屏 TUI 完全不受影响。
 - **命令边界** —— `preexec` / `precmd` 钩子把 `C <n>`(下一行跟命令原文)/ `D <n> <退出码>` 用 zsh 内建重定向(无子进程)写进 `$VG_STATE_FILE`,驱动
-  精确状态灯;命令原文与退出码还喂给自然语言模式的 LLM(见第 3 节「终端现场」)。同时仍然发出 **OSC 133** `C` / `D` 标记和 **OSC 7** 当前目录 —— VoiceGhostty 自己不用,但换到别的终端这份
+  精确状态灯;命令原文与退出码还喂给自然语言模式的 LLM(见第 3 节「终端现场」)。同时仍然发出 **OSC 133** `C` / `D` 标记和 **OSC 7** 当前目录 —— CompassOne 自己不用,但换到别的终端这份
   `.zshrc` 也能用。
 - 导出 **`COLORTERM=truecolor`**。
-- 状态文件在 `~/.config/voiceghostty/run/<App 进程号>-<窗格号>.state`,窗格关闭时删除;App 启动时清掉进程号已不存在的
+- 状态文件在 `~/.config/compassone/run/<App 进程号>-<窗格号>.state`,窗格关闭时删除;App 启动时清掉进程号已不存在的
   残留(上次被强杀来不及删的)。
 
 只对 zsh 做注入,其他 shell 原样运行(于是没有精确状态灯和输入着色,靠第 8 节的启发式兜底)。
@@ -260,7 +260,7 @@
 
 ## 11. 会话历史文件
 
-每个分屏的记录追加到 `~/.config/voiceghostty/history/<文件夹名>-<yyyyMMdd-HHmmss>.log`,其中 `<文件夹名>`
+每个分屏的记录追加到 `~/.config/compassone/history/<文件夹名>-<yyyyMMdd-HHmmss>.log`,其中 `<文件夹名>`
 取文件创建那一刻分屏所在的目录(分屏一律从主目录启动,所以等到真有输出才建文件,通常就命名成你 `cd` 进去的
 那个项目;还在主目录时叫 `home`)。设置面板可开关,默认开启,对此后新开的分屏生效。
 
@@ -313,7 +313,7 @@
 - **洞察面板**(<kbd>⌘I</kbd> / <kbd>Ctrl+Shift+I</kbd>、状态栏的图表按钮、说「用量」,或点用量条——点用量条会打开会话页并按该项目筛选)。
   页签:建议 / 用量 / 会话;7 天或 30 天;按 agent、模型(厂家 → 模型,可多选)、项目筛选,对所有页签生效。
 - **台账**:后台线程读 `~/.claude/projects/**`(主对话和 `subagents/agent-*.jsonl`),整理到
-  `~/.config/voiceghostty/usage/YYYY-MM.tsv`,每轮一行,只存数字。每个文件记字节游标;最后一轮每次重新解析、按键保留最新一行,
+  `~/.config/compassone/usage/YYYY-MM.tsv`,每轮一行,只存数字。每个文件记字节游标;最后一轮每次重新解析、按键保留最新一行,
   不会重复计数。同一条响应拆成的多条 assistant 记录(`message.id` 相同)只算一次。启动时距上次超过一个周期(默认 60 分钟)就补扫,
   运行中每个周期一次,打开面板时总是先扫。默认永久保留(Claude Code 约 30 天后会删自己的记录),设置 → 数据 → 用量洞察里可清除。
 - **两个口径,不折算"等效 token"**:Token 总量 = 输入 + 缓存写 + 缓存读 + 输出;折合费用 = 各项 × 该模型官方单价
@@ -468,7 +468,7 @@
 | 终端 | 快捷按钮 | 每行:名称、输入的内容、「回车」勾选、上移、移除;「添加按钮…」新增一行。见第 14.1 节。 |
 | 外观 | 主题 | 四个色块(终端底色 + 三个 ANSI 色点 + 前景色一道),点选即换整套界面并保存(`theme`)。 |
 | 外观 | 终端字体 / 字号 | 字体名(或文件名的一部分)失焦时提交并立即重装字体,找不到时说明文字提示、回退默认等宽字体;字号 8–48,⌘0 回到这里的值。 |
-| 外观 | 命令输入颜色 | 取色器;写入 `~/.config/voiceghostty/input-color`,由 zsh 钩子在所有已打开标签页实时读取生效。 |
+| 外观 | 命令输入颜色 | 取色器;写入 `~/.config/compassone/input-color`,由 zsh 钩子在所有已打开标签页实时读取生效。 |
 | 语音 | 接口地址 / API Key / 模型 | 引擎选「HTTP 接口」时出现;Key 用密码框。 |
 | 语音 | 识别命令 | 引擎选「外部命令」时出现,`{wav}` / `{lang}` 占位。 |
 | 自然语言 | 模型提供方、带上屏幕内容、转写纠错 | 对应 `llm-provider`、`llm-screen-context`、`correction`。 |
@@ -476,10 +476,10 @@
 | 数据 | 会话记录写盘间隔、运行数据位置、用量洞察 | 写盘间隔 1–300 秒(默认 5),立即作用到已打开的窗格;各数据目录可一键打开。 |
 | 加载器 | 加载文件夹 | 🧩 面板的来源目录。**添加文件夹…** 可一次选多个;每行悬停出现「上移(优先级更高)」和「移除」;序号即重名时的优先级;添加当下提示新文件夹里有几项与上面的重名。可以全部移除且会记住 —— 没有文件夹时,🧩 面板只列出项目里已加载的条目。 |
 
-底部一行说明「热词、按住时长、配色覆盖等其余选项写在 `~/.config/voiceghostty/config`」,点路径在文件管理器里打开所在目录;
-右下角显示版本与提交号(`VoiceGhostty v1.0.0 (abc1234+)`,见第 18 节),悬停看构建时间。
+底部一行说明「热词、按住时长、配色覆盖等其余选项写在 `~/.config/compassone/config`」,点路径在文件管理器里打开所在目录;
+右下角显示版本与提交号(`CompassOne v1.0.0 (abc1234+)`,见第 18 节),悬停看构建时间。
 
-这里改的设置存 `~/.config/voiceghostty/settings.json`(键:`default-language`、`voice-engine`、`adds-punctuation`、`scrollback`、
+这里改的设置存 `~/.config/compassone/settings.json`(键:`default-language`、`voice-engine`、`adds-punctuation`、`scrollback`、
 `save-history`、`input-color`、`done-sound`、`skill-library-dirs`、`loader-groups-collapsed`、`claude-dirs`、`default-dir`、`projects-dir`、`history-save-seconds`、`theme`、`font-family`、`font-size`、`voice-api-url`、`voice-api-key`、`voice-api-model`、`voice-command`、`voice-device`、`llm-*`、`quick-buttons`)。文本框失焦才提交,清空即回退配置文件 / 默认值。与配置文件共有的键,
 GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文件仍是进阶/兜底路径。每次保存设置也顺手把 `input-color` 文件写一遍。
 
@@ -509,8 +509,10 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 
 ## 17. 配置文件
 
-`~/.config/voiceghostty/config`(Windows 上是 `%APPDATA%\voiceghostty\config`),极简 `key = value`,`#` 注释,未知键、坏行和
+`~/.config/compassone/config`(Windows 上是 `%APPDATA%\compassone\config`),极简 `key = value`,`#` 注释,未知键、坏行和
 空值直接忽略(不报错)。布尔值 `off` / `false` / `no` / `0` 为假,其他为真。**共 23 个键:**
+
+> 产品更名前(VoiceGhostty)整个配置目录在 `~/.config/voiceghostty/`;新版首次启动时,若 `~/.config/compassone/` 还不存在,会把旧目录整体改名过来(配置、设置、模型、历史、用量台账都带走,`vg_core::paths::migrate_legacy_dir`)。
 
 | 键 | 默认值 | 用途 |
 |---|---|---|
@@ -551,13 +553,13 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 
 ## 18. App 与窗口行为
 
-- eframe 原生窗口,启动尺寸 960×600,最小 400×240;窗口标题随活动分屏的终端标题变化(「<标题> — VoiceGhostty」)。
+- eframe 原生窗口,启动尺寸 960×600,最小 400×240;窗口标题随活动分屏的终端标题变化(「<标题> — CompassOne」)。
 - 布局:顶部标签栏(38 pt)、底部状态栏(34 pt)、中间终端区。底部状态栏**始终占位**(没消息时是空的),且永远只有一行(过长截断,
   完整内容在悬停提示里)。有消息才出现、消息一长就换行的状态条,会连带把终端的行数改掉 —— SIGWINCH 正巧落在某一帧中间时,
   全屏 TUI 就会被画错一行,直到它自己重绘才恢复。结果消息 15 秒后淡出,错误一直留到下一条。
 - 状态栏从左到右:语音模式分段控件、语音胶囊(第 1 节)、上一次操作的结果;右端:快捷按钮(第 14.1 节)、✨ 常用项目、🧩 加载器、⌨ 快捷键表、⚙️ 设置,
   以及 claude 用量表(第 12 节)。
-- **关窗口先确认**:系统的关闭请求被拦下(macOS 上菜单「退出」与 <kbd>⌘Q</kbd> 也一样:启动时把该菜单项的动作从直接 `terminate:` 改成 `performClose:`,和点 ✕ 走同一条路,见 `crates/vg-app/src/macos.rs`),弹出模态框「退出 VoiceGhostty?」并写明有几个窗格里的 shell
+- **关窗口先确认**:系统的关闭请求被拦下(macOS 上菜单「退出」与 <kbd>⌘Q</kbd> 也一样:启动时把该菜单项的动作从直接 `terminate:` 改成 `performClose:`,和点 ✕ 走同一条路,见 `crates/vg-app/src/macos.rs`),弹出模态框「退出 CompassOne?」并写明有几个窗格里的 shell
   会被挂断,<kbd>回车</kbd> 退出、<kbd>Esc</kbd> 取消。例外:用 <kbd>⌘W</kbd> / ✕ 关掉最后一个分屏或标签页是明确的操作,
   直接退出不再确认;所有 shell 自己退出了也一样。
 - 退出时:各窗格写完会话记录、向 PTY 发 Shutdown;然后释放内置 whisper 的模型(不释放的话 ggml 的 Metal 设备在 exit 时先析构
@@ -569,7 +571,7 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
   `tcgetpgrp`)和进程表查询,所以 TUI 识别、按进程查目录、claude 用量在 Windows 上缺席,标签标题退回终端标题。
 - **打包**(`make-app.sh`):`cargo build --release -p vg-app --features whisper-metal`(`VG_FEATURES` 可覆盖,留空则不编 whisper、
   不需要 cmake)→ 杀掉正在跑的旧实例(否则 `open` 只会把旧进程切到前台)→ 用 `packaging/macos/Info.plist` 与
-  `AppIcon.icns` 拼出 `build/VoiceGhostty.app` → 写入版本信息 → ad-hoc 签名 → 启动;`--no-open` 只构建打包(CI 用)。
+  `AppIcon.icns` 拼出 `build/CompassOne.app` → 写入版本信息 → ad-hoc 签名 → 启动;`--no-open` 只构建打包(CI 用)。
   麦克风权限弹窗依赖 bundle 里的 `NSMicrophoneUsageDescription`,所以 `cargo run` 的裸二进制拿不到权限。`LSMinimumSystemVersion` 13.0。
 - **版本号单一来源**是 `Cargo.toml` 的 workspace `version`。`vg-app` 的 `build.rs` 把 git 提交号注入环境变量 `VG_GIT_COMMIT`
   (打包脚本和 CI 直接设好它,末尾 `+` 表示带未提交改动;没设时 build.rs 自己问 git)和构建时刻 `VG_BUILD_EPOCH`;设置窗口

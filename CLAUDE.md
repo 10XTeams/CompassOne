@@ -1,4 +1,4 @@
-# VoiceGhostty
+# CompassOne
 
 ## 版本规则(必须遵守)
 
@@ -35,4 +35,4 @@
 ## 构建
 
 - cargo 命令前先 `source ~/.cargo/env`。
-- `./make-app.sh` 打包到 `build/VoiceGhostty.app`;日常使用的是 `/Applications/VoiceGhostty.app`,验证改动前要把新包复制过去。
+- `./make-app.sh` 打包到 `build/CompassOne.app`;日常使用的是 `/Applications/CompassOne.app`,验证改动前要把新包复制过去。

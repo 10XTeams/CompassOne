@@ -1,7 +1,7 @@
 //! Shell 选择与 zsh 集成(ZDOTDIR 包装)。
 //!
-//! 对 zsh,写一个 ZDOTDIR 包装目录(`~/.config/voiceghostty/shell/`),其中的点文件先 source 用户真正的
-//! `~/.z*`,再追加 VoiceGhostty 的集成。放在 `.zshrc` 里执行,意味着**首个提示符绘制前**就已生效,不闪。
+//! 对 zsh,写一个 ZDOTDIR 包装目录(`~/.config/compassone/shell/`),其中的点文件先 source 用户真正的
+//! `~/.z*`,再追加 CompassOne 的集成。放在 `.zshrc` 里执行,意味着**首个提示符绘制前**就已生效,不闪。
 //! - **输入高亮**:`line-pre-redraw` 钩子给正在输入的命令行上色,每次重绘用内建 `read` 读颜色文件(无子进程),
 //!   所以设置里改色立即对所有标签页生效
 //! - **命令边界**:`preexec`/`precmd` 把 `C <n>`(下一行跟命令原文)/ `D <n> <退出码>` 写进 `$VG_STATE_FILE`
@@ -39,7 +39,7 @@ pub fn shell_environment(shell: &str, settings: &Settings, state_file: &Path) ->
     let mut env = vec![
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
-        ("TERM_PROGRAM".to_string(), "VoiceGhostty".to_string()),
+        ("TERM_PROGRAM".to_string(), "CompassOne".to_string()),
         ("VG_STATE_FILE".to_string(), state_file.to_string_lossy().into_owned()),
     ];
     let name = Path::new(shell).file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -80,7 +80,7 @@ fn zdotdir_files(dir: &Path, color_file: &Path) -> [(&'static str, String); 4] {
             ".zshrc",
             format!(
                 r#"[ -f "$HOME/.zshrc" ] && source "$HOME/.zshrc"
-# --- VoiceGhostty shell integration (auto-generated; regenerated each launch) ---
+# --- CompassOne shell integration (auto-generated; regenerated each launch) ---
 export COLORTERM=truecolor
 autoload -Uz add-zsh-hook add-zle-hook-widget
 _vg_ic(){{ local c; IFS= read -r c < '{color}' 2>/dev/null; region_highlight=("0 ${{#BUFFER}} fg=${{c:-#5CC8FF}}") }}

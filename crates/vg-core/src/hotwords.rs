@@ -1,4 +1,4 @@
-//! 热词:喂给 Whisper 提示词的专有名词,让「VoiceGhostty」「cargo」「main.rs」这类词不再被听成同音别字。
+//! 热词:喂给 Whisper 提示词的专有名词,让「CompassOne」「cargo」「main.rs」这类词不再被听成同音别字。
 //!
 //! 来源有两个,都在开始录音那一刻采集(实时字幕与最终识别用同一份):
 //! - **自动**(`voice-hotwords-auto`,默认开):当前目录下的文件与文件夹名(跳过隐藏项与纯数字名),
@@ -99,8 +99,8 @@ mod tests {
         std::fs::write(root.join("2026"), "").unwrap(); // 纯数字
         std::fs::write(root.join(".hidden"), "").unwrap();
 
-        let words = collect(Some(root), &["VoiceGhostty".into(), " ".into(), "voiceghostty".into()], true);
-        assert_eq!(words[0], "VoiceGhostty");
+        let words = collect(Some(root), &["CompassOne".into(), " ".into(), "compassone".into()], true);
+        assert_eq!(words[0], "CompassOne");
         assert_eq!(words[1], "loader-panel");
         assert_eq!(&words[2..], &["README.zh-CN.md", "Cargo.toml", "crates"]);
         assert_eq!(words.len(), 5);

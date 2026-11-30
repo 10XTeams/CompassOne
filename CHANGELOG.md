@@ -7,6 +7,16 @@
 
 ## [未发布]
 
+## [2.0.0] — 2026-11-30
+
+### 变更
+- **产品更名为 CompassOne**(原 VoiceGhostty)。App 变成 `CompassOne.app`,窗口标题、通知、菜单、手机输入网页都用新名字。
+- 配置目录从 `~/.config/voiceghostty/` 移到 `~/.config/compassone/`(Windows 上 `%APPDATA%\compassone`)。
+  首次启动会把旧目录整体搬过来,配置、设置、语音模型、历史记录、用量台账都不会丢。
+- Bundle ID 改为 `com.10xteams.compassone`:macOS 会把它当成新 App,**麦克风权限需要重新授予一次**。
+- 终端里的 `TERM_PROGRAM` 从 `VoiceGhostty` 改为 `CompassOne`,按这个值做判断的脚本要跟着改。
+- Homebrew cask 改名为 `compassone`:`brew uninstall --cask voiceghostty && brew install --cask 10xteams/tap/compassone`。
+
 ## [1.8.0] — 2026-11-29
 
 ### 变更
@@ -142,7 +152,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.8.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.0.0
 [1.8.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.6.0

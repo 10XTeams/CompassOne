@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleExecutable</key>
-	<string>VoiceGhostty</string>
+	<string>CompassOne</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.10xteams.voiceghostty</string>
+	<string>com.10xteams.compassone</string>
 	<key>CFBundleName</key>
-	<string>VoiceGhostty</string>
+	<string>CompassOne</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
@@ -25,6 +25,6 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>VoiceGhostty needs microphone access to receive voice commands.</string>
+	<string>CompassOne needs microphone access to receive voice commands.</string>
 </dict>
 </plist>

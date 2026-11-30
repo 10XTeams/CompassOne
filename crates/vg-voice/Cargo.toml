@@ -1,6 +1,6 @@
 [package]
 name = "vg-voice"
-description = "VoiceGhostty 语音:麦克风采集(cpal)+ 可插拔识别引擎(HTTP / 外部命令)"
+description = "CompassOne 语音:麦克风采集(cpal)+ 可插拔识别引擎(HTTP / 外部命令)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

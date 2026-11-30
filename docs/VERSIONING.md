@@ -1,16 +1,16 @@
 # 版本号规则
 
-VoiceGhostty 用[语义化版本](https://semver.org/lang/zh-CN/) `主.次.修订`(`MAJOR.MINOR.PATCH`),从 **1.0.0** 起算。
+CompassOne 用[语义化版本](https://semver.org/lang/zh-CN/) `主.次.修订`(`MAJOR.MINOR.PATCH`),从 **1.0.0** 起算。
 
 ## 什么算「公开约定」
 
-语义化版本靠「是否破坏兼容」来决定升哪一位,所以先说清楚哪些东西用户会依赖。VoiceGhostty 是桌面应用、不是库,
+语义化版本靠「是否破坏兼容」来决定升哪一位,所以先说清楚哪些东西用户会依赖。CompassOne 是桌面应用、不是库,
 它的公开约定是**用户手上会留下来、或者养成了习惯的东西**:
 
 | 约定 | 位置 |
 |---|---|
-| 配置文件的键名与取值 | `~/.config/voiceghostty/config` |
-| 设置文件的格式 | `~/.config/voiceghostty/settings.json` |
+| 配置文件的键名与取值 | `~/.config/compassone/config` |
+| 设置文件的格式 | `~/.config/compassone/settings.json` |
 | 快捷键 | `crates/vg-app/src/shortcuts.rs` |
 | 语音命令的说法 | `crates/vg-core/src/voice_commands.rs` |
 | 写到用户磁盘上的文件位置与格式 | 会话历史、zsh 集成目录、加载器写进项目的 `.claude/` |
@@ -71,6 +71,6 @@ VoiceGhostty 用[语义化版本](https://semver.org/lang/zh-CN/) `主.次.修�
 
 - 二进制里的 `CARGO_PKG_VERSION`,设置窗口底部显示 `v1.0.0 (abc1234+)`(`+` 表示带未提交改动)
 - 打包时写入 `Info.plist` 的 `CFBundleShortVersionString`;`CFBundleVersion` 是构建时间戳
-- git tag `v1.0.0`、Release 资产 `VoiceGhostty-v1.0.0.zip`、Homebrew cask 的 `version`
+- git tag `v1.0.0`、Release 资产 `CompassOne-v1.0.0.zip`、Homebrew cask 的 `version`
 
 不要在别处手写版本号。

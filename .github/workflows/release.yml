@@ -61,21 +61,21 @@ jobs:
 
           **Homebrew (easiest):**
           ```bash
-          brew install --cask 10xteams/tap/voiceghostty
+          brew install --cask 10xteams/tap/compassone
           ```
 
           **Manual:** download the `.zip` below, unzip, move to `/Applications`, then clear the
           quarantine flag — the build is ad-hoc signed and not notarized, so Gatekeeper blocks it
           until you do:
           ```bash
-          xattr -cr /Applications/VoiceGhostty.app
-          open /Applications/VoiceGhostty.app
+          xattr -cr /Applications/CompassOne.app
+          open /Applications/CompassOne.app
           ```
           Prefer not to run `xattr`? Let the first launch be blocked, then **System Settings →
           Privacy & Security → Open Anyway**. (Right-click → Open no longer works on current macOS.)
 
           Grant **Microphone** access when macOS asks. For offline recognition, drop a whisper.cpp
-          model (`ggml-*.bin`) into `~/.config/voiceghostty/models/` — see the README.
+          model (`ggml-*.bin`) into `~/.config/compassone/models/` — see the README.
 
           Requires macOS 13+ (Apple Silicon). Built from source with `./make-app.sh`.
           EOF_INSTALL
@@ -92,22 +92,22 @@ jobs:
           set -euo pipefail
           # Ad-hoc signature (no paid Developer ID). Gatekeeper still quarantines downloads —
           # the Homebrew cask clears that on install, manual installers run `xattr -cr` once.
-          codesign --force --deep --sign - build/VoiceGhostty.app
-          codesign --verify --deep --strict build/VoiceGhostty.app && echo "codesign OK"
+          codesign --force --deep --sign - build/CompassOne.app
+          codesign --verify --deep --strict build/CompassOne.app && echo "codesign OK"
 
       - name: Zip for release
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME:-dev}"
-          ZIP="VoiceGhostty-${VERSION}.zip"
-          ditto -c -k --sequesterRsrc --keepParent build/VoiceGhostty.app "$ZIP"
+          ZIP="CompassOne-${VERSION}.zip"
+          ditto -c -k --sequesterRsrc --keepParent build/CompassOne.app "$ZIP"
           echo "ASSET=$ZIP" >> "$GITHUB_ENV"
           shasum -a 256 "$ZIP"
 
       - name: Upload build artifact (every run)
         uses: actions/upload-artifact@v4
         with:
-          name: VoiceGhostty-app
+          name: CompassOne-app
           path: ${{ env.ASSET }}
 
       - name: Create / update GitHub Release (tag pushes only)

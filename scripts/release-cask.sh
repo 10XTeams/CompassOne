@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 TAG="${1:-}"
 PUSH="${2:-}"
 TAP_REPO="10XTeams/homebrew-tap"
-CASK_SRC="packaging/homebrew/voiceghostty.rb"
+CASK_SRC="packaging/homebrew/compassone.rb"
 
 if [[ -z "$TAG" ]]; then
     echo "用法: $0 <tag> [--push]     例: $0 v1.0.0 --push" >&2
@@ -28,7 +28,7 @@ gh release download "$TAG" --pattern '*.zip' --dir "$WORK"
 ZIP=$(find "$WORK" -name '*.zip' -maxdepth 1 | head -1)
 [[ -n "$ZIP" ]] || { echo "✗ release $TAG 里没有 .zip 资产" >&2; exit 1; }
 
-EXPECTED="VoiceGhostty-${TAG}.zip"
+EXPECTED="CompassOne-${TAG}.zip"
 if [[ "$(basename "$ZIP")" != "$EXPECTED" ]]; then
     # cask 的 url 是按这个名字拼的,对不上就装不下来
     echo "✗ 资产名 $(basename "$ZIP") 与 cask 期望的 $EXPECTED 不符" >&2
@@ -61,16 +61,16 @@ gh repo clone "$TAP_REPO" "$TAP_DIR" -- --depth 1 2>/dev/null || {
     exit 1
 }
 mkdir -p "$TAP_DIR/Casks"
-cp "$CASK_SRC" "$TAP_DIR/Casks/voiceghostty.rb"
-git -C "$TAP_DIR" add Casks/voiceghostty.rb
+cp "$CASK_SRC" "$TAP_DIR/Casks/compassone.rb"
+git -C "$TAP_DIR" add Casks/compassone.rb
 if git -C "$TAP_DIR" diff --cached --quiet; then
     echo "✓ tap 里已经是这个版本,无需提交"
 else
-    git -C "$TAP_DIR" commit -m "voiceghostty ${VERSION}"
+    git -C "$TAP_DIR" commit -m "compassone ${VERSION}"
     git -C "$TAP_DIR" push
     echo "✅ 已推送到 $TAP_REPO"
 fi
 
 echo
 echo "验证:"
-echo "  brew untap 10xteams/tap 2>/dev/null; brew install --cask 10xteams/tap/voiceghostty"
+echo "  brew untap 10xteams/tap 2>/dev/null; brew install --cask 10xteams/tap/compassone"

@@ -66,7 +66,7 @@ pub struct TurnRecord {
     pub thinking_ms: u64,
     pub tool_calls: u32,
     pub max_tool_output: u64,
-    /// 等确认时长(橙灯),只有在 VoiceGhostty 窗格里跑才知道;None 显示"—"
+    /// 等确认时长(橙灯),只有在 CompassOne 窗格里跑才知道;None 显示"—"
     pub wait_ms: Option<u64>,
     /// 这一轮第一次请求带的上下文(输入 + 缓存写 + 缓存读)
     pub first_context: u64,

@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Key, Rect, RichText, Sense
 use vg_core::i18n::t;
 use vg_core::{tr, SessionStatus, VoiceEngineKind};
 
-use super::{VoiceGhosttyApp, VoiceUi};
+use super::{CompassOneApp, VoiceUi};
 use crate::icons::{self, Icon};
 use crate::kit;
 use crate::pipeline::VoiceMode;
@@ -24,7 +24,7 @@ const STATUS_FADE: f32 = 1.2;
 /// 录音波形的柱子数
 pub(crate) const WAVE_BARS: usize = 28;
 
-impl VoiceGhosttyApp {
+impl CompassOneApp {
     // MARK: 标签栏
 
     pub(crate) fn tab_bar(&mut self, ui: &mut Ui) {
@@ -1099,7 +1099,7 @@ impl VoiceGhosttyApp {
             .inner_margin(22);
         egui::Modal::new(egui::Id::new("confirm-quit")).frame(frame).backdrop_color(Color32::from_black_alpha(110)).show(ctx, |ui| {
             ui.set_width(340.0);
-            ui.label(RichText::new(t("退出 VoiceGhostty?", "Quit VoiceGhostty?")).font(crate::fonts::semibold(16.0)).color(p.text));
+            ui.label(RichText::new(t("退出 CompassOne?", "Quit CompassOne?")).font(crate::fonts::semibold(16.0)).color(p.text));
             ui.add_space(4.0);
             let n = self.ws.panes.len();
             ui.label(RichText::new(tr!("{n} 个窗格里的 shell,以及其中正在运行的程序,都会被挂断。", "The shells in {n} panes, and any programs running in them, will be terminated.")).color(p.text2));

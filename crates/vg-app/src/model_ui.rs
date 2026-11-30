@@ -10,11 +10,11 @@ use vg_core::i18n::t;
 use vg_core::model_download::{human_bytes, Download, ModelSpec, Phase, MODELS};
 use vg_core::VoiceEngineKind;
 
-use crate::app::VoiceGhosttyApp;
+use crate::app::CompassOneApp;
 use crate::kit;
 use crate::style::{self, alpha, palette};
 
-impl VoiceGhosttyApp {
+impl CompassOneApp {
     /// 开始下载当前选中的模型(已有同名的 .part 会接着下)
     fn start_model_download(&mut self, ctx: &egui::Context) {
         let spec = MODELS[self.model_choice.min(MODELS.len() - 1)];
@@ -74,8 +74,8 @@ impl VoiceGhosttyApp {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(vg_core::tr!(
-                    "VoiceGhostty 用内置 whisper 在本机离线识别,音频不出这台电脑。先下载一个模型(只需一次),保存在 {}。",
-                    "VoiceGhostty recognizes speech offline with built-in Whisper; audio never leaves this computer. Download a model first (one time only). It's saved in {}.",
+                    "CompassOne 用内置 whisper 在本机离线识别,音频不出这台电脑。先下载一个模型(只需一次),保存在 {}。",
+                    "CompassOne recognizes speech offline with built-in Whisper; audio never leaves this computer. Download a model first (one time only). It's saved in {}.",
                     vg_core::loader::tilde(&models_dir())
                 ))
                 .font(style::small())

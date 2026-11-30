@@ -371,12 +371,12 @@ mod tests {
         let opts = TranscribeOptions {
             language: "zh".into(),
             punctuation: true,
-            hotwords: vec!["VoiceGhostty".into(), "Cargo.toml".into()],
+            hotwords: vec!["CompassOne".into(), "Cargo.toml".into()],
         };
-        assert_eq!(opts.prompt().unwrap(), "以下是普通话的句子，使用简体中文。 词汇:VoiceGhostty, Cargo.toml");
+        assert_eq!(opts.prompt().unwrap(), "以下是普通话的句子，使用简体中文。 词汇:CompassOne, Cargo.toml");
         assert_eq!(opts.base_prompt().unwrap(), "以下是普通话的句子，使用简体中文。");
         // 识别结果恰好是个热词:与固定提示词不相似,不能被当成复读
-        assert!(!echoes_prompt("VoiceGhostty", &opts.base_prompt().unwrap()));
+        assert!(!echoes_prompt("CompassOne", &opts.base_prompt().unwrap()));
         let en = TranscribeOptions { language: "en".into(), hotwords: vec!["egui".into()], ..Default::default() };
         assert_eq!(en.prompt().unwrap(), "Vocabulary: egui");
     }

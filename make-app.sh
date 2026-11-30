@@ -30,14 +30,14 @@ fi
 if [[ $OPEN == 1 ]]; then
     # 先杀掉正在运行的旧实例,否则 open 只会把旧进程切到前台(新二进制不会加载)
     echo "▶ 关闭正在运行的旧实例(如有)"
-    pkill -f 'VoiceGhostty.app/Contents/MacOS/VoiceGhostty' 2>/dev/null || true
+    pkill -f 'CompassOne.app/Contents/MacOS/CompassOne' 2>/dev/null || true
     sleep 0.5
 fi
 
-APP=build/VoiceGhostty.app
+APP=build/CompassOne.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/voiceghostty "$APP/Contents/MacOS/VoiceGhostty"
+cp target/release/compassone "$APP/Contents/MacOS/CompassOne"
 cp packaging/macos/Info.plist "$APP/Contents/"
 cp packaging/macos/AppIcon.icns "$APP/Contents/Resources/"
 

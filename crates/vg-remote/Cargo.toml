@@ -1,6 +1,6 @@
 [package]
 name = "vg-remote"
-description = "VoiceGhostty 手机输入:局域网内的小型 HTTP 服务 + 配对二维码(只用标准库线程与阻塞 IO)"
+description = "CompassOne 手机输入:局域网内的小型 HTTP 服务 + 配对二维码(只用标准库线程与阻塞 IO)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-//! VoiceGhostty 语音层:录音 + 可配置的识别引擎。
+//! CompassOne 语音层:录音 + 可配置的识别引擎。
 //!
 //! 引擎由配置 `voice-engine` 选择(见 vg-core::config::VoiceEngineKind),`auto` 时按
 //! 外部命令(配了 voice-command)→ HTTP(有 API Key 或指向本机服务)的顺序挑第一个可用的。

@@ -1,4 +1,4 @@
-//! 用户配置,读自 `~/.config/voiceghostty/config`(与 Swift 版同一个文件,格式兼容)。
+//! 用户配置,读自 `~/.config/compassone/config`(更名前在 `~/.config/voiceghostty/`,启动时自动搬过来)。
 //! 极简 `key = value`,`#` 开头为注释,未知 key 与非法行一律忽略。
 //!
 //! 终端/LLM:font-family, font-size, theme, foreground, background, scrollback,
@@ -378,8 +378,8 @@ mod tests {
             vec![("卡狗".to_string(), "cargo".to_string()), ("鬼 ghostty".to_string(), "Ghostty".to_string())]
         );
         assert!(!c.voice.spoken_symbols);
-        let c = Config::parse("voice-hotwords = VoiceGhostty, cargo\nvoice-hotwords = egui\nvoice-hotwords-auto = off\n");
-        assert_eq!(c.voice.hotwords, vec!["VoiceGhostty", "cargo", "egui"]);
+        let c = Config::parse("voice-hotwords = CompassOne, cargo\nvoice-hotwords = egui\nvoice-hotwords-auto = off\n");
+        assert_eq!(c.voice.hotwords, vec!["CompassOne", "cargo", "egui"]);
         assert!(!c.voice.hotwords_auto);
     }
 

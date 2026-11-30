@@ -3,7 +3,7 @@
 use egui::{vec2, Color32, Rect, RichText, Sense};
 use vg_core::i18n::t;
 
-use super::VoiceGhosttyApp;
+use super::CompassOneApp;
 use crate::kit::{self, Kind};
 use crate::remote::Entry;
 use crate::style::{self, palette};
@@ -11,7 +11,7 @@ use crate::style::{self, palette};
 /// 二维码边长(点)
 const QR_SIDE: f32 = 196.0;
 
-impl VoiceGhosttyApp {
+impl CompassOneApp {
     /// 让服务与设置一致;开着却还没有 token 时先生成一个
     pub(crate) fn sync_remote(&mut self) {
         if self.settings.remote_enabled && self.settings.remote_token.is_empty() {

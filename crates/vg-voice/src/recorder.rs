@@ -148,8 +148,8 @@ fn build_stream(
             .find(|d| d.name().map(|n| n == device_name).unwrap_or(false))
     }
     .context(t(
-        "找不到麦克风:请检查「设置 › 语音」里选的输入设备,并在「系统设置 › 隐私与安全性 › 麦克风」里允许 VoiceGhostty",
-        "No microphone found. Check the input device in Settings › Voice, and allow VoiceGhostty in \
+        "找不到麦克风:请检查「设置 › 语音」里选的输入设备,并在「系统设置 › 隐私与安全性 › 麦克风」里允许 CompassOne",
+        "No microphone found. Check the input device in Settings › Voice, and allow CompassOne in \
          System Settings › Privacy & Security › Microphone",
     ))?;
 
@@ -192,8 +192,8 @@ fn build_stream(
         other => return Err(anyhow!(tr!("不支持的麦克风采样格式:{other:?}", "Unsupported microphone sample format: {other:?}"))),
     };
     stream.play().context(t(
-        "麦克风启动失败:可能没有权限,请到「系统设置 › 隐私与安全性 › 麦克风」里允许 VoiceGhostty",
-        "Couldn't start the microphone. VoiceGhostty may not have permission: \
+        "麦克风启动失败:可能没有权限,请到「系统设置 › 隐私与安全性 › 麦克风」里允许 CompassOne",
+        "Couldn't start the microphone. CompassOne may not have permission: \
          allow it in System Settings › Privacy & Security › Microphone",
     ))?;
     Ok((stream, rate))

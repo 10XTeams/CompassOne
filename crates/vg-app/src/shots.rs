@@ -8,11 +8,11 @@ use std::time::Duration;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
-use super::{VoiceGhosttyApp, VoiceUi};
+use super::{CompassOneApp, VoiceUi};
 
 const SIZE: [f32; 2] = [1120.0, 700.0];
 
-fn settle(h: &mut Harness<'_, VoiceGhosttyApp>, total: Duration) {
+fn settle(h: &mut Harness<'_, CompassOneApp>, total: Duration) {
     let step = Duration::from_millis(50);
     let mut waited = Duration::ZERO;
     while waited < total {
@@ -23,14 +23,14 @@ fn settle(h: &mut Harness<'_, VoiceGhosttyApp>, total: Duration) {
     h.step();
 }
 
-fn save(h: &mut Harness<'_, VoiceGhosttyApp>, dir: &Path, name: &str) {
+fn save(h: &mut Harness<'_, CompassOneApp>, dir: &Path, name: &str) {
     let img = h.render().expect("wgpu render");
     let path = dir.join(format!("{name}.png"));
     img.save(&path).unwrap();
     eprintln!("saved {}", path.display());
 }
 
-fn type_demo(app: &VoiceGhosttyApp, repo: &Path) {
+fn type_demo(app: &CompassOneApp, repo: &Path) {
     let s = app.active_session().unwrap();
     s.write(format!("cd '{}' && clear && ls -G && git log --oneline -5 --color=always\r", repo.display()).into_bytes());
 }
@@ -50,7 +50,7 @@ fn shots() {
         .with_pixels_per_point(2.0)
         .wgpu()
         .build_eframe(|cc| {
-            let mut app = VoiceGhosttyApp::new(cc);
+            let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app
         });
@@ -169,12 +169,12 @@ fn quick_buttons() -> Vec<vg_core::settings::QuickButton> {
 #[test]
 fn quick_button_types_into_active_pane() {
     let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
-        let mut app = VoiceGhosttyApp::new(cc);
+        let mut app = CompassOneApp::new(cc);
         app.settings.save_history = false;
         app.settings.quick_buttons = quick_buttons();
         app
     });
-    let wait_for = |h: &mut Harness<'_, VoiceGhosttyApp>, want: &str| {
+    let wait_for = |h: &mut Harness<'_, CompassOneApp>, want: &str| {
         for _ in 0..100 {
             h.step();
             if h.state().active_session().unwrap().screen_tail(40).contains(want) {
@@ -211,7 +211,7 @@ fn quick_buttons_shots() {
         .with_pixels_per_point(2.0)
         .wgpu()
         .build_eframe(|cc| {
-            let mut app = VoiceGhosttyApp::new(cc);
+            let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app.settings.quick_buttons = quick_buttons();
             app
@@ -230,7 +230,7 @@ fn quick_buttons_shots() {
 #[test]
 fn new_project_dialog_takes_keyboard() {
     let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
-        let mut app = VoiceGhosttyApp::new(cc);
+        let mut app = CompassOneApp::new(cc);
         app.settings.save_history = false;
         app
     });
@@ -257,7 +257,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
 
     // 每步 1/60 秒:默认 0.25 秒一步,两次点击就超出了双击判定的 0.3 秒
     let mut h = Harness::builder().with_size(SIZE).with_step_dt(1.0 / 60.0).build_eframe(|cc| {
-        let mut app = VoiceGhosttyApp::new(cc);
+        let mut app = CompassOneApp::new(cc);
         app.settings.save_history = false;
         app.settings.show_sidebar = false;
         app
@@ -267,7 +267,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
     h.state_mut().split(&ctx, Axis::Horizontal);
     h.step();
     h.step();
-    let widths = |h: &Harness<'_, VoiceGhosttyApp>| -> Vec<f32> {
+    let widths = |h: &Harness<'_, CompassOneApp>| -> Vec<f32> {
         let tab = h.state().ws.active_tab().unwrap();
         let area = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 500.0));
         tab.root.frames(area, 1.0).iter().map(|(_, r)| r.width()).collect()
@@ -322,7 +322,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
 
     // 放大 / 还原
     let zoom = crate::shortcuts::Action::ToggleZoom.shortcuts()[0];
-    let press = |h: &mut Harness<'_, VoiceGhosttyApp>| {
+    let press = |h: &mut Harness<'_, CompassOneApp>| {
         h.input_mut().events.push(Event::Key {
             key: zoom.logical_key,
             physical_key: None,
@@ -356,7 +356,7 @@ fn model_download_shots() {
     std::fs::create_dir_all(&home).unwrap();
     // 这个测试只单独运行(#[ignore] + 名字过滤),没有别的线程在读环境变量
     std::env::set_var("HOME", &home);
-    let part = home.join(".config/voiceghostty/models/ggml-base.bin.part");
+    let part = home.join(".config/compassone/models/ggml-base.bin.part");
     let had = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
 
     let mut h = Harness::builder()
@@ -364,7 +364,7 @@ fn model_download_shots() {
         .with_pixels_per_point(2.0)
         .wgpu()
         .build_eframe(|cc| {
-            let mut app = VoiceGhosttyApp::new(cc);
+            let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app
         });
@@ -430,7 +430,7 @@ fn insights_shots() {
         .with_pixels_per_point(2.0)
         .wgpu()
         .build_eframe(|cc| {
-            let mut app = VoiceGhosttyApp::new(cc);
+            let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app
         });
@@ -465,17 +465,17 @@ fn insights_shots() {
 }
 
 
-fn remote_app(h_size: [f32; 2]) -> Harness<'static, VoiceGhosttyApp> {
+fn remote_app(h_size: [f32; 2]) -> Harness<'static, CompassOneApp> {
     let mut h = Harness::builder()
         .with_size(h_size)
         .with_pixels_per_point(2.0)
         .wgpu()
         .build_eframe(|cc| {
-            let mut app = VoiceGhosttyApp::new(cc);
+            let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app.settings.remote_enabled = true;
             app.settings.remote_token = "0123456789abcdef0123456789abcdef".into();
-            // 系统挑一个空闲端口,不和真在跑的 VoiceGhostty 抢 8787
+            // 系统挑一个空闲端口,不和真在跑的 CompassOne 抢 8787
             app.settings.remote_port = 0;
             app.sync_remote();
             app
@@ -547,7 +547,7 @@ fn small_window_shots() {
             .with_pixels_per_point(2.0)
             .wgpu()
             .build_eframe(|cc| {
-                let mut app = VoiceGhosttyApp::new(cc);
+                let mut app = CompassOneApp::new(cc);
                 app.settings.save_history = false;
                 app.settings.quick_buttons = quick_buttons();
                 app
@@ -600,7 +600,7 @@ fn english_shots() {
             .with_pixels_per_point(2.0)
             .wgpu()
             .build_eframe(|cc| {
-                let mut app = VoiceGhosttyApp::new(cc);
+                let mut app = CompassOneApp::new(cc);
                 app.settings.save_history = false;
                 app.settings.quick_buttons = quick_buttons();
                 app
