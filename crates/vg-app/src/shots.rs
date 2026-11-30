@@ -697,4 +697,8 @@ fn files_shots() {
     h.state_mut().files.ascending = false;
     settle(&mut h, Duration::from_millis(500));
     save(&mut h, &dir, "files-icons");
+    h.state_mut().settings.files_show_hidden = true;
+    h.state_mut().files.view = super::files::ViewMode::List;
+    settle(&mut h, Duration::from_millis(500));
+    save(&mut h, &dir, "files-hidden");
 }

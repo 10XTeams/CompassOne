@@ -71,6 +71,8 @@ pub struct Settings {
     pub projects_dir: Option<PathBuf>,
     /// 窗格列表侧边栏是否展开(⌘B)
     pub show_sidebar: bool,
+    /// 文件预览里列出隐藏文件(以 . 开头的)
+    pub files_show_hidden: bool,
     /// 用量洞察:后台扫描 Claude Code 的会话记录、整理台账
     pub insights_enabled: bool,
     /// 用量洞察里点过「不再提示」的规则
@@ -176,6 +178,7 @@ impl Default for Settings {
             default_dir: None,
             projects_dir: None,
             show_sidebar: false,
+            files_show_hidden: false,
             insights_enabled: true,
             insights_muted_rules: BTreeSet::new(),
             insights_scan_minutes: 60,

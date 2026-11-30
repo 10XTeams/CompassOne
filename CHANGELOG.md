@@ -7,6 +7,14 @@
 
 ## [未发布]
 
+## [2.2.0] — 2026-11-30
+
+### 新增
+- 文件预览顶栏加了「显示隐藏文件」开关(眼睛图标),目录树和文件列表一起生效,选择会记住(设置键 `files-show-hidden`,默认关)。
+
+### 变更
+- 文件预览的图标改用系统的文件类型图标(和访达一致,按扩展名区分;`.app` 等包显示自己的图标),非 macOS 仍用线条图标。
+
 ## [2.1.0] — 2026-11-30
 
 ### 新增
@@ -161,7 +169,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.1.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.2.0
 [2.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.1.0
 [2.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.0.0
 [1.8.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.8.0

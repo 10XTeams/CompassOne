@@ -45,6 +45,10 @@ pub enum Icon {
     Grid,
     /// 列表视图:一行一条
     List,
+    /// 显示隐藏文件:一只眼睛
+    Eye,
+    /// 不显示隐藏文件:眼睛上一道斜杠
+    EyeOff,
 }
 
 struct Pen<'a> {
@@ -171,6 +175,14 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             for y in [4.0, 8.0, 12.0] {
                 pen.dot(3.0, y, 0.85);
                 pen.line(&[(5.6, y), (13.6, y)]);
+            }
+        }
+        Icon::Eye | Icon::EyeOff => {
+            pen.curve((1.5, 8.0), (4.5, 3.2), (11.5, 3.2), (14.5, 8.0));
+            pen.curve((1.5, 8.0), (4.5, 12.8), (11.5, 12.8), (14.5, 8.0));
+            pen.circle(8.0, 8.0, 2.1);
+            if icon == Icon::EyeOff {
+                pen.line(&[(3.0, 13.5), (13.0, 2.5)]);
             }
         }
         Icon::Phone => {

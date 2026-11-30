@@ -2913,6 +2913,7 @@ checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
  "bitflags 2.13.2",
  "block2 0.6.2",
+ "libc",
  "objc2 0.6.4",
  "objc2-core-foundation",
 ]
@@ -4611,7 +4612,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-app"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4624,6 +4625,7 @@ dependencies = [
  "log",
  "objc2 0.6.4",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "rfd",
  "tempfile",
  "vg-core",
@@ -4633,7 +4635,7 @@ dependencies = [
 
 [[package]]
 name = "vg-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4647,7 +4649,7 @@ dependencies = [
 
 [[package]]
 name = "vg-remote"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -4660,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "vg-voice"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "cpal",

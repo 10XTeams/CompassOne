@@ -26,7 +26,7 @@
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save; sticky headers and resizable columns. Local only, no API calls.
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot.
 - 📱 **Scan to type from your phone** — away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only, token-protected, off by default.
-- 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons; a single-pane tab can open a folder tree and file list beside the terminal (icon / list view, sortable).
+- 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons; a single-pane tab can open a folder tree and file list beside the terminal (system file icons, icon / list view, sortable, hidden files on demand).
 - 🌐 **English & 简体中文** — follows your system language, or switch any time in Settings.
 
 Full feature list: [docs/FEATURES.md](docs/FEATURES.md)

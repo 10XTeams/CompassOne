@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{pos2, vec2, Align2, Rect, Sense, Ui, Vec2};
+use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Ui, Vec2};
 
 use vg_core::i18n::t;
 use vg_core::tr;
@@ -90,12 +90,12 @@ impl Entry {
     }
 }
 
-/// 列出一个文件夹(不含隐藏文件)。符号链接按它指向的东西算
-pub(crate) fn list_dir(dir: &Path) -> std::io::Result<Vec<Entry>> {
+/// 列出一个文件夹;`hidden` 为 false 时跳过以 . 开头的。符号链接按它指向的东西算
+pub(crate) fn list_dir(dir: &Path, hidden: bool) -> std::io::Result<Vec<Entry>> {
     let mut out = vec![];
     for e in std::fs::read_dir(dir)?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if !hidden && name.starts_with('.') {
             continue;
         }
         let path = e.path();
@@ -145,11 +145,11 @@ pub(crate) fn tree_root_for(dir: &Path) -> PathBuf {
     }
 }
 
-fn subdirs_of(dir: &Path) -> Vec<PathBuf> {
+fn subdirs_of(dir: &Path, hidden: bool) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+        .filter(|e| hidden || !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| e.path())
         .filter(|p| p.is_dir())
         .collect();
@@ -229,6 +229,8 @@ pub(crate) struct FileBrowser {
     /// 上次跟随的终端目录;终端 cd 走了才再跟
     followed: Option<PathBuf>,
     scroll_tree: bool,
+    /// 列不列隐藏文件(跟着设置走,变了就重新读)
+    hidden: bool,
 }
 
 impl FileBrowser {
@@ -246,6 +248,7 @@ impl FileBrowser {
             error: None,
             followed: Some(dir.clone()),
             scroll_tree: true,
+            hidden: false,
         };
         b.reveal(&dir, true);
         b
@@ -288,7 +291,18 @@ impl FileBrowser {
     }
 
     fn subdirs(&mut self, dir: &Path) -> &[PathBuf] {
-        self.children.entry(dir.to_path_buf()).or_insert_with(|| subdirs_of(dir))
+        let hidden = self.hidden;
+        self.children.entry(dir.to_path_buf()).or_insert_with(|| subdirs_of(dir, hidden))
+    }
+
+    /// 换了「显示隐藏文件」:目录树和列表都要重新读
+    pub(crate) fn set_hidden(&mut self, hidden: bool) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            self.children.clear();
+            self.listed = None;
+            self.scroll_tree = true;
+        }
     }
 
     /// 目录树当前可见的行:(路径, 深度)
@@ -326,7 +340,7 @@ impl FileBrowser {
         if force {
             self.children.clear();
         }
-        match list_dir(&self.selected) {
+        match list_dir(&self.selected, self.hidden) {
             Ok(entries) => {
                 let mut dirs: Vec<PathBuf> = entries.iter().filter(|e| e.is_dir).map(|e| e.path.clone()).collect();
                 dirs.sort_by(|a, b| name_cmp(&file_name(a), &file_name(b)));
@@ -365,12 +379,149 @@ pub(crate) struct Files {
     pub(crate) ascending: bool,
     pub(crate) tree_w: f32,
     pub(crate) list_w: f32,
+    icons: IconCache,
 }
 
 impl Default for Files {
     fn default() -> Self {
-        Files { browsers: HashMap::new(), view: ViewMode::List, sort: SortKey::Name, ascending: true, tree_w: 220.0, list_w: 380.0 }
+        Files {
+            browsers: HashMap::new(),
+            view: ViewMode::List,
+            sort: SortKey::Name,
+            ascending: true,
+            tree_w: 220.0,
+            list_w: 380.0,
+            icons: IconCache::default(),
+        }
     }
+}
+
+// MARK: 系统图标
+
+/// 一类图标:文件夹、某个扩展名、或按路径取(.app 这类包,各有各的图标)
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum IconKey {
+    Folder,
+    Ext(String),
+    Path(PathBuf),
+}
+
+impl IconKey {
+    fn of(e: &Entry) -> IconKey {
+        if e.is_dir {
+            let bundle = e.path.extension().is_some_and(|x| matches!(x.to_string_lossy().to_lowercase().as_str(), "app" | "bundle" | "framework" | "xcodeproj" | "xcworkspace" | "playground"));
+            if bundle { IconKey::Path(e.path.clone()) } else { IconKey::Folder }
+        } else {
+            IconKey::Ext(e.ext.clone())
+        }
+    }
+}
+
+/// 系统的文件类型图标(和访达里看到的一样),按类型和像素尺寸缓存成纹理。
+/// 取不到(非 macOS)时返回 None,调用方退回自己画的线条图标
+#[derive(Default)]
+struct IconCache {
+    map: HashMap<(IconKey, u32), Option<egui::TextureHandle>>,
+}
+
+impl IconCache {
+    fn get(&mut self, ctx: &egui::Context, key: IconKey, px: u32) -> Option<egui::TextureId> {
+        let entry = self.map.entry((key.clone(), px)).or_insert_with(|| {
+            let image = system_icon::render(&key, px as usize)?;
+            Some(ctx.load_texture(format!("file-icon-{key:?}-{px}"), image, egui::TextureOptions::LINEAR))
+        });
+        entry.as_ref().map(|t| t.id())
+    }
+
+    /// 在 rect 里画 key 对应的图标,边长 pt;没有系统图标就画线条图标
+    fn paint(&mut self, ui: &Ui, rect: Rect, pt: f32, key: IconKey, fallback: Color32) {
+        let px = (pt * ui.ctx().pixels_per_point()).ceil() as u32;
+        let is_folder = !matches!(key, IconKey::Ext(_));
+        match self.get(ui.ctx(), key, px) {
+            Some(tex) => {
+                let r = Rect::from_center_size(rect.center(), vec2(pt, pt));
+                ui.painter().image(tex, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+            }
+            None => icons::paint(ui.painter(), rect, pt * 0.9, if is_folder { Icon::Folder } else { Icon::File }, fallback),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod system_icon {
+    use objc2::AllocAnyThread;
+    use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSImageNameFolder, NSWorkspace};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+
+    use super::IconKey;
+
+    /// 把 NSWorkspace 给的图标画进一张 px×px 的 RGBA 位图。
+    /// 按扩展名取图标用的 iconForFileType 已标记弃用(推荐 iconForContentType + UTType),但仍可用,
+    /// 换掉要多拉一个 objc2-uniform-type-identifiers,暂不值得
+    #[allow(deprecated)]
+    pub(super) fn render(key: &IconKey, px: usize) -> Option<egui::ColorImage> {
+        let ws = NSWorkspace::sharedWorkspace();
+        let image = match key {
+            // SAFETY: AppKit 导出的常量字符串
+            IconKey::Folder => NSImage::imageNamed(unsafe { NSImageNameFolder })?,
+            IconKey::Path(p) => ws.iconForFile(&NSString::from_str(&p.to_string_lossy())),
+            // 没有扩展名的文件按「普通数据」给通用文稿图标
+            IconKey::Ext(e) if e.is_empty() => ws.iconForFileType(&NSString::from_str("public.data")),
+            IconKey::Ext(e) => ws.iconForFileType(&NSString::from_str(e)),
+        };
+        let n = px as isize;
+        // SAFETY: planes 传空指针,由 AppKit 自己分配位图内存;参数是标准的 8 位 RGBA
+        let rep = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(),
+                std::ptr::null_mut(),
+                n,
+                n,
+                8,
+                4,
+                true,
+                false,
+                NSDeviceRGBColorSpace,
+                0,
+                32,
+            )
+        }?;
+        let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&ctx));
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(px as f64, px as f64));
+        image.drawInRect_fromRect_operation_fraction(rect, NSRect::ZERO, NSCompositingOperation::SourceOver, 1.0);
+        ctx.flushGraphics();
+        NSGraphicsContext::restoreGraphicsState_class();
+
+        let data = rep.bitmapData();
+        if data.is_null() {
+            return None;
+        }
+        let stride = rep.bytesPerRow() as usize;
+        let mut rgba = Vec::with_capacity(px * px * 4);
+        for y in 0..px {
+            // SAFETY: 位图有 px 行、每行 stride 字节(≥ px*4),由上面的 rep 持有,此刻仍然有效
+            let row = unsafe { std::slice::from_raw_parts(data.add(y * stride), px * 4) };
+            rgba.extend_from_slice(row);
+        }
+        // NSBitmapImageRep 默认是预乘 alpha
+        Some(egui::ColorImage::from_rgba_premultiplied([px, px], &rgba))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod system_icon {
+    pub(super) fn render(_key: &super::IconKey, _px: usize) -> Option<egui::ColorImage> {
+        None
+    }
+}
+
+/// 中栏顶上那排开关:视图、排序、显示隐藏文件。所有标签页共用
+struct ListOptions {
+    view: ViewMode,
+    sort: (SortKey, bool),
+    hidden: bool,
 }
 
 /// 面板里点出来、要由 App 来做的事
@@ -463,17 +614,22 @@ impl CompassOneApp {
 
         let mut actions = vec![];
         let (view, sort, ascending) = (self.files.view, self.files.sort, self.files.ascending);
-        let mut new_view = view;
-        let mut new_sort = (sort, ascending);
-        if let Some(b) = self.files.browsers.get_mut(&pane) {
+        let mut opts = ListOptions { view, sort: (sort, ascending), hidden: self.settings.files_show_hidden };
+        let files = &mut self.files;
+        if let Some(b) = files.browsers.get_mut(&pane) {
+            b.set_hidden(opts.hidden);
             b.follow(cwd);
             b.refresh(false);
             b.sort(sort, ascending);
-            tree_panel(ui, tree_rect, b, &p, pane);
-            list_panel(ui, list_rect, b, &p, pane, &mut new_view, &mut new_sort, &mut actions);
+            tree_panel(ui, tree_rect, b, &mut files.icons, &p, pane);
+            list_panel(ui, list_rect, b, &mut files.icons, &p, pane, &mut opts, &mut actions);
         }
-        self.files.view = new_view;
-        (self.files.sort, self.files.ascending) = new_sort;
+        self.files.view = opts.view;
+        (self.files.sort, self.files.ascending) = opts.sort;
+        if opts.hidden != self.settings.files_show_hidden {
+            self.settings.files_show_hidden = opts.hidden;
+            let _ = self.settings.save();
+        }
 
         // 分隔线在两栏之后注册,盖在内容上面
         let tree_div = Rect::from_min_max(pos2(tree_rect.max.x, area.min.y), pos2(list_rect.min.x, area.max.y));
@@ -533,7 +689,7 @@ fn row_fill(ui: &Ui, rect: Rect, selected: bool, hovered: bool, p: &Palette) {
 
 // MARK: 左栏:目录树
 
-fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, p: &Palette, pane: PaneId) {
+fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &Palette, pane: PaneId) {
     ui.painter().rect_filled(rect, 0.0, p.chrome);
     let inner = rect.shrink2(vec2(6.0, 6.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("files-tree", pane)));
@@ -567,7 +723,7 @@ fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, p: &Palette, pane: P
             }
             let ink = if is_sel { p.text } else { p.text2 };
             let folder = Rect::from_center_size(pos2(x0 + 23.0, row.center().y), vec2(16.0, 16.0));
-            icons::paint(ui.painter(), folder, 14.0, Icon::Folder, if is_sel { p.accent } else { p.text3 });
+            icon_cache.paint(ui, folder, 16.0, IconKey::Folder, if is_sel { p.accent } else { p.text3 });
             let name = if *depth == 0 { vg_core::loader::tilde(dir) } else { file_name(dir) };
             let text_clip = Rect::from_min_max(pos2(x0 + 33.0, row.min.y), row.max).intersect(ui.clip_rect());
             ui.painter().with_clip_rect(text_clip).text(pos2(x0 + 34.0, row.center().y), Align2::LEFT_CENTER, name, style::body(), ink);
@@ -594,12 +750,13 @@ fn list_panel(
     ui: &mut Ui,
     rect: Rect,
     b: &mut FileBrowser,
+    icon_cache: &mut IconCache,
     p: &Palette,
     pane: PaneId,
-    view: &mut ViewMode,
-    sort: &mut (SortKey, bool),
+    opts: &mut ListOptions,
     actions: &mut Vec<FileAction>,
 ) {
+    let ListOptions { view, sort, hidden } = opts;
     ui.painter().rect_filled(rect, 0.0, p.term);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("files-list", pane)));
     child.set_clip_rect(rect);
@@ -637,7 +794,16 @@ fn list_panel(
         b.refresh(true);
         b.sort(sort.0, sort.1);
     }
-    let chip_right = refresh_rect.min.x - 4.0;
+    let hidden_rect = btn(refresh_rect.min.x - 13.0);
+    let (eye, tip) = if *hidden {
+        (Icon::Eye, t("正在显示隐藏文件\n点一下不再显示", "Showing hidden files\nClick to hide them"))
+    } else {
+        (Icon::EyeOff, t("隐藏文件没有显示\n点一下显示以 . 开头的文件和文件夹", "Hidden files are hidden\nClick to show files and folders starting with ."))
+    };
+    if ui.put(hidden_rect, |ui: &mut Ui| kit::icon_button_sized(ui, eye, *hidden, 24.0, 13.0)).on_hover_text(tip).clicked() {
+        *hidden = !*hidden;
+    }
+    let chip_right = hidden_rect.min.x - 4.0;
     let chip = sort_chip(ui, chip_right, cy, sort, p);
     let title_rect = Rect::from_min_max(pos2(up_rect.max.x + 6.0, header.min.y), pos2(chip.min.x - 6.0, header.max.y));
     if title_rect.width() > 10.0 {
@@ -658,8 +824,8 @@ fn list_panel(
     let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("files-body"));
     body_ui.set_clip_rect(body);
     match *view {
-        ViewMode::List => list_view(&mut body_ui, b, p, pane, sort, actions),
-        ViewMode::Icons => icon_view(&mut body_ui, b, p, pane, actions),
+        ViewMode::List => list_view(&mut body_ui, b, icon_cache, p, pane, sort, actions),
+        ViewMode::Icons => icon_view(&mut body_ui, b, icon_cache, p, pane, actions),
     }
 }
 
@@ -748,7 +914,7 @@ fn entry_interactions(resp: &egui::Response, e: &Entry, b_picked: &mut Option<Pa
     });
 }
 
-fn list_view(ui: &mut Ui, b: &mut FileBrowser, p: &Palette, pane: PaneId, sort: &mut (SortKey, bool), actions: &mut Vec<FileAction>) {
+fn list_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &Palette, pane: PaneId, sort: &mut (SortKey, bool), actions: &mut Vec<FileAction>) {
     let full = ui.max_rect();
     let w = full.width();
     // 窄了就从右往左收列
@@ -823,7 +989,7 @@ fn list_view(ui: &mut Ui, b: &mut FileBrowser, p: &Palette, pane: PaneId, sort: 
                 row_fill(ui, row_inner, picked.as_ref() == Some(&e.path), resp.hovered(), p);
                 let cy = row.center().y;
                 let icon = Rect::from_center_size(pos2(name_x + 7.0, cy), vec2(16.0, 16.0));
-                icons::paint(ui.painter(), icon, 14.0, if e.is_dir { Icon::Folder } else { Icon::File }, if e.is_dir { p.accent } else { p.text3 });
+                icon_cache.paint(ui, icon, 16.0, IconKey::of(e), if e.is_dir { p.accent } else { p.text3 });
                 let name_clip = Rect::from_min_max(pos2(name_x + 18.0, row.min.y), pos2(name_end, row.max.y)).intersect(ui.clip_rect());
                 ui.painter().with_clip_rect(name_clip).text(pos2(name_x + 20.0, cy), Align2::LEFT_CENTER, &e.name, style::body(), p.text);
                 if let Some(x) = time_x {
@@ -848,7 +1014,7 @@ fn list_view(ui: &mut Ui, b: &mut FileBrowser, p: &Palette, pane: PaneId, sort: 
     }
 }
 
-fn icon_view(ui: &mut Ui, b: &mut FileBrowser, p: &Palette, pane: PaneId, actions: &mut Vec<FileAction>) {
+fn icon_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &Palette, pane: PaneId, actions: &mut Vec<FileAction>) {
     let full = ui.max_rect().shrink2(vec2(6.0, 4.0));
     let cols = ((full.width() / CELL.x).floor() as usize).max(1);
     let cell_w = full.width() / cols as f32;
@@ -869,16 +1035,13 @@ fn icon_view(ui: &mut Ui, b: &mut FileBrowser, p: &Palette, pane: PaneId, action
                         let (cell, resp) = ui.allocate_exact_size(vec2(cell_w, CELL.y), Sense::click());
                         let card = cell.shrink(3.0);
                         row_fill(ui, card, picked.as_ref() == Some(&e.path), resp.hovered(), p);
-                        let icon = Rect::from_center_size(pos2(cell.center().x, cell.min.y + 24.0), vec2(34.0, 34.0));
-                        icons::paint(ui.painter(), icon, 32.0, if e.is_dir { Icon::Folder } else { Icon::File }, if e.is_dir { p.accent } else { p.text3 });
-                        if !e.is_dir && !e.ext.is_empty() && e.ext.chars().count() <= 3 {
-                            ui.painter().text(icon.center() + vec2(0.0, 3.0), Align2::CENTER_CENTER, e.ext.to_uppercase(), crate::fonts::semibold(7.5), p.text2);
-                        }
+                        let icon = Rect::from_center_size(pos2(cell.center().x, cell.min.y + 24.0), vec2(40.0, 40.0));
+                        icon_cache.paint(ui, icon, 40.0, IconKey::of(e), if e.is_dir { p.accent } else { p.text3 });
                         let mut job = LayoutJob::single_section(e.name.clone(), TextFormat { font_id: style::small(), color: p.text, ..Default::default() });
                         job.wrap = TextWrapping { max_width: cell_w - 10.0, max_rows: 2, break_anywhere: true, overflow_character: Some('…') };
                         job.halign = egui::Align::Center;
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
-                        ui.painter().galley(pos2(cell.center().x, cell.min.y + 46.0), galley, p.text);
+                        ui.painter().galley(pos2(cell.center().x, cell.min.y + 47.0), galley, p.text);
                         let resp = resp.on_hover_text(&e.name);
                         entry_interactions(&resp, e, &mut picked, &mut navigate, actions);
                     }
@@ -967,5 +1130,10 @@ mod tests {
         b.refresh(false);
         b.sort(SortKey::Name, true);
         assert_eq!(names(b.entries()), ["a", "b"], "隐藏文件不列");
+
+        b.set_hidden(true);
+        b.refresh(false);
+        b.sort(SortKey::Name, true);
+        assert_eq!(names(b.entries()), [".hidden", "a", "b", ".dot"], "打开开关后列出隐藏文件,文件夹仍在前");
     }
 }
