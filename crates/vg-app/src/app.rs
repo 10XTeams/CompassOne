@@ -916,7 +916,7 @@ impl VoiceGhosttyApp {
             if split && !is_active {
                 ui.painter().rect_filled(rect, 0.0, style::alpha(p.chrome, 0.42));
             }
-            // 你正盯着的那个窗格(分屏时是持有焦点的那一格):盯满一秒算看过,绿闪变常亮,之后只转红风扇、不闪。
+            // 你正盯着的那个窗格(分屏时是持有焦点的那一格):盯满一秒算看过,黄绿交替闪变常亮绿,之后只转红风扇、不闪。
             // 窗口到后台后它恰恰是最值得报告的那个,于是照常推进
             pane.session.shared.neutral.store(window_focused && is_active, Ordering::Relaxed);
         }

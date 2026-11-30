@@ -7,6 +7,12 @@
 
 ## [未发布]
 
+## [1.8.0] — 2026-11-29
+
+### 变更
+- 状态灯:需要你过去的两种状态都带黄色、改为双色交替闪 —— **等你回答**是黄红交替快闪(原黄灯快闪),
+  **做完了还没看**是黄绿交替慢闪(原绿灯慢闪);看过后 / 空闲仍是绿灯常亮。窗格列表、手机输入网页上的灯同步改。
+
 ## [1.7.0] — 2026-11-28
 
 ### 新增
@@ -135,7 +141,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.7.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.7.0
 [1.6.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.6.0
 [1.5.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.5.0

@@ -200,27 +200,29 @@ one of them is.
 | State | Looks like | Chime |
 |---|---|---|
 | Running | 🔴 a spinning red three-blade fan, no blinking | none |
-| Done, not yet seen | 🟢 slow green blink (0.8 Hz) with a glow | yes (see "the bell is stricter" below) |
+| Done, not yet seen | 🟡 slow yellow ↔ green blink (0.8 Hz) with a glow | yes (see "the bell is stricter" below) |
 | Seen / idle | 🟢 steady green | none |
-| Waiting for your input | 🟡 fast yellow blink (2 Hz) with a glow | **none** — the blink is the alert |
+| Waiting for your input | 🟡 fast yellow ↔ red blink (2 Hz) with a glow | **none** — the blink is the alert |
+
+Yellow means it needs you (a finished result to look at, or a question to answer); green means leave it. Yellow ↔ red (fast) = stuck on a question, yellow ↔ green (slow) = finished, go look; both are round dots, unlike the red fan.
 
 Running is told apart by shape, not only colour, so red–green colour-blind users can still distinguish it from steady
 green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when the window is in the background.
 
-- **Seen.** VoiceGhostty is in front and the pane has held focus for **1 s** (`status::SEEN_AFTER`): the green blink turns
-  steady. Flicking through tabs with <kbd>⌘1</kbd>…<kbd>⌘9</kbd> does not count. A pane you have just switched to (under 1 s)
+- **Seen.** VoiceGhostty is in front and the pane has held focus for **1 s** (`status::SEEN_AFTER`): the yellow ↔ green blink turns
+  steady green. Flicking through tabs with <kbd>⌘1</kbd>…<kbd>⌘9</kbd> does not count. A pane you have just switched to (under 1 s)
   advances normally but neither chimes nor notifies.
 
-- **Waiting (yellow blink).** The command is still running, has been quiet for ≥ 2 s, and the dozen lines around the cursor contain something that reads like a question — Claude Code's "Do you want to…", "Yes, and don't ask again", "Esc to cancel", generic `[y/N]` `(yes/no)` `continue?`, `Password:`, Chinese 「是否继续」「请输入」 and so on (the list lives in `status::looks_like_prompt` and errs on the quiet side). The light blinks yellow fast and does **not** chime (a system notification still goes out while the window is in the background); however long it stays quiet it is never mistaken for done. Once you answer and output resumes it goes back to the red fan. Aggregate priority: yellow blink > green blink > red fan > steady green. The monitor thread reads the screen only while a command is running, every 0.5 s — cheap.
+- **Waiting (yellow ↔ red blink).** The command is still running, has been quiet for ≥ 2 s, and the dozen lines around the cursor contain something that reads like a question — Claude Code's "Do you want to…", "Yes, and don't ask again", "Esc to cancel", generic `[y/N]` `(yes/no)` `continue?`, `Password:`, Chinese 「是否继续」「请输入」 and so on (the list lives in `status::looks_like_prompt` and errs on the quiet side). The light alternates yellow and red fast and does **not** chime (a system notification still goes out while the window is in the background); however long it stays quiet it is never mistaken for done. Once you answer and output resumes it goes back to the red fan. Aggregate priority: yellow↔red > yellow↔green > red fan > steady green. The monitor thread reads the screen only while a command is running, every 0.5 s — cheap.
 - **Pane list sidebar.** <kbd>⌘B</kbd> (<kbd>Ctrl+Shift+B</kbd> on Linux / Windows) or the sidebar button in the status bar; the open state is persisted in `settings.json`. A column on the left: one group per tab (number + title, click to switch tabs) listing each of its panes with status dot, folder name and a status word on the right (running / done / waiting for you); hover for the terminal title; click a row to jump straight to that pane. With many tabs and splits, finding the blinking one here beats scanning the tab-bar dots.
   **The list and the top tab bar are an either/or**: while the list is open the tab bar is hidden, and everything the tab bar did lives in the list — hover a tab's row for its close button (middle-click works too), double-click to rename, and "New tab" sits at the end of the list.
 
 - **Precise mode.** Once a command boundary written by shell integration has been seen, it drives the light: command
-  started → red fan, command finished → green blink, which keeps blinking until you look at it or the next command starts.
+  started → red fan, command finished → yellow ↔ green blink, which keeps blinking until you look at it or the next command starts.
   Boundaries **do not travel over OSC 133** (alacritty_terminal discards OSCs it does not know); instead the zsh hooks
   write `C <n>` / `D <n>` into the pane's own state file (see § 9), which the monitor thread reads every 0.5 s. The
   sequence number matters: a quick command that starts and ends between two polls leaves only `D n`, and the changed
-  number proves a command happened, so the fan still spins briefly and the light settles green; `D 0` only says the shell has
+  number proves a command happened, so the fan still spins briefly and the light settles into a yellow ↔ green blink; `D 0` only says the shell has
   reached its first prompt and the integration works.
 - **Interactive TUIs are the exception.** To the shell, `claude` (or vim, or less) is a single command that runs
   until you quit it, so boundaries alone would keep the fan spinning for the whole session. Such an app is detected
@@ -229,7 +231,7 @@ green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when
   pty primary reflects the secondary's termios). While a command runs in raw mode the light comes from output
   activity instead: *sustained* output for 1.5 s (`status::TUI_SUSTAIN`; gaps up to 1.2 s still count as one burst) =
   working (red fan); after working, quiet for ≥ 4.5 s (`status::TUI_SILENCE`, longer than the 2 s for plain commands) =
-  your turn (green blink). claude's spinner redraws constantly while it works, whereas its startup screen and the
+  your turn (yellow ↔ green blink). claude's spinner redraws constantly while it works, whereas its startup screen and the
   occasional idle tip / usage notice are one-off bursts that leave the light alone — so a freshly started claude is
   steady green, not red-then-blinking. Output within 0.5 s of a keystroke is echo (`status::ECHO_WINDOW`), so typing in
   the input box doesn't light the fan either. claude / codex pause between tool calls, and a shorter threshold makes

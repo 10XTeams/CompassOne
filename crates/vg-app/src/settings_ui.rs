@@ -117,7 +117,7 @@ impl VoiceGhosttyApp {
         let p = palette(ui.ctx());
         let mut changed = false;
         kit::card(ui, |ui| {
-            kit::setting_row(ui, t("完成提示音", "Completion sound"), Some(t("命令跑完时响一声;等你输入时不响,只闪黄灯", "Plays when a command finishes; when it's waiting for input, only the yellow light blinks")), |ui| {
+            kit::setting_row(ui, t("完成提示音", "Completion sound"), Some(t("命令跑完时响一声;等你输入时不响,只闪黄红灯", "Plays when a command finishes; when it's waiting for input, only the light blinks yellow-red")), |ui| {
                 if toggle(ui, &mut self.settings.done_sound).changed() {
                     self.monitor.chime_enabled.store(self.settings.done_sound, Ordering::Relaxed);
                     changed = true;

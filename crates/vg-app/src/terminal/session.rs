@@ -148,7 +148,7 @@ pub struct PaneShared {
 pub struct TickResult {
     pub changed: bool,
     pub chime: bool,
-    /// 这一 tick 灯变成了「值得你过去看」的状态(绿 / 橙),带上状态与窗格名,供系统通知用
+    /// 这一 tick 灯变成了「值得你过去看」的状态(黄绿 / 黄红交替),带上状态与窗格名,供系统通知用
     pub attention: Option<(SessionStatus, String)>,
 }
 
@@ -658,7 +658,7 @@ mod tests {
         assert!(term.grid().columns() > 80, "view should resize the grid to the available width");
     }
 
-    /// 状态灯端到端:真 zsh 的钩子写状态文件 → 监视 tick → 黄 → 绿 + 该响提示音
+    /// 状态灯端到端:真 zsh 的钩子写状态文件 → 监视 tick → 红 → 黄绿交替闪 + 该响提示音
     #[test]
     fn status_follows_shell_integration() {
         if !shell::default_shell().ends_with("zsh") {
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(s.shared.status(), SessionStatus::Done);
         assert!(chimed, "command end should earn the chime");
 
-        // 你盯着的窗格:刚切过来还在闪,盯满一秒才算看过,绿闪变常亮
+        // 你盯着的窗格:刚切过来还在闪,盯满一秒才算看过,交替闪变常亮绿
         s.shared.neutral.store(true, Ordering::Relaxed);
         s.shared.tick(n);
         assert_eq!(s.shared.status(), SessionStatus::Done);

@@ -36,9 +36,9 @@ pub struct Palette {
     pub rec: Color32,
     /// 状态灯:执行中(红风扇)
     pub busy: Color32,
-    /// 状态灯:做完了 / 空闲(绿)
+    /// 状态灯:看过了 / 空闲(绿)
     pub done: Color32,
-    /// 状态灯:等你输入(黄)
+    /// 状态灯:需要你(黄):等你输入快闪,做完未看慢闪
     pub waiting: Color32,
     pub warn: Color32,
     pub error: Color32,

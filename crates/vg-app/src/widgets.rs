@@ -29,29 +29,34 @@ pub fn truncate(s: &str, n: usize) -> String {
 
 pub fn status_color_of(p: &Palette, status: SessionStatus) -> Color32 {
     match status {
-        SessionStatus::Normal | SessionStatus::Done => p.done,
+        SessionStatus::Normal => p.done,
         SessionStatus::Busy => p.busy,
-        SessionStatus::Waiting => p.waiting,
+        // 做完未看和等你输入都要你过去一趟:静态处(文字、汇总)都用黄;灯本身是双色交替,见 `status_light`
+        SessionStatus::Done | SessionStatus::Waiting => p.waiting,
     }
 }
 
-/// 绿灯慢闪(做完了、你还没看)的频率
+/// 黄绿交替(做完了、你还没看)的频率
 const DONE_BLINK_HZ: f64 = 0.8;
-/// 黄灯快闪(等你输入)的频率
+/// 黄红交替(等你输入)的频率
 const WAITING_BLINK_HZ: f64 = 2.0;
 /// 红风扇每秒转几圈
 const FAN_RPS: f64 = 1.0;
 
 /// 画一盏状态灯,`r` 是圆点半径。返回这盏灯是否在动(调用方据此请求重绘):
 /// - 执行中:红色三叶小风扇在转 —— 形状和圆点不同,红绿色弱也分得出它和常亮的绿灯;
-/// - 做完了、还没看:绿灯慢闪,带光晕;
+/// - 做完了、还没看:黄绿交替慢闪,带光晕;
 /// - 看过了 / 空闲:绿灯常亮;
-/// - 等你输入:黄灯快闪,带光晕。
+/// - 等你输入:黄红交替快闪,带光晕(圆点,和执行中的红风扇形状不同)。
 pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, status: SessionStatus) -> bool {
     use std::f64::consts::TAU;
     let t = ui.input(|i| i.time);
     let color = status_color_of(p, status);
-    let blink = |hz: f64| (0.25 + 0.75 * (0.5 + 0.5 * (t * TAU * hz).cos())) as f32;
+    // 两色交替:余弦相位压陡一点,大部分时间停在纯色上,切换处才过渡,读起来是「黄、绿、黄、绿」而不是一团中间色
+    let alternate = |hz: f64, a: egui::Color32, b: egui::Color32| {
+        let phase = (0.5 + 0.5 * (t * TAU * hz).cos()) as f32;
+        style::mix(b, a, ((phase - 0.5) * 3.0 + 0.5).clamp(0.0, 1.0))
+    };
     match status {
         SessionStatus::Busy => {
             let radius = r + 0.8;
@@ -71,11 +76,11 @@ pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, stat
             true
         }
         SessionStatus::Done => {
-            crate::kit::dot(ui, center, r, style::alpha(color, blink(DONE_BLINK_HZ)), true);
+            crate::kit::dot(ui, center, r, alternate(DONE_BLINK_HZ, p.waiting, p.done), true);
             true
         }
         SessionStatus::Waiting => {
-            crate::kit::dot(ui, center, r, style::alpha(color, blink(WAITING_BLINK_HZ)), true);
+            crate::kit::dot(ui, center, r, alternate(WAITING_BLINK_HZ, p.waiting, p.busy), true);
             true
         }
         SessionStatus::Normal => {

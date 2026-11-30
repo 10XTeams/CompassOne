@@ -73,7 +73,7 @@ impl VoiceGhosttyApp {
                 let num_color = if active { p.text3 } else { alpha(p.text3, 0.8) };
                 ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, format!("{}", i + 1), crate::fonts::medium(12.0), num_color);
                 x += 16.0;
-                // 超过 4 格时按优先级挑:黄闪 > 绿闪 > 红风扇 > 绿常亮,同级保持视觉顺序
+                // 超过 4 格时按优先级挑:黄红交替闪 > 黄绿交替闪 > 红风扇 > 绿常亮,同级保持视觉顺序
                 let mut shown: Vec<(usize, SessionStatus)> = lit.iter().copied().enumerate().collect();
                 if shown.len() > 4 {
                     shown.sort_by_key(|(i, s)| (std::cmp::Reverse(s.priority()), *i));
@@ -333,9 +333,9 @@ impl VoiceGhosttyApp {
             self.settings.show_sidebar,
             tr!(
                 "窗格列表  {}\n在顶部标签栏和左侧列表之间切换;列表里每个分屏一行,带状态灯:\n\
-                 红色转动的小风扇 = 执行中\n绿灯慢闪 = 做完了还没看\n绿灯常亮 = 空闲\n黄灯快闪 = 等你输入",
+                 红色转动的小风扇 = 执行中\n黄绿交替闪 = 做完了还没看\n黄红交替闪 = 等你输入\n绿灯常亮 = 看过了 / 空闲",
                 "Pane list  {}\nSwitch between the top tab bar and a list on the left; one row per split, with a status light:\n\
-                 Spinning red fan = running\nSlow green blink = done, not yet viewed\nSteady green = idle\nFast yellow blink = waiting for you",
+                 Spinning red fan = running\nYellow ↔ green blink = done, not yet viewed\nYellow ↔ red blink = waiting for you\nSteady green = viewed / idle",
                 Action::Sidebar.label()
             ),
         )
@@ -395,7 +395,7 @@ impl VoiceGhosttyApp {
         }
         if let Some(usage) = usage {
             ui.add_space(8.0);
-            // 绿灯(闪或常亮)= claude 停下来等你回复,这时显示缓存倒计时
+            // 做完未看(黄绿交替闪)或常亮绿 = claude 停下来等你回复,这时显示缓存倒计时
             let idle = self
                 .active_session()
                 .is_some_and(|s| matches!(s.shared.status(), vg_core::SessionStatus::Done | vg_core::SessionStatus::Normal));

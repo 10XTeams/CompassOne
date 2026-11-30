@@ -1,8 +1,10 @@
 //! 窗格状态灯(四态,画法见 `vg-app` 的 `widgets::status_light`):
 //! - `Busy` 执行中:红色小风扇在转,不闪 —— 最常见、最不需要你管的状态,所以不抢眼;
-//! - `Done` 做完了、你还没看:绿灯慢闪;
+//! - `Done` 做完了、你还没看:黄绿交替闪;
 //! - `Normal` 看过了 / 空闲:绿灯常亮;
-//! - `Waiting` **卡住等你输入**(权限确认、y/n、密码):黄灯快闪,不响(只靠闪)。
+//! - `Waiting` **卡住等你输入**(权限确认、y/n、密码):黄红交替闪,不响(只靠闪)。
+//!
+//! 黄 = 需要你过去一趟(做完要看、卡住要答),绿 = 不用管。
 //!
 //! 「看过」= 窗口在前台、这个窗格持有焦点满 [`SEEN_AFTER`](由 `vg-app` 的监视 tick 判断)。
 //!
@@ -12,11 +14,11 @@
 //! - **兜底启发式**(没有 shell 集成):响铃,或"有过输出后安静 ≥ 阈值" → 绿;最近有输出 → 黄。
 //!
 //! 交互式程序安静要满 [`TUI_SILENCE`] 才算做完(比普通命令的阈值长):claude / codex 两次工具调用之间
-//! 会停一下,阈值太短灯会在红风扇和绿闪之间来回跳。
+//! 会停一下,阈值太短灯会在红风扇和黄绿交替闪之间来回跳。
 //!
 //! 交互式程序要**持续**输出满 [`TUI_SUSTAIN`] 才转红:claude 干活时转圈动画一直在刷,而刚启动的那一屏、
 //! 空闲时偶尔冒出的提示 / 用量通知只是零星一下,不算在干活。你打字的回显(按键后 [`ECHO_WINDOW`] 内的输出)
-//! 也不算。没红过就不会变绿闪:刚打开 claude 什么都没做,灯保持常亮绿。
+//! 也不算。没红过就不会变黄绿交替闪:刚打开 claude 什么都没做,灯保持常亮绿。
 //!
 //! 提示音比灯更严格:响铃和命令结束是程序**声明**自己做完了;"输出安静了"只是推断,在 TUI 里多半是错的——
 //! claude 在两次工具调用之间停顿,看起来和做完一模一样。所以 TUI 安静下来只改灯、不响;
@@ -29,7 +31,7 @@ use crate::i18n::t;
 /// 交互式全屏程序(claude、codex、vim…)安静多久才算做完
 pub const TUI_SILENCE: Duration = Duration::from_millis(4500);
 
-/// 窗格持有焦点(窗口在前台)满这么久才算「看过」:绿闪变常亮。快速切标签时扫过的灯不算
+/// 窗格持有焦点(窗口在前台)满这么久才算「看过」:黄绿交替闪变常亮绿。快速切标签时扫过的灯不算
 pub const SEEN_AFTER: Duration = Duration::from_secs(1);
 
 /// 交互式程序的输出要连续(间隔不超过 [`BURST_GAP`])跨满这么久才算在干活(转红)
@@ -48,10 +50,10 @@ pub enum SessionStatus {
     Normal,
     /// 执行中(红色风扇)
     Busy,
-    /// 做完了、你还没看(绿灯慢闪)
+    /// 做完了、你还没看(黄绿交替闪)
     Done,
     /// 命令还在跑,但安静下来了,而且屏幕末尾像是在问你(「Do you want to…」「[y/N]」「Password:」)。
-    /// 对 claude 来说就是等你批准工具调用——比「做完了」更需要你过去(黄灯快闪)
+    /// 对 claude 来说就是等你批准工具调用——比「做完了」更需要你过去(黄红交替闪)
     Waiting,
 }
 
@@ -66,7 +68,7 @@ impl SessionStatus {
         }
     }
 
-    /// 灯在闪、值得你过去看(绿闪或黄闪)
+    /// 灯在闪、值得你过去看(黄绿交替或黄红交替)
     pub fn needs_attention(self) -> bool {
         matches!(self, SessionStatus::Done | SessionStatus::Waiting)
     }
@@ -251,7 +253,7 @@ impl StatusMachine {
                 } else {
                     self.status = SessionStatus::Busy;
                 }
-                // 命令还在跑却安静了,屏幕末尾又像在提问:它在等你。只靠黄灯快闪提醒,不响
+                // 命令还在跑却安静了,屏幕末尾又像在提问:它在等你。只靠黄红交替闪提醒,不响
                 if self.is_quiet(obs.now, silence) && obs.prompt_visible {
                     self.status = SessionStatus::Waiting;
                 } else if self.status == SessionStatus::Waiting {
@@ -512,7 +514,7 @@ mod tests {
         let t0 = Instant::now();
         m.note_command_start();
         let tui = |now| Observation::new(now, true);
-        // 刚启动 claude:半秒内画完欢迎屏,之后安静 —— 不转红,也不变绿闪
+        // 刚启动 claude:半秒内画完欢迎屏,之后安静 —— 不转红,也不变黄绿交替闪
         work(&mut m, t0, 0.0, 0.5);
         assert_eq!(m.refresh(tui(at(t0, 0.5)), SILENCE), (false, false));
         assert_eq!(m.refresh(tui(at(t0, 6.0)), SILENCE), (false, false));

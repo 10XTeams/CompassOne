@@ -29,9 +29,11 @@ header h1{font-size:15px;font-weight:600;margin:0;flex:1}
 .pane small{color:var(--text3);font-size:11px}
 .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--done)}
 .dot.busy{background:var(--busy);animation:pulse 1s infinite}
-.dot.done{background:var(--done);animation:pulse 1.6s infinite}
-.dot.waiting{background:var(--waiting);animation:pulse .6s infinite}
+.dot.done{background:var(--waiting);animation:yg 1.25s infinite}
+.dot.waiting{background:var(--waiting);animation:yr .5s infinite}
 @keyframes pulse{50%{opacity:.35}}
+@keyframes yg{0%,35%{background:var(--waiting)}50%,85%{background:var(--done)}100%{background:var(--waiting)}}
+@keyframes yr{0%,35%{background:var(--waiting)}50%,85%{background:var(--busy)}100%{background:var(--waiting)}}
 .status{padding:0 14px 6px;font-size:12px;color:var(--text3);display:flex;gap:8px;align-items:center}
 .status b{font-weight:500;color:var(--text2)}
 .status .focus{margin-left:auto;background:none;border:0;color:var(--accent);font:inherit;font-size:12px;padding:4px 0}
