@@ -103,6 +103,8 @@ pub struct CompassOneApp {
     /// 手机输入:局域网服务与「手机输入」浮窗
     pub(crate) remote: crate::remote::Remote,
     pub(crate) show_remote: bool,
+    /// 文件预览(目录树 + 文件列表),按标签页各开各的
+    pub(crate) files: files::Files,
     /// 延时依次打进终端的命令。claude 执行第一条斜杠命令时第二条若到达,会停在输入框里不提交,所以要间隔开
     pending_commands: VecDeque<(Instant, String)>,
     /// 设置页添加文件夹后的重名提示
@@ -184,6 +186,7 @@ impl CompassOneApp {
             show_insights: false,
             remote: crate::remote::Remote::new(cc.egui_ctx.clone()),
             show_remote: false,
+            files: files::Files::default(),
             font_size: config.font_size,
             monitor: Monitor::start(cc.egui_ctx.clone(), settings.done_sound, settings.notify_in_background),
             config,
@@ -266,6 +269,9 @@ impl CompassOneApp {
     /// 分屏出来的新格接着在原窗格的目录里开 shell。直接问操作系统拿最新的目录,
     /// 比轮询缓存的 cwd 新鲜(刚 cd 完立刻 ⌘D 也对)。
     fn split(&mut self, ctx: &egui::Context, axis: Axis) {
+        if self.block_if_files(self.ws.active_tab) {
+            return;
+        }
         let cwd = self.active_session().and_then(|s| s.current_directory()).or_else(|| self.active_cwd());
         if let Some(pane) = self.spawn_pane(ctx, cwd) {
             self.ws.split_active(pane, axis);
@@ -407,7 +413,7 @@ impl CompassOneApp {
                 self.ws.select_tab(n as usize - 1);
             }
             if MoveToTab(n).consume(ctx) {
-                self.ws.move_active_to_tab(n as usize - 1);
+                self.move_to_tab(n as usize - 1);
             }
         }
         if LastTab.consume(ctx) {
@@ -427,10 +433,10 @@ impl CompassOneApp {
             self.ws.move_active_to_new_tab();
         }
         if MoveToPrevTab.consume(ctx) {
-            self.ws.move_active_adjacent(-1);
+            self.move_to_adjacent_tab(-1);
         }
         if MoveToNextTab.consume(ctx) {
-            self.ws.move_active_adjacent(1);
+            self.move_to_adjacent_tab(1);
         }
         if ToggleZoom.consume(ctx) {
             self.ws.toggle_zoom();
@@ -493,6 +499,20 @@ impl CompassOneApp {
         }
         if Sidebar.consume(ctx) {
             self.toggle_sidebar();
+        }
+    }
+
+    /// 把当前窗格移到别的标签页;那边开着文件预览就不移
+    fn move_to_tab(&mut self, index: usize) {
+        if index != self.ws.active_tab && !self.block_if_files(index) {
+            self.ws.move_active_to_tab(index);
+        }
+    }
+
+    fn move_to_adjacent_tab(&mut self, delta: isize) {
+        let n = self.ws.tabs.len() as isize;
+        if n >= 2 && !self.block_if_files((self.ws.active_tab as isize + delta).rem_euclid(n) as usize) {
+            self.ws.move_active_adjacent(delta);
         }
     }
 
@@ -873,8 +893,12 @@ impl CompassOneApp {
     // MARK: 终端区
 
     fn terminals(&mut self, ui: &mut egui::Ui) {
+        let mut area = ui.available_rect_before_wrap();
+        // 开着文件预览:左边两栏归它,终端挪到最右
+        if let Some(pane) = self.files_pane() {
+            area = self.files_layout(ui, area, pane);
+        }
         let Some(tab) = self.ws.active_tab() else { return };
-        let area = ui.available_rect_before_wrap();
         let frames = tab.visible_frames(area, SPLIT_GAP);
         let (active, split, zoomed) = (tab.active, tab.is_split(), tab.is_zoomed());
         let window_focused = ui.input(|i| i.focused);
@@ -1010,6 +1034,7 @@ impl eframe::App for CompassOneApp {
         self.handle_shortcuts(&ctx);
         self.pump(&ctx);
         self.pump_remote();
+        self.prune_files();
         // 当前标签页之外的窗格:不是你正看着的,照常推进状态灯
         let visible: Vec<_> = self.ws.active_tab().map(|t| t.panes()).unwrap_or_default();
         for (id, pane) in &self.ws.panes {
@@ -1082,6 +1107,9 @@ mod chrome;
 
 #[path = "remote_ui.rs"]
 mod remote_ui;
+
+#[path = "files.rs"]
+mod files;
 
 #[cfg(test)]
 #[path = "shots.rs"]

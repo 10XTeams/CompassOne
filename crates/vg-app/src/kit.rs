@@ -14,6 +14,11 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, on: bool, tip: impl Into<String>) ->
 pub fn icon_button_sized(ui: &mut Ui, icon: Icon, on: bool, side: f32, glyph: f32) -> Response {
     let p = palette(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    // 不可用(放在 add_enabled_ui(false) 里):不出底色,图标压成最淡的字色
+    if !ui.is_enabled() {
+        icons::paint(ui.painter(), rect, glyph, icon, alpha(p.text3, 0.6));
+        return resp;
+    }
     let fill = if resp.is_pointer_button_down_on() {
         Some(p.pressed)
     } else if resp.hovered() || on {

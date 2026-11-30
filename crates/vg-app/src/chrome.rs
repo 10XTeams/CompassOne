@@ -343,6 +343,27 @@ impl CompassOneApp {
         {
             self.toggle_sidebar();
         }
+        let files_open = self.files_pane().is_some();
+        let files = ui
+            .add_enabled_ui(files_open || self.files_allowed(), |ui| {
+                kit::icon_button(
+                    ui,
+                    Icon::FolderTree,
+                    files_open,
+                    t(
+                        "文件预览\n左边目录树、中间文件列表,终端在最右;分隔线可拖\n开着时这个标签页不能再分屏",
+                        "File preview\nFolder tree on the left, files in the middle, terminal on the right; drag the dividers\nWhile it's open this tab can't be split",
+                    ),
+                )
+            })
+            .inner
+            .on_disabled_hover_text(t(
+                "文件预览\n当前标签页有多个分屏;只有一个窗格时才能打开",
+                "File preview\nThis tab has several splits; it opens only on a tab with a single pane",
+            ));
+        if files.clicked() {
+            self.toggle_files();
+        }
         if kit::icon_button(
             ui,
             Icon::Blocks,
@@ -1124,11 +1145,12 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
 
 /// 快捷键表最上面:状态栏右下角那排图标各是什么(它们没有文字,新用户只能挨个悬停去猜)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
-    let items: [(Icon, &str, &str); 8] = [
+    let items: [(Icon, &str, &str); 9] = [
         (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
         (Icon::Phone, t("手机输入", "Phone input"), t("扫码后在手机上向终端打字、看状态灯", "Scan to type into the terminal and see status lights from your phone")),
         (Icon::Chart, t("用量洞察", "Usage insights"), t("Token 用量、折合费用和省钱建议", "Token usage, estimated cost and savings tips")),
         (Icon::Blocks, t("加载器", "Loader"), t("把技能、Agent、插件、MCP 加载进当前项目", "Load skills, agents, plugins and MCP into the current project")),
+        (Icon::FolderTree, t("文件预览", "File preview"), t("只有一个窗格时,左边展开目录树和文件列表", "On a single-pane tab, show a folder tree and file list on the left")),
         (Icon::Sidebar, t("窗格列表", "Pane list"), t("左侧列出所有分屏和状态灯", "Lists every split and its status light on the left")),
         (Icon::Keyboard, t("快捷键", "Shortcuts"), t("就是这张表", "This shortcuts sheet")),
         (Icon::Gear, t("设置", "Settings"), t("语音引擎、麦克风、主题、快捷按钮等", "Voice engine, microphone, theme, quick buttons and more")),

@@ -191,6 +191,18 @@ i.e. an even split.
 
 Source: `crates/vg-app/src/split.rs`, `crates/vg-app/src/workspace.rs`, `crates/vg-app/src/app.rs` (`terminals`)
 
+### 7.1 File preview
+
+| Feature | Details |
+|---|---|
+| Open | The folder-tree button in the status bar; **only enabled when the current tab has a single pane** (greyed out with splits). Each tab has its own. |
+| Layout | Left: folder tree; middle: files in the selected folder; right: the terminal. Both dividers drag; the terminal keeps at least 240 pt and the two left columns shrink proportionally in narrow windows. |
+| Folder tree | Rooted at your home folder (`/` when the current folder is outside it). Opens with only the current folder's path expanded; when the terminal cds elsewhere the tree follows and collapses the rest. Chevron / double-click toggles, click selects. Hidden files aren't listed. |
+| File list | Icon or list view; sort by name, modified, size or kind (folders first); in list view click a column header to sort, again to flip. Double-click a folder to enter it, a file to open it with its default app; right-click: show in Finder, type path into terminal, cd here, copy path. Re-lists automatically when the folder changes (checked once a second). |
+| Limits | While open, the tab can't be split (<kbd>⌘D</kbd> and the voice command are blocked with a message) and no other pane can be moved in; moving or closing this pane closes the preview. |
+
+Source: `crates/vg-app/src/files.rs`
+
 ## 8. Status lights (busy / done / waiting) and the pane list
 
 Four lights, and **anything blinking wants you** — on every tab; when split, one light per pane in visual order, up to 4

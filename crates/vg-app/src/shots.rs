@@ -644,3 +644,57 @@ fn english_shots() {
     }
     vg_core::i18n::set_thread_lang(None);
 }
+
+#[test]
+fn files_preview_only_on_single_pane_and_blocks_split() {
+    use crate::split::Axis;
+    let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app
+    });
+    h.step();
+    let ctx = h.ctx.clone();
+    h.state_mut().toggle_files();
+    h.step();
+    assert!(h.state().files_pane().is_some(), "单窗格的标签页能打开");
+    h.state_mut().split(&ctx, Axis::Horizontal);
+    h.step();
+    assert!(!h.state().ws.active_tab().unwrap().is_split(), "开着文件预览不能分屏");
+
+    h.state_mut().toggle_files();
+    h.state_mut().split(&ctx, Axis::Horizontal);
+    h.step();
+    assert!(h.state().ws.active_tab().unwrap().is_split());
+    h.state_mut().toggle_files();
+    h.step();
+    assert!(h.state().files_pane().is_none(), "有分屏时打不开");
+}
+
+#[test]
+#[ignore]
+fn files_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app.settings.show_sidebar = false;
+        app
+    });
+    settle(&mut h, Duration::from_secs(2));
+    type_demo(h.state(), &repo);
+    settle(&mut h, Duration::from_secs(2));
+    h.state_mut().toggle_files();
+    settle(&mut h, Duration::from_secs(1));
+    save(&mut h, &dir, "files-list");
+    h.state_mut().files.view = super::files::ViewMode::Icons;
+    h.state_mut().files.sort = super::files::SortKey::Size;
+    h.state_mut().files.ascending = false;
+    settle(&mut h, Duration::from_millis(500));
+    save(&mut h, &dir, "files-icons");
+}

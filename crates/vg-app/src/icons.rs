@@ -37,6 +37,14 @@ pub enum Icon {
     FolderPlay,
     /// 更多:横排三个点(收起来的快捷按钮)
     More,
+    /// 文件预览:一棵小目录树
+    FolderTree,
+    /// 文件:折角的一页纸
+    File,
+    /// 图标视图:2×2 的方块
+    Grid,
+    /// 列表视图:一行一条
+    List,
 }
 
 struct Pen<'a> {
@@ -140,6 +148,29 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
         Icon::More => {
             for x in [3.5, 8.0, 12.5] {
                 pen.dot(x, 8.0, 1.1);
+            }
+        }
+        Icon::FolderTree => {
+            pen.rect(1.8, 2.0, 5.0, 3.6, 0.9);
+            pen.line(&[(4.3, 5.6), (4.3, 12.0), (8.2, 12.0)]);
+            pen.line(&[(4.3, 8.2), (8.2, 8.2)]);
+            pen.rect(8.2, 6.4, 6.0, 3.6, 0.9);
+            pen.rect(8.2, 10.2, 6.0, 3.6, 0.9);
+        }
+        Icon::File => {
+            pen.closed(&[(3.5, 1.8), (9.6, 1.8), (12.5, 4.7), (12.5, 14.2), (3.5, 14.2)]);
+            pen.line(&[(9.6, 1.8), (9.6, 4.7), (12.5, 4.7)]);
+        }
+        Icon::Grid => {
+            pen.rect(2.5, 2.5, 4.6, 4.6, 1.0);
+            pen.rect(8.9, 2.5, 4.6, 4.6, 1.0);
+            pen.rect(2.5, 8.9, 4.6, 4.6, 1.0);
+            pen.rect(8.9, 8.9, 4.6, 4.6, 1.0);
+        }
+        Icon::List => {
+            for y in [4.0, 8.0, 12.0] {
+                pen.dot(3.0, y, 0.85);
+                pen.line(&[(5.6, y), (13.6, y)]);
             }
         }
         Icon::Phone => {

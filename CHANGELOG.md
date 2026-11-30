@@ -7,6 +7,14 @@
 
 ## [未发布]
 
+## [2.1.0] — 2026-11-30
+
+### 新增
+- **文件预览**:标签页只有一个窗格时,点状态栏新增的目录树按钮,左边展开目录树(只展开当前文件夹这一路,其余收起)、
+  中间是所选文件夹里的文件 —— 可切换图标 / 列表视图,按名称、修改时间、大小、类型排序 —— 终端挪到最右;三栏的分隔线都能拖。
+  目录树跟着终端 cd 走;双击文件夹进入、双击文件用默认程序打开,右键可在访达中显示、把路径敲进终端、cd 到这里、拷贝路径。
+  文件预览开着时这个标签页不能分屏,也不能把别的窗格移进来。
+
 ## [2.0.0] — 2026-11-30
 
 ### 变更
@@ -153,7 +161,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.0.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.1.0
 [2.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.0.0
 [1.8.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.8.0
 [1.7.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.7.0
