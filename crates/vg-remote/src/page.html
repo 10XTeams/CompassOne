@@ -56,6 +56,16 @@ textarea:focus{border-color:var(--accent)}
 .opts input{accent-color:var(--accent);width:16px;height:16px;margin:0}
 .banner{margin:0 10px 6px;padding:8px 12px;border-radius:9px;background:#3a1d1d;color:#ffb4ae;font-size:13px;display:none}
 .banner.show{display:block}
+.pair{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+.pair h2{margin:0;font-size:18px;font-weight:600}
+.pair p{margin:0;color:var(--text3);font-size:13px;line-height:1.6;max-width:320px}
+.pair input{width:220px;height:54px;border-radius:12px;border:1px solid var(--border);background:var(--chrome);color:var(--text);
+  font:600 26px/1 ui-monospace,Menlo,"SF Mono",monospace;letter-spacing:8px;text-align:center;outline:none}
+.pair input:focus{border-color:var(--accent)}
+.pair .send{width:220px}
+.pair .msg{min-height:20px;color:#ffb4ae}
+body.pairing .pair{display:flex}
+body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys,body.pairing .opts,body.pairing #form{display:none}
 </style>
 </head>
 <body>
@@ -64,6 +74,13 @@ textarea:focus{border-color:var(--accent)}
   <div class="conn" id="conn"><i></i><span></span></div>
 </header>
 <div class="banner" id="banner"></div>
+<form class="pair" id="pair">
+  <h2 id="pair-title"></h2>
+  <p id="pair-hint"></p>
+  <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*">
+  <button class="send" id="pair-go" type="submit"></button>
+  <div class="msg" id="pair-msg"></div>
+</form>
 <nav class="panes" id="panes"></nav>
 <div class="status" id="status"></div>
 <pre id="screen" class="empty"></pre>
@@ -112,9 +129,54 @@ textarea:focus{border-color:var(--accent)}
   $("enter-label").textContent = t("发送后回车", "Press Return after sending");
   $("text").placeholder = t("发给终端的内容,可用键盘听写", "Text for the terminal · keyboard dictation works");
   $("send").textContent = t("发送", "Send");
+  $("pair-title").textContent = t("输入验证码", "Enter the code");
+  $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「手机输入」,输入那里显示的 6 位验证码。", "Open Phone input in CompassOne on your computer and enter the 6-digit code shown there.");
+  $("pair-go").textContent = t("连接", "Connect");
 
-  // token 留在地址里:刷新、加到主屏幕后还能用;作废后整条链接失效
-  var token = new URLSearchParams(location.search).get("t") || "";
+  // token 来自扫码的地址,或输验证码换来的(存在 localStorage,并写进地址:刷新、加到主屏幕后还能用);作废后失效
+  var token = new URLSearchParams(location.search).get("t") || localStorage.getItem("vg-token") || "";
+  function setToken(tok) {
+    token = tok;
+    if (tok) localStorage.setItem("vg-token", tok); else localStorage.removeItem("vg-token");
+    history.replaceState(null, "", tok ? "/?t=" + encodeURIComponent(tok) : "/");
+  }
+
+  // 没有 token 或 token 已作废:显示验证码输入框
+  function askCode(msg) {
+    setToken("");
+    clearTimeout(timer);
+    document.body.classList.add("pairing");
+    setConn(false, t("未连接", "Not connected"));
+    banner("");
+    $("pair-msg").textContent = msg || "";
+    $("code").focus();
+  }
+  $("pair").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var code = $("code").value.replace(/\D/g, "");
+    if (code.length !== 6) { $("pair-msg").textContent = t("验证码是 6 位数字", "The code is 6 digits"); return; }
+    $("pair-go").disabled = true;
+    fetch("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }), cache: "no-store" })
+      .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
+      .then(function (res) {
+        if (res.status === 200 && res.body.token) {
+          setToken(res.body.token);
+          $("code").value = "";
+          $("pair-msg").textContent = "";
+          document.body.classList.remove("pairing");
+          poll(true);
+        } else if (res.status === 429) {
+          $("pair-msg").textContent = t("错误次数太多,验证码已更换。请 " + res.body.retry + " 秒后输入电脑上的新验证码。",
+            "Too many wrong tries; the code has changed. Enter the new code from your computer in " + res.body.retry + " s.");
+        } else if (res.status === 403) {
+          $("pair-msg").textContent = t("验证码不对,还能试 " + res.body.left + " 次。", "Wrong code. " + res.body.left + " tries left.");
+        } else {
+          $("pair-msg").textContent = t("连接失败,请重试。", "Couldn't connect. Try again.");
+        }
+      })
+      .catch(function () { $("pair-msg").textContent = t("连不上电脑:确认在同一个 Wi-Fi,且「手机输入」开着。", "Can't reach your computer. Check you're on the same Wi-Fi and Phone input is on."); })
+      .then(function () { $("pair-go").disabled = false; });
+  });
 
   var selected = Number(sessionStorage.getItem("vg-pane")) || null;
   var panes = [];
@@ -228,22 +290,26 @@ textarea:focus{border-color:var(--accent)}
       banner("");
     }).catch(function (e) {
       if (e && e.forbidden) {
-        setConn(false, t("未授权", "Not authorized"));
-        banner(t("链接无效或已作废,请在电脑上打开「手机输入」重新扫码。", "This link is invalid or has been revoked. Open Phone input on your computer and scan the code again."));
+        askCode(t("链接无效或已作废,请重新扫码或输入验证码。", "This link is invalid or has been revoked. Scan again or enter the code."));
+        return "stop";
       } else {
         setConn(false, t("连不上", "Offline"));
         banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「手机输入」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Phone input is on in CompassOne."));
       }
-    }).then(function () {
+    }).then(function (stop) {
       polling = false;
-      if (!document.hidden) timer = setTimeout(poll, 1000);
+      if (stop !== "stop" && !document.hidden) timer = setTimeout(poll, 1000);
     });
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden) poll(true); });
+  document.addEventListener("visibilitychange", function () { if (!document.hidden && token) poll(true); });
 
   function command(c) {
     return api("POST", "/api/command", c).then(function () { setTimeout(function () { poll(true); }, 250); })
-      .catch(function (e) { banner(e && e.forbidden ? t("链接已作废,请重新扫码。", "This link has been revoked. Scan the code again.") : t("发送失败,请重试。", "Couldn't send. Try again.")); throw e; });
+      .catch(function (e) {
+        if (e && e.forbidden) askCode(t("链接已作废,请重新扫码或输入验证码。", "This link has been revoked. Scan again or enter the code."));
+        else banner(t("发送失败,请重试。", "Couldn't send. Try again."));
+        throw e;
+      });
   }
 
   $("keys").addEventListener("click", function (ev) {
@@ -274,8 +340,8 @@ textarea:focus{border-color:var(--accent)}
     }
   });
 
-  if (!token) { setConn(false, t("未授权", "Not authorized")); banner(t("请在电脑上打开「手机输入」扫码进入。", "Open Phone input on your computer and scan the code to get started.")); }
-  else poll(true);
+  if (!token) askCode();
+  else { setToken(token); poll(true); }
 })();
 </script>
 </body>

@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.3.0] — 2026-11-30
+
+### 新增
+- 手机输入除了扫码,浮窗里还列出连接地址和 6 位验证码:在任意浏览器打开地址、输入验证码即可接入。验证码一码一用,可手动换;连错 5 次换码并暂停验证 60 秒。
+
 ## [2.2.0] — 2026-11-30
 
 ### 新增
@@ -169,7 +174,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.2.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.3.0
 [2.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.2.0
 [2.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.1.0
 [2.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.0.0

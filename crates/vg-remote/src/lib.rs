@@ -31,6 +31,10 @@ pub use net::lan_addresses;
 pub const DEFAULT_PORT: u16 = 8787;
 /// 最近这么久内轮询过的设备算「已连接」
 const CLIENT_TTL: Duration = Duration::from_secs(6);
+/// 验证码连错这么多次就换一个,并暂停验证一阵:6 位数字靠猜在局域网里也猜不完
+const MAX_CODE_FAILURES: u32 = 5;
+/// 连错之后暂停验证多久
+const CODE_LOCKOUT: Duration = Duration::from_secs(60);
 
 /// 窗格在网页上的样子
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -116,7 +120,58 @@ pub trait Host: Send + Sync + 'static {
 struct Shared {
     token: String,
     clients: Mutex<HashMap<IpAddr, Instant>>,
+    pairing: Mutex<Pairing>,
     host: Arc<dyn Host>,
+}
+
+/// 验证码配对:网页上输入电脑上显示的 6 位数字,换到 token。只在内存里,服务重启就换
+struct Pairing {
+    code: String,
+    failures: u32,
+    locked_until: Option<Instant>,
+}
+
+impl Pairing {
+    fn new() -> Pairing {
+        Pairing { code: new_code(), failures: 0, locked_until: None }
+    }
+
+    fn locked(&self) -> Option<Duration> {
+        self.locked_until.and_then(|t| t.checked_duration_since(Instant::now())).filter(|d| !d.is_zero())
+    }
+
+    /// 核对验证码。对了就换一个新码(一码一用);错满次数就换码并暂停验证
+    fn check(&mut self, code: &str) -> PairResult {
+        if let Some(left) = self.locked() {
+            return PairResult::Locked(left);
+        }
+        let code: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+        if constant_time_eq(code.as_bytes(), self.code.as_bytes()) {
+            *self = Pairing::new();
+            return PairResult::Ok;
+        }
+        self.failures += 1;
+        if self.failures >= MAX_CODE_FAILURES {
+            *self = Pairing { locked_until: Some(Instant::now() + CODE_LOCKOUT), ..Pairing::new() };
+            return PairResult::Locked(CODE_LOCKOUT);
+        }
+        PairResult::Wrong(MAX_CODE_FAILURES - self.failures)
+    }
+}
+
+enum PairResult {
+    Ok,
+    /// 还剩几次机会
+    Wrong(u32),
+    Locked(Duration),
+}
+
+/// 电脑上显示的验证码状态
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PairingCode {
+    Code(String),
+    /// 连错太多次,暂停验证;还要等这么久
+    Locked(Duration),
 }
 
 /// 运行中的服务;drop 时停止监听
@@ -135,7 +190,12 @@ impl Server {
         }
         let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))?;
         let port = listener.local_addr()?.port();
-        let shared = Arc::new(Shared { token: token.to_string(), clients: Mutex::new(HashMap::new()), host });
+        let shared = Arc::new(Shared {
+            token: token.to_string(),
+            clients: Mutex::new(HashMap::new()),
+            pairing: Mutex::new(Pairing::new()),
+            host,
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
             let (shared, stop) = (shared.clone(), stop.clone());
@@ -146,6 +206,22 @@ impl Server {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// 网页上要输入的验证码
+    pub fn pairing_code(&self) -> PairingCode {
+        let p = self.shared.pairing.lock().unwrap();
+        match p.locked() {
+            Some(left) => PairingCode::Locked(left),
+            None => PairingCode::Code(p.code.clone()),
+        }
+    }
+
+    /// 换一个验证码(旧码立即失效)
+    pub fn renew_code(&self) {
+        let mut p = self.shared.pairing.lock().unwrap();
+        let locked_until = p.locked_until;
+        *p = Pairing { locked_until, ..Pairing::new() };
     }
 
     /// 最近轮询过的设备地址
@@ -182,6 +258,22 @@ pub fn new_token() -> String {
         }
     }
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// 6 位数字验证码
+fn new_code() -> String {
+    let mut buf = [0u8; 4];
+    let n = if getrandom::fill(&mut buf).is_ok() {
+        u32::from_le_bytes(buf)
+    } else {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos()
+    };
+    format!("{:06}", n % 1_000_000)
+}
+
+/// 不带 token 的地址:在浏览器里手动输入,再填验证码
+pub fn base_url(ip: Ipv4Addr, port: u16) -> String {
+    format!("http://{ip}:{port}/")
 }
 
 /// 手机扫码打开的地址
@@ -256,14 +348,15 @@ const JSON: &str = "application/json; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 
 fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -> Reply {
+    // 页面本身不含任何机密:没有 token 时由页面显示验证码输入框
     if req.path == "/" && req.method == "GET" {
-        if !authorized {
-            return (403, HTML, forbidden_page().into_bytes());
-        }
         return (200, HTML, page().into_bytes());
     }
     if !req.path.starts_with("/api/") {
         return (404, "text/plain; charset=utf-8", b"not found".to_vec());
+    }
+    if req.path == "/api/pair" && req.method == "POST" {
+        return pair(req, shared);
     }
     if !authorized {
         return (403, JSON, br#"{"error":"forbidden"}"#.to_vec());
@@ -286,6 +379,25 @@ fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -
     }
 }
 
+/// 用验证码换 token
+fn pair(req: &http::Request, shared: &Shared) -> Reply {
+    #[derive(Deserialize)]
+    struct Body {
+        code: String,
+    }
+    let Ok(body) = serde_json::from_slice::<Body>(&req.body) else {
+        return (400, JSON, br#"{"error":"bad request"}"#.to_vec());
+    };
+    let result = shared.pairing.lock().unwrap().check(&body.code);
+    match result {
+        PairResult::Ok => (200, JSON, serde_json::to_vec(&serde_json::json!({ "token": shared.token })).unwrap_or_default()),
+        PairResult::Wrong(left) => (403, JSON, serde_json::to_vec(&serde_json::json!({ "error": "wrong code", "left": left })).unwrap_or_default()),
+        PairResult::Locked(d) => {
+            (429, JSON, serde_json::to_vec(&serde_json::json!({ "error": "locked", "retry": d.as_secs().max(1) })).unwrap_or_default())
+        }
+    }
+}
+
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -302,18 +414,6 @@ fn page() -> String {
         return PAGE.to_string();
     }
     PAGE.replacen(r#"<html lang="zh-CN">"#, r#"<html lang="en">"#, 1)
-}
-
-fn forbidden_page() -> String {
-    format!(
-        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>CompassOne</title>
-<style>body{{font-family:-apple-system,system-ui,sans-serif;background:#17181c;color:#d8dae0;display:grid;place-items:center;height:100vh;margin:0;padding:24px;box-sizing:border-box;text-align:center}}p{{color:#8b8f99;font-size:14px;line-height:1.6}}</style>
-</head><body><div><h2>{title}</h2><p>{body}</p></div></body></html>"#,
-        lang = t("zh-CN", "en"),
-        title = t("链接无效或已作废", "This link is invalid or has been revoked"),
-        body = t("请在电脑上的 CompassOne 打开「手机输入」,重新扫码。", "Open Phone input in CompassOne on your computer and scan the code again."),
-    )
 }
 
 #[cfg(test)]
@@ -388,13 +488,10 @@ mod tests {
         use vg_core::i18n::{set_thread_lang, Lang};
         set_thread_lang(Some(Lang::Zh));
         assert!(page().contains(r#"<html lang="zh-CN">"#));
-        assert!(forbidden_page().contains("链接无效或已作废"));
         set_thread_lang(Some(Lang::En));
         let en = page();
         assert!(en.contains(r#"<html lang="en">"#) && !en.contains("zh-CN"), "注入点没找到");
         assert!(en.contains(r#"document.documentElement.lang === "en""#));
-        let en = forbidden_page();
-        assert!(en.contains(r#"lang="en""#) && en.contains("revoked"));
         set_thread_lang(None);
     }
 
@@ -405,8 +502,10 @@ mod tests {
         let server = Server::start(0, &token, host.clone()).unwrap();
         let port = server.port();
 
+        // 页面本身可以打开(要输验证码),但不含 token
         let page = request(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
-        assert!(page.starts_with("HTTP/1.1 403"), "{page}");
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert!(!page.contains(&token));
         let wrong = request(port, "GET /api/state?t=0000000000000000ffffffffffffffff HTTP/1.1\r\n\r\n");
         assert!(wrong.starts_with("HTTP/1.1 403"));
         let body = r#"{"type":"text","pane":1,"text":"rm -rf ~","enter":true}"#;
@@ -415,6 +514,54 @@ mod tests {
         assert!(host.got.lock().unwrap().is_empty());
         assert!(host.asked.lock().unwrap().is_empty());
         assert!(server.clients().is_empty());
+    }
+
+    fn pair_with(port: u16, code: &str) -> String {
+        let body = format!(r#"{{"code":"{code}"}}"#);
+        request(port, &format!("POST /api/pair HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+    }
+
+    #[test]
+    fn codes_are_six_digits() {
+        let c = new_code();
+        assert_eq!(c.len(), 6);
+        assert!(c.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn pairing_code_trades_for_token_once() {
+        let token = new_token();
+        let server = Server::start(0, &token, Arc::new(FakeHost::default())).unwrap();
+        let PairingCode::Code(code) = server.pairing_code() else { panic!("不该一开始就锁住") };
+
+        let spaced = format!("{} {}", &code[..3], &code[3..]);
+        let ok = pair_with(server.port(), &spaced);
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        assert!(ok.contains(&token));
+
+        // 一码一用:用过就换
+        let PairingCode::Code(next) = server.pairing_code() else { panic!() };
+        assert_ne!(next, code);
+        let again = pair_with(server.port(), &code);
+        assert!(again.starts_with("HTTP/1.1 403") && !again.contains(&token), "{again}");
+    }
+
+    #[test]
+    fn wrong_codes_lock_pairing_and_rotate_code() {
+        let token = new_token();
+        let server = Server::start(0, &token, Arc::new(FakeHost::default())).unwrap();
+        let PairingCode::Code(code) = server.pairing_code() else { panic!() };
+        let wrong = if code == "000000" { "111111" } else { "000000" };
+        for left in (1..MAX_CODE_FAILURES).rev() {
+            let r = pair_with(server.port(), wrong);
+            assert!(r.starts_with("HTTP/1.1 403") && r.contains(&format!(r#""left":{left}"#)), "{r}");
+        }
+        let r = pair_with(server.port(), wrong);
+        assert!(r.contains("locked"), "{r}");
+        assert!(matches!(server.pairing_code(), PairingCode::Locked(_)));
+        // 锁住期间连旧的正确码也不认
+        let r = pair_with(server.port(), &code);
+        assert!(!r.contains(&token), "{r}");
     }
 
     #[test]

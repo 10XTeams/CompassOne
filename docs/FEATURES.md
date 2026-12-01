@@ -534,11 +534,13 @@ Add, edit, remove and reorder them in Settings › Terminal › Quick buttons; c
 
 Source: `crates/vg-core/src/settings.rs` (`QuickButton`), `crates/vg-app/src/chrome.rs` (`quick_buttons_bar`, `quick_chip`), `crates/vg-app/src/settings_ui.rs` (`quick_buttons_section`), `crates/vg-app/src/terminal/session.rs` (`paste`)
 
-### 14.2 Phone input (scan to pair)
+### 14.2 Phone input (scan or enter a code)
 
 Type into a pane from your phone when you're away from the Mac. The phone icon in the status bar opens the "Phone input" window: turn on
 "Allow devices on the local network to send commands to the terminal" (**off by default**), scan the QR code with the phone camera, and a web
 page opens in the phone browser — no app to install. While it's on, the icon carries a small green dot.
+If scanning isn't convenient (another computer, a tablet), open the address shown in the window, `http://<LAN IP>:<port>/`, in any browser and
+enter the 6-digit code shown there; from then on it works the same as scanning.
 
 - **What the page does**: lists panes (tab number, name, status light, tagged `claude` when claude runs there); shows the selected pane's screen
   (visible area, refreshed every second); sends text (the phone keyboard's dictation works), optionally followed by Return ("Return after send",
@@ -547,10 +549,14 @@ page opens in the phone browser — no app to install. While it's on, the icon c
 - **Doesn't depend on the Mac redrawing**: reading the screen and writing input happen on the server thread, so it keeps working while the Mac is locked or the window is minimized.
 - **Address**: the QR code holds `http://<LAN IP>:<port>/?t=<token>`. The IP prefers a private address on the Wi-Fi / Ethernet interface and skips
   198.18/15 (TUN proxies); with several addresses you can switch in the window. Port 8787 by default, editable (avoid 5000 / 7000).
-- **Security**: requests without the token get 403; there is no unauthenticated mode. The token is 128 random bits, stored as `remote-token` in
+- **Code**: 6 digits, kept in memory only and replaced when the server restarts; each code works once, and "New code" replaces it by hand.
+  5 wrong tries replace the code and pause checking for 60 seconds (the window shows a countdown). The code trades for the same token, which the
+  page keeps in localStorage and in its address, so a reload doesn't ask again; after "Revoke link" you scan or enter a code again.
+- **Security**: the page itself holds no secrets and anyone can open it; apart from `/api/pair` (code for token), every request without the token
+  gets 403; there is no unauthenticated mode. The token is 128 random bits, stored as `remote-token` in
   `settings.json`; "Revoke link" issues a new one and connected phones stop working at once. No third-party server is involved. It's **plain HTTP**:
-  anyone on the same network can sniff the link and terminal contents, so don't enable it on office or public Wi-Fi; the link equals control of
-  the terminal, don't share it. The window lists devices that polled in the last 6 seconds.
+  anyone on the same network can sniff the link and terminal contents, so don't enable it on office or public Wi-Fi; the link and the code equal control of
+  the terminal, don't share them. The window lists devices that polled in the last 6 seconds.
 - **If the phone can't connect**: both must be on the same Wi-Fi; routers with "AP isolation" block it; the first time, the macOS firewall may ask whether to allow incoming connections (possibly again after a rebuild).
 
 Source: `crates/vg-remote/` (HTTP server, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)

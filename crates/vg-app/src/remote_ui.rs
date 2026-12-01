@@ -1,4 +1,4 @@
-//! 「手机输入」浮窗:开关、配对二维码、作废链接;以及每帧把窗格列表交给服务线程。
+//! 「手机输入」浮窗:开关、配对二维码、地址与验证码、作废链接;以及每帧把窗格列表交给服务线程。
 
 use egui::{vec2, Color32, Rect, RichText, Sense};
 use vg_core::i18n::t;
@@ -60,8 +60,8 @@ impl CompassOneApp {
                 ui,
                 t("手机输入", "Phone input"),
                 Some(t(
-                    "扫码后在手机浏览器里向终端输入 · 只在局域网内,不经第三方服务器",
-                    "Scan to type into the terminal from your phone's browser · local network only, no third-party servers",
+                    "扫码,或在浏览器里打开地址并输入验证码,即可向终端输入 · 只在局域网内,不经第三方服务器",
+                    "Scan, or open the address in a browser and enter the code, to type into the terminal · local network only, no third-party servers",
                 )),
             ) {
                 open = false;
@@ -108,8 +108,8 @@ impl CompassOneApp {
                     "The link uses plain HTTP, so others on the network can intercept it and the terminal contents. Don't turn this on at work or on public Wi-Fi.",
                 ),
                 t(
-                    "链接等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。",
-                    "The link gives control of this computer's terminal. Don't share it; if you think it leaked, click Revoke link.",
+                    "链接和验证码等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。验证码用过一次或连错 5 次就会换。",
+                    "The link and the code give control of this computer's terminal. Don't share them; if you think one leaked, click Revoke link. The code changes after one use or 5 wrong tries.",
                 ),
             ] {
                 ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
@@ -192,6 +192,59 @@ impl CompassOneApp {
                 });
             });
         });
+
+        ui.add_space(10.0);
+        kit::hairline(ui);
+        ui.add_space(8.0);
+        self.code_login(ui, p, ip, port);
+    }
+
+    /// 不扫码时:地址 + 验证码,在任意浏览器里手动输入
+    fn code_login(&mut self, ui: &mut egui::Ui, p: &style::Palette, ip: std::net::Ipv4Addr, port: u16) {
+        let Some(code) = self.remote.server.as_ref().map(|s| s.pairing_code()) else { return };
+        let base = vg_remote::base_url(ip, port);
+        // 验证码会在用过 / 连错后自己换,锁定倒计时也要走:浮窗开着就每秒刷新
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        ui.label(RichText::new(t("或在浏览器里打开地址,输入验证码", "Or open this address in a browser and enter the code")).color(p.text));
+        ui.add_space(4.0);
+        let mut renew = false;
+        egui::Grid::new("remote-code").num_columns(3).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
+            ui.label(RichText::new(t("地址", "Address")).font(style::small()).color(p.text3));
+            ui.label(RichText::new(&base).monospace().size(15.0).color(p.text));
+            if kit::button(ui, t("复制", "Copy"), Kind::Secondary, true).clicked() {
+                ui.ctx().copy_text(base.clone());
+                self.set_status(t("已复制地址", "Address copied"), false);
+            }
+            ui.end_row();
+
+            ui.label(RichText::new(t("验证码", "Code")).font(style::small()).color(p.text3));
+            match &code {
+                vg_remote::PairingCode::Code(c) => {
+                    ui.label(RichText::new(format!("{} {}", &c[..3], &c[3..])).monospace().size(22.0).strong().color(p.accent));
+                    if kit::button(ui, t("换一个", "New code"), Kind::Secondary, true)
+                        .on_hover_text(t("旧验证码立即失效;已经连上的设备不受影响", "The old code stops working. Devices already connected stay connected"))
+                        .clicked()
+                    {
+                        renew = true;
+                    }
+                }
+                vg_remote::PairingCode::Locked(left) => {
+                    ui.label(
+                        RichText::new(vg_core::tr!(
+                            "连错太多次,{} 秒后显示新验证码",
+                            "Too many wrong tries. New code in {} s",
+                            left.as_secs() + 1
+                        ))
+                        .color(p.error),
+                    );
+                    ui.label("");
+                }
+            }
+            ui.end_row();
+        });
+        if let (true, Some(server)) = (renew, self.remote.server.as_ref()) {
+            server.renew_code();
+        }
     }
 }
 

@@ -94,6 +94,7 @@ pub fn respond(stream: &mut impl Write, status: u16, content_type: &str, body: &
         400 => "Bad Request",
         403 => "Forbidden",
         404 => "Not Found",
+        429 => "Too Many Requests",
         _ => "Service Unavailable",
     };
     // no-referrer:页面地址里带着 token,不能顺着 Referer 带出去

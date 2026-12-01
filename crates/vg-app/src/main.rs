@@ -36,7 +36,14 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("CompassOne")
             .with_inner_size([960.0, 600.0])
-            .with_min_inner_size([520.0, 300.0]),
+            .with_min_inner_size([520.0, 300.0])
+            // 不设的话 eframe 会在启动时用它自带的 egui 图标覆盖 Dock 图标(.icns 失效)
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!(
+                    "../../../packaging/macos/AppIcon.png"
+                ))
+                .expect("AppIcon.png 无法解码"),
+            ),
         ..Default::default()
     };
     eframe::run_native(
