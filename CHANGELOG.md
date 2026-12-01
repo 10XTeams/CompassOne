@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.4.0] — 2026-11-30
+
+### 新增
+- 文件预览的列表视图里,修改时间、大小、类型几列可以拖列头之间的分隔线调宽窄,双击分隔线按内容自动调宽;名称列吃剩下的宽度。
+
 ## [2.3.0] — 2026-11-30
 
 ### 新增
@@ -174,7 +179,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.3.0...HEAD
+[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.4.0...HEAD
+[2.4.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.4.0
 [2.3.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.3.0
 [2.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.2.0
 [2.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.1.0

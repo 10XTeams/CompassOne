@@ -28,6 +28,11 @@ const TERM_MIN: f32 = 240.0;
 const ROW_H: f32 = 22.0;
 const HEADER_H: f32 = 34.0;
 const INDENT: f32 = 14.0;
+/// 列表视图:名称以外各列(修改时间、大小、类型)的默认宽、最窄,名称列至少留多宽
+const COL_DEFAULT: [f32; 3] = [118.0, 70.0, 62.0];
+const COL_MIN: f32 = 44.0;
+const COL_MAX: f32 = 400.0;
+const NAME_MIN: f32 = 120.0;
 /// 图标视图里一格的大小
 const CELL: Vec2 = vec2(88.0, 80.0);
 /// 多久看一次所选文件夹有没有变化(只 stat 文件夹本身,变了才重新列)
@@ -379,6 +384,8 @@ pub(crate) struct Files {
     pub(crate) ascending: bool,
     pub(crate) tree_w: f32,
     pub(crate) list_w: f32,
+    /// 列表视图里修改时间、大小、类型三列的宽(名称列吃剩下的)
+    pub(crate) col_w: [f32; 3],
     icons: IconCache,
 }
 
@@ -391,6 +398,7 @@ impl Default for Files {
             ascending: true,
             tree_w: 220.0,
             list_w: 380.0,
+            col_w: COL_DEFAULT,
             icons: IconCache::default(),
         }
     }
@@ -517,11 +525,12 @@ mod system_icon {
     }
 }
 
-/// 中栏顶上那排开关:视图、排序、显示隐藏文件。所有标签页共用
+/// 中栏顶上那排开关:视图、排序、显示隐藏文件,以及列表各列的宽。所有标签页共用
 struct ListOptions {
     view: ViewMode,
     sort: (SortKey, bool),
     hidden: bool,
+    col_w: [f32; 3],
 }
 
 /// 面板里点出来、要由 App 来做的事
@@ -614,7 +623,7 @@ impl CompassOneApp {
 
         let mut actions = vec![];
         let (view, sort, ascending) = (self.files.view, self.files.sort, self.files.ascending);
-        let mut opts = ListOptions { view, sort: (sort, ascending), hidden: self.settings.files_show_hidden };
+        let mut opts = ListOptions { view, sort: (sort, ascending), hidden: self.settings.files_show_hidden, col_w: self.files.col_w };
         let files = &mut self.files;
         if let Some(b) = files.browsers.get_mut(&pane) {
             b.set_hidden(opts.hidden);
@@ -625,6 +634,7 @@ impl CompassOneApp {
             list_panel(ui, list_rect, b, &mut files.icons, &p, pane, &mut opts, &mut actions);
         }
         self.files.view = opts.view;
+        self.files.col_w = opts.col_w;
         (self.files.sort, self.files.ascending) = opts.sort;
         if opts.hidden != self.settings.files_show_hidden {
             self.settings.files_show_hidden = opts.hidden;
@@ -756,7 +766,7 @@ fn list_panel(
     opts: &mut ListOptions,
     actions: &mut Vec<FileAction>,
 ) {
-    let ListOptions { view, sort, hidden } = opts;
+    let ListOptions { view, sort, hidden, col_w } = opts;
     ui.painter().rect_filled(rect, 0.0, p.term);
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("files-list", pane)));
     child.set_clip_rect(rect);
@@ -824,7 +834,7 @@ fn list_panel(
     let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body).id_salt("files-body"));
     body_ui.set_clip_rect(body);
     match *view {
-        ViewMode::List => list_view(&mut body_ui, b, icon_cache, p, pane, sort, actions),
+        ViewMode::List => list_view(&mut body_ui, b, icon_cache, p, pane, sort, col_w, actions),
         ViewMode::Icons => icon_view(&mut body_ui, b, icon_cache, p, pane, actions),
     }
 }
@@ -914,28 +924,67 @@ fn entry_interactions(resp: &egui::Response, e: &Entry, b_picked: &mut Option<Pa
     });
 }
 
-fn list_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &Palette, pane: PaneId, sort: &mut (SortKey, bool), actions: &mut Vec<FileAction>) {
+/// 名称以外三列(修改时间、大小、类型)放得下哪几列:名称列要留够 NAME_MIN,
+/// 不够时按 类型 → 修改时间 → 大小 的顺序收起。`avail` 是名称列加这三列可用的总宽
+pub(crate) fn visible_columns(avail: f32, col_w: [f32; 3]) -> [bool; 3] {
+    let mut show = [true; 3];
+    for drop in [2, 0, 1] {
+        let used: f32 = (0..3).filter(|&i| show[i]).map(|i| col_w[i]).sum();
+        if avail - used >= NAME_MIN {
+            break;
+        }
+        show[drop] = false;
+    }
+    show
+}
+
+/// 某一列放得下它全部内容(和列头)要多宽
+fn fit_width(ui: &Ui, col: usize, entries: &[Entry]) -> f32 {
+    let key = [SortKey::Modified, SortKey::Size, SortKey::Kind][col];
+    let measure = |s: String| ui.painter().layout_no_wrap(s, style::small(), Color32::WHITE).size().x;
+    let head = measure(key.label().to_string()) + 20.0;
+    let widest = entries
+        .iter()
+        .map(|e| match col {
+            0 => e.modified.map(fmt_time).unwrap_or_default(),
+            1 => if e.is_dir { "—".to_string() } else { fmt_size(e.size) },
+            _ => e.kind_label(),
+        })
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .map(measure)
+        .fold(0.0, f32::max);
+    // 大小列右对齐,右边留了 10
+    (widest + if col == 1 { 16.0 } else { 10.0 }).max(head).clamp(COL_MIN, COL_MAX)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn list_view(
+    ui: &mut Ui,
+    b: &mut FileBrowser,
+    icon_cache: &mut IconCache,
+    p: &Palette,
+    pane: PaneId,
+    sort: &mut (SortKey, bool),
+    col_w: &mut [f32; 3],
+    actions: &mut Vec<FileAction>,
+) {
     let full = ui.max_rect();
     let w = full.width();
-    // 窄了就从右往左收列
-    let show_kind = w >= 380.0;
-    let show_time = w >= 290.0;
-    let show_size = w >= 220.0;
-    let (kind_w, size_w, time_w) = (62.0, 70.0, 118.0);
-    let mut right = full.max.x - 8.0;
-    let kind_x = show_kind.then(|| {
-        right -= kind_w;
-        right
-    });
-    let size_x = show_size.then(|| {
-        right -= size_w;
-        right
-    });
-    let time_x = show_time.then(|| {
-        right -= time_w;
-        right
-    });
     let name_x = full.min.x + 8.0;
+    let cols_right = full.max.x - 8.0;
+    // 窄了就收列;各列从右往左排,名称列吃剩下的
+    let show = visible_columns(cols_right - name_x - 6.0, *col_w);
+    let mut right = cols_right;
+    let mut col_x: [Option<f32>; 3] = [None; 3];
+    for i in [2, 1, 0] {
+        if show[i] {
+            right -= col_w[i];
+            col_x[i] = Some(right);
+        }
+    }
+    let [time_x, size_x, kind_x] = col_x;
+    let [time_w, size_w, kind_w] = *col_w;
     let name_end = right - 6.0;
 
     // 列头:点一下按这一列排,再点换方向
@@ -949,8 +998,8 @@ fn list_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &P
     .into_iter()
     .flatten()
     .collect();
-    for (key, x0, x1) in cols {
-        let r = Rect::from_min_max(pos2(x0 - 4.0, head.min.y), pos2(x1, head.max.y));
+    for &(key, x0, x1) in &cols {
+        let r = Rect::from_min_max(pos2(x0 - 4.0, head.min.y), pos2(x1 - 4.0, head.max.y));
         let resp = ui.interact(r, ui.id().with(("files-col", key as u8)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.hovered() {
             ui.painter().rect_filled(r, 4.0, p.hover);
@@ -962,11 +1011,44 @@ fn list_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &P
         ui.painter().with_clip_rect(r).galley(pos2(x0, head.center().y - galley.size().y / 2.0), galley, color);
         if on {
             let a = Rect::from_center_size(pos2(x0 + tw + 8.0, head.center().y), vec2(10.0, 10.0));
-            icons::paint(ui.painter(), a, 9.0, if sort.1 { Icon::ChevronUp } else { Icon::ChevronDown }, p.text2);
+            icons::paint(&ui.painter().with_clip_rect(r), a, 9.0, if sort.1 { Icon::ChevronUp } else { Icon::ChevronDown }, p.text2);
         }
         if resp.clicked() {
             *sort = if on { (key, !sort.1) } else { (key, key.default_ascending()) };
         }
+    }
+
+    // 列与列之间的分隔线:拖动改右边那一列的宽(名称列跟着让),双击按内容自动调宽。
+    // 在列头之后注册,盖在列头的点击区上面
+    let mut drag_line = None;
+    for (i, x) in col_x.iter().enumerate() {
+        let Some(x) = *x else { continue };
+        let line_x = x - 4.0;
+        let hit = Rect::from_min_max(pos2(line_x - DIVIDER_HIT, head.min.y), pos2(line_x + DIVIDER_HIT, head.max.y));
+        let resp = ui.interact(hit, ui.id().with(("files-col-div", i)), Sense::click_and_drag());
+        let active = resp.hovered() || resp.dragged();
+        if active {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeColumn);
+        }
+        let color = if active { alpha(p.accent, 0.8) } else { alpha(p.border, 0.9) };
+        let (y0, y1) = if active { (head.min.y + 2.0, head.max.y - 2.0) } else { (head.min.y + 5.0, head.max.y - 5.0) };
+        ui.painter().vline(line_x, y0..=y1, egui::Stroke::new(if active { 2.0 } else { 1.0 }, color));
+        let col_right = x + col_w[i];
+        if resp.double_clicked() {
+            col_w[i] = fit_width(ui, i, &b.entries);
+        } else if resp.dragged() {
+            if let Some(px) = resp.interact_pointer_pos().map(|pos| pos.x) {
+                // 这一列变宽多少,最左一列就左移多少;名称列要留够 NAME_MIN
+                let slack = right - (name_x + 6.0 + NAME_MIN);
+                let max_w = (col_w[i] + slack).clamp(COL_MIN, COL_MAX);
+                col_w[i] = (col_right - (px + 4.0)).clamp(COL_MIN, max_w);
+            }
+            drag_line = Some(line_x);
+        }
+        resp.on_hover_text(t("拖动调整列宽,双击按内容自动调宽", "Drag to resize the column. Double-click to fit its contents"));
+    }
+    if let Some(x) = drag_line {
+        ui.painter().vline(x, head.max.y..=full.max.y, egui::Stroke::new(1.0, alpha(p.accent, 0.5)));
     }
     ui.painter().hline(head.x_range(), head.max.y - 0.5, egui::Stroke::new(1.0, alpha(p.border, 0.6)));
 
@@ -992,13 +1074,15 @@ fn list_view(ui: &mut Ui, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &P
                 icon_cache.paint(ui, icon, 16.0, IconKey::of(e), if e.is_dir { p.accent } else { p.text3 });
                 let name_clip = Rect::from_min_max(pos2(name_x + 18.0, row.min.y), pos2(name_end, row.max.y)).intersect(ui.clip_rect());
                 ui.painter().with_clip_rect(name_clip).text(pos2(name_x + 20.0, cy), Align2::LEFT_CENTER, &e.name, style::body(), p.text);
+                // 列可以拖得比内容窄:各列裁在自己的格子里,右边留 6 和下一列隔开
+                let cell = |x: f32, w: f32| Rect::from_min_max(pos2(x, row.min.y), pos2(x + w - 6.0, row.max.y)).intersect(ui.clip_rect());
                 if let Some(x) = time_x {
                     let s = e.modified.map(fmt_time).unwrap_or_default();
-                    ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, s, style::small(), p.text3);
+                    ui.painter().with_clip_rect(cell(x, time_w)).text(pos2(x, cy), Align2::LEFT_CENTER, s, style::small(), p.text3);
                 }
                 if let Some(x) = size_x {
                     let s = if e.is_dir { "—".to_string() } else { fmt_size(e.size) };
-                    ui.painter().text(pos2(x + size_w - 10.0, cy), Align2::RIGHT_CENTER, s, style::small(), p.text3);
+                    ui.painter().with_clip_rect(cell(x - 4.0, size_w)).text(pos2(x + size_w - 10.0, cy), Align2::RIGHT_CENTER, s, style::small(), p.text3);
                 }
                 if let Some(x) = kind_x {
                     let clip = Rect::from_min_max(pos2(x, row.min.y), pos2(x + kind_w, row.max.y)).intersect(ui.clip_rect());
@@ -1103,6 +1187,18 @@ mod tests {
         let (t, l) = column_widths(700.0, 220.0, 380.0);
         assert!((t + l + 2.0 * GAP + TERM_MIN - 700.0).abs() < 0.01);
         assert!(t < 220.0 && l < 380.0);
+    }
+
+    #[test]
+    fn narrow_list_drops_kind_then_time_then_size() {
+        let w = COL_DEFAULT;
+        let all: f32 = w.iter().sum();
+        assert_eq!(visible_columns(all + NAME_MIN, w), [true, true, true]);
+        assert_eq!(visible_columns(all + NAME_MIN - 1.0, w), [true, true, false]);
+        assert_eq!(visible_columns(w[1] + NAME_MIN + 1.0, w), [false, true, false]);
+        assert_eq!(visible_columns(NAME_MIN - 1.0, w), [false, false, false]);
+        // 把时间列拖宽了,窄窗格里先让出的是它右边的类型列
+        assert_eq!(visible_columns(300.0 + w[1] + w[2] + NAME_MIN, [300.0, w[1], w[2]]), [true, true, true]);
     }
 
     #[test]

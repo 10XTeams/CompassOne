@@ -701,4 +701,8 @@ fn files_shots() {
     h.state_mut().files.view = super::files::ViewMode::List;
     settle(&mut h, Duration::from_millis(500));
     save(&mut h, &dir, "files-hidden");
+    h.state_mut().files.list_w = 560.0;
+    h.state_mut().files.col_w = [70.0, 110.0, 90.0];
+    settle(&mut h, Duration::from_millis(500));
+    save(&mut h, &dir, "files-columns");
 }

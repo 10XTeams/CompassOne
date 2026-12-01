@@ -27,7 +27,7 @@
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot.
 - 📱 **Type from your phone** — scan the QR code, or open the address in any browser and enter the code; away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only, off by default.
 - 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons.
-- 📁 **Your folder, right beside the terminal** — in a single-pane tab, one click opens a folder tree and file list on the left that follows your `cd`; system file icons, icon / list view, sortable, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
+- 📁 **Your folder, right beside the terminal** — in a single-pane tab, one click opens a folder tree and file list on the left that follows your `cd`; system file icons, icon / list view, sortable with resizable columns, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
 
 The UI speaks English and 简体中文, following your system language or switchable in Settings. Full feature list: [docs/FEATURES.md](docs/FEATURES.md)
 
