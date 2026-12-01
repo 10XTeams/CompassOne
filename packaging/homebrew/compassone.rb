@@ -2,11 +2,11 @@ cask "compassone" do
   version "0.1.0"
   sha256 "0000000000000000000000000000000000000000000000000000000000000000"
 
-  url "https://github.com/10XTeams/VoiceGhostty/releases/download/v#{version}/CompassOne-v#{version}.zip",
-      verified: "github.com/10XTeams/VoiceGhostty/"
+  url "https://github.com/10XTeams/CompassOne/releases/download/v#{version}/CompassOne-v#{version}.zip",
+      verified: "github.com/10XTeams/CompassOne/"
   name "CompassOne"
   desc "Voice-first terminal for Claude Code"
-  homepage "https://github.com/10XTeams/VoiceGhostty"
+  homepage "https://github.com/10XTeams/CompassOne"
 
   livecheck do
     url :url
@@ -34,7 +34,7 @@ cask "compassone" do
 
     This cask cleared the quarantine flag for you after install, which is what lets the app open at
     all. If you would rather Gatekeeper stayed in charge, uninstall and build from source instead:
-      https://github.com/10XTeams/VoiceGhostty#option-c--build-from-source
+      https://github.com/10XTeams/CompassOne#option-c--build-from-source
 
     On first launch macOS will ask for Microphone access. For offline speech recognition, put a
     whisper.cpp model (ggml-*.bin) into ~/.config/compassone/models/ — see the README.

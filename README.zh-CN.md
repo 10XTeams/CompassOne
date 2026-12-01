@@ -6,9 +6,9 @@
 
 **为 Claude Code 打造的语音优先终端 —— 按住空格说话,话就落在命令行上。**
 
-[![Build & Release](https://github.com/10XTeams/VoiceGhostty/actions/workflows/release.yml/badge.svg)](https://github.com/10XTeams/VoiceGhostty/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/10XTeams/VoiceGhostty?sort=semver)](https://github.com/10XTeams/VoiceGhostty/releases)
-[![Stars](https://img.shields.io/github/stars/10XTeams/VoiceGhostty?style=social)](https://github.com/10XTeams/VoiceGhostty/stargazers)
+[![Build & Release](https://github.com/10XTeams/CompassOne/actions/workflows/release.yml/badge.svg)](https://github.com/10XTeams/CompassOne/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/10XTeams/CompassOne?sort=semver)](https://github.com/10XTeams/CompassOne/releases)
+[![Stars](https://img.shields.io/github/stars/10XTeams/CompassOne?style=social)](https://github.com/10XTeams/CompassOne/stargazers)
 ![Platform](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
@@ -37,13 +37,13 @@
 brew install --cask 10xteams/tap/compassone
 ```
 
-或从 [Releases](https://github.com/10XTeams/VoiceGhostty/releases) 下载,移到 `/Applications` 后执行 `xattr -cr /Applications/CompassOne.app`(未经 Apple 公证)。
+或从 [Releases](https://github.com/10XTeams/CompassOne/releases) 下载,移到 `/Applications` 后执行 `xattr -cr /Applications/CompassOne.app`(未经 Apple 公证)。
 首次启动会提示下载语音模型,点一下即可。
 
 从源码构建(需要 Rust 和 cmake):
 
 ```bash
-git clone https://github.com/10XTeams/VoiceGhostty.git && cd VoiceGhostty
+git clone https://github.com/10XTeams/CompassOne.git && cd CompassOne
 ./make-app.sh                                       # macOS
 cargo run --release -p vg-app --features whisper    # Linux / Windows
 ```

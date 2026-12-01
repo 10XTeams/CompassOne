@@ -6,9 +6,9 @@
 
 **A voice-first terminal for Claude Code — hold space, talk, and your words land at the command line.**
 
-[![Build & Release](https://github.com/10XTeams/VoiceGhostty/actions/workflows/release.yml/badge.svg)](https://github.com/10XTeams/VoiceGhostty/actions/workflows/release.yml)
-[![Latest release](https://img.shields.io/github/v/release/10XTeams/VoiceGhostty?sort=semver)](https://github.com/10XTeams/VoiceGhostty/releases)
-[![Stars](https://img.shields.io/github/stars/10XTeams/VoiceGhostty?style=social)](https://github.com/10XTeams/VoiceGhostty/stargazers)
+[![Build & Release](https://github.com/10XTeams/CompassOne/actions/workflows/release.yml/badge.svg)](https://github.com/10XTeams/CompassOne/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/10XTeams/CompassOne?sort=semver)](https://github.com/10XTeams/CompassOne/releases)
+[![Stars](https://img.shields.io/github/stars/10XTeams/CompassOne?style=social)](https://github.com/10XTeams/CompassOne/stargazers)
 ![Platform](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
@@ -37,13 +37,13 @@ The UI speaks English and 简体中文, following your system language or switch
 brew install --cask 10xteams/tap/compassone
 ```
 
-Or download from [Releases](https://github.com/10XTeams/VoiceGhostty/releases), move it to `/Applications`, and run `xattr -cr /Applications/CompassOne.app` (the build isn't notarized).
+Or download from [Releases](https://github.com/10XTeams/CompassOne/releases), move it to `/Applications`, and run `xattr -cr /Applications/CompassOne.app` (the build isn't notarized).
 On first launch you'll be offered a one-click speech-model download.
 
 Build from source (needs Rust and cmake):
 
 ```bash
-git clone https://github.com/10XTeams/VoiceGhostty.git && cd VoiceGhostty
+git clone https://github.com/10XTeams/CompassOne.git && cd CompassOne
 ./make-app.sh                                       # macOS
 cargo run --release -p vg-app --features whisper    # Linux / Windows
 ```

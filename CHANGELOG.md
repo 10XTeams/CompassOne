@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.4.1] — 2026-11-30
+
+### 变更
+- 代码仓库迁到 https://github.com/10XTeams/CompassOne;README、Homebrew cask 和 CHANGELOG 里的链接都改指新仓库。
+
 ## [2.4.0] — 2026-11-30
 
 ### 新增
@@ -179,19 +184,20 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/VoiceGhostty/compare/v2.4.0...HEAD
-[2.4.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.4.0
-[2.3.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.3.0
-[2.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.2.0
-[2.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.1.0
-[2.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v2.0.0
-[1.8.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.8.0
-[1.7.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.7.0
-[1.6.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.6.0
-[1.5.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.5.0
-[1.4.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.4.0
-[1.3.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.3.0
-[1.2.1]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.1
-[1.2.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.2.0
-[1.1.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.1.0
-[1.0.0]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v1.0.0
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.4.1...HEAD
+[2.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.1
+[2.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.0
+[2.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.3.0
+[2.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.2.0
+[2.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.1.0
+[2.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.0.0
+[1.8.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.8.0
+[1.7.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.7.0
+[1.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.6.0
+[1.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.5.0
+[1.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.4.0
+[1.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.3.0
+[1.2.1]: https://github.com/10XTeams/CompassOne/releases/tag/v1.2.1
+[1.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.2.0
+[1.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.1.0
+[1.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v1.0.0

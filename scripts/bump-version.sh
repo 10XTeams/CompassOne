@@ -80,7 +80,7 @@ awk -v new="$NEW" -v today="$TODAY" -v cur="$CURRENT" '
     /^\[未发布\]: / {
         sub(/compare\/v.*\.\.\.HEAD/, "compare/v" new "...HEAD")
         print
-        print "[" new "]: https://github.com/10XTeams/VoiceGhostty/releases/tag/v" new
+        print "[" new "]: https://github.com/10XTeams/CompassOne/releases/tag/v" new
         next
     }
     { print }
