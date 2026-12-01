@@ -45,6 +45,8 @@ pub enum Icon {
     Grid,
     /// 列表视图:一行一条
     List,
+    /// 预览视图:上面一大格,下面一排小格
+    Gallery,
     /// 显示隐藏文件:一只眼睛
     Eye,
     /// 不显示隐藏文件:眼睛上一道斜杠
@@ -170,6 +172,12 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
             pen.rect(8.9, 2.5, 4.6, 4.6, 1.0);
             pen.rect(2.5, 8.9, 4.6, 4.6, 1.0);
             pen.rect(8.9, 8.9, 4.6, 4.6, 1.0);
+        }
+        Icon::Gallery => {
+            pen.rect(2.0, 2.0, 12.0, 8.2, 1.2);
+            for x in [2.0, 6.4, 10.8] {
+                pen.rect(x, 11.6, 3.2, 2.6, 0.6);
+            }
         }
         Icon::List => {
             for y in [4.0, 8.0, 12.0] {

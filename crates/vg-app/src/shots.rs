@@ -706,3 +706,54 @@ fn files_shots() {
     settle(&mut h, Duration::from_millis(500));
     save(&mut h, &dir, "files-columns");
 }
+
+/// 预览视图:图片、文本、其他文件混在一个文件夹里。图片用 sips 从 App 图标转出来(只在 macOS 上跑)
+#[test]
+#[ignore]
+fn files_gallery_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let demo = tmp.path().canonicalize().unwrap();
+    let icon = repo.join("packaging/macos/AppIcon.png");
+    std::fs::copy(&icon, demo.join("a-icon.png")).unwrap();
+    for (name, fmt, args) in [("b-wide.jpg", "jpeg", vec!["-z", "300", "900"]), ("c-small.gif", "gif", vec!["-Z", "64"]), ("d-tall.png", "png", vec!["-z", "900", "300"])] {
+        let ok = std::process::Command::new("sips")
+            .args(["-s", "format", fmt])
+            .args(&args)
+            .arg(&icon)
+            .arg("--out")
+            .arg(demo.join(name))
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(ok, "sips {name}");
+    }
+    std::fs::copy(repo.join("README.zh-CN.md"), demo.join("e-readme.md")).unwrap();
+    std::fs::write(demo.join("f-notes.txt"), "购物清单\n- 牛奶\n- 面包\n\nTODO: 给预览视图截图\n".repeat(6)).unwrap();
+    std::fs::write(demo.join("g-data.bin"), [0u8, 1, 2, 3]).unwrap();
+    std::fs::create_dir(demo.join("h-folder")).unwrap();
+
+    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app.settings.show_sidebar = false;
+        app
+    });
+    settle(&mut h, Duration::from_secs(2));
+    h.state().active_session().unwrap().write(format!("cd '{}' && clear && ls\r", demo.display()).into_bytes());
+    settle(&mut h, Duration::from_secs(1));
+    h.state_mut().toggle_files();
+    h.state_mut().files.view = super::files::ViewMode::Gallery;
+    settle(&mut h, Duration::from_secs(2));
+    save(&mut h, &dir, "files-gallery-image");
+    let pane = h.state().files_pane().unwrap();
+    for (name, shot) in [("e-readme.md", "files-gallery-text"), ("b-wide.jpg", "files-gallery-wide"), ("c-small.gif", "files-gallery-small"), ("g-data.bin", "files-gallery-other")] {
+        h.state_mut().files.browsers.get_mut(&pane).unwrap().set_picked(demo.join(name));
+        settle(&mut h, Duration::from_secs(1));
+        save(&mut h, &dir, shot);
+    }
+}

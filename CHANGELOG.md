@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.5.0] — 2026-12-01
+
+### 新增
+- 文件预览新增「预览」视图:上面大图看选中项,下面一排缩略图;可预览 jpg、png、gif(第一帧)、txt、md,其余显示系统图标。预览视图的中栏宽度单独记忆。
+
 ## [2.4.2] — 2026-12-01
 
 ### 移除
@@ -189,7 +194,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.4.2...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.5.0...HEAD
+[2.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.5.0
 [2.4.2]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.2
 [2.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.1
 [2.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.0

@@ -1,6 +1,7 @@
 //! 文件预览:当前标签页只有一个窗格时,可以在终端左边展开「目录树 | 文件列表」两栏,终端挪到最右。
 //! 三栏之间的分隔线可以拖。开着它的标签页不能再分屏,也不能把别的窗格移进来;关掉之后一切照旧。
 //! 目录树跟着终端的工作目录走:cd 到哪,树就展开到哪(其余文件夹收起)。
+//! 中栏有三种视图:列表、图标、预览(大图 + 缩略图条,见 files_gallery.rs)。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -18,11 +19,16 @@ use crate::kit;
 use crate::style::{self, alpha, palette, Palette};
 use crate::workspace::PaneId;
 
+#[path = "files_gallery.rs"]
+mod gallery;
+
 /// 三栏之间的缝(露出底下的分隔线颜色),以及分隔线两侧的拖动判定区
 const GAP: f32 = 1.0;
 const DIVIDER_HIT: f32 = 4.0;
 const TREE_MIN: f32 = 120.0;
 const LIST_MIN: f32 = 180.0;
+/// 预览视图中栏的默认宽(要放得下一张像样的大图)
+const GALLERY_DEFAULT: f32 = 640.0;
 /// 终端至少留这么宽;窗口太窄时左边两栏按比例让出来
 const TERM_MIN: f32 = 240.0;
 const ROW_H: f32 = 22.0;
@@ -43,6 +49,8 @@ pub(crate) enum ViewMode {
     #[default]
     List,
     Icons,
+    /// 上面大图预览选中项,下面一排缩略图
+    Gallery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -370,6 +378,11 @@ impl FileBrowser {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_picked(&mut self, path: PathBuf) {
+        self.picked = Some(path);
+    }
+
+    #[cfg(test)]
     pub(crate) fn entries(&self) -> &[Entry] {
         &self.entries
     }
@@ -384,9 +397,19 @@ pub(crate) struct Files {
     pub(crate) ascending: bool,
     pub(crate) tree_w: f32,
     pub(crate) list_w: f32,
+    /// 预览视图时中栏的宽(和列表 / 图标视图分开记,切回去宽度不变)
+    pub(crate) gallery_w: f32,
     /// 列表视图里修改时间、大小、类型三列的宽(名称列吃剩下的)
     pub(crate) col_w: [f32; 3],
     icons: IconCache,
+    previews: gallery::Previews,
+}
+
+impl Files {
+    /// 中栏宽:预览视图和其余视图各记各的
+    fn mid_w_mut(&mut self, gallery: bool) -> &mut f32 {
+        if gallery { &mut self.gallery_w } else { &mut self.list_w }
+    }
 }
 
 impl Default for Files {
@@ -398,8 +421,10 @@ impl Default for Files {
             ascending: true,
             tree_w: 220.0,
             list_w: 380.0,
+            gallery_w: GALLERY_DEFAULT,
             col_w: COL_DEFAULT,
             icons: IconCache::default(),
+            previews: gallery::Previews::default(),
         }
     }
 }
@@ -458,7 +483,9 @@ impl IconCache {
 #[cfg(target_os = "macos")]
 mod system_icon {
     use objc2::AllocAnyThread;
-    use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSImageNameFolder, NSWorkspace};
+    use std::path::Path;
+
+    use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSImageInterpolation, NSImageNameFolder, NSWorkspace};
     use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
     use super::IconKey;
@@ -477,14 +504,35 @@ mod system_icon {
             IconKey::Ext(e) if e.is_empty() => ws.iconForFileType(&NSString::from_str("public.data")),
             IconKey::Ext(e) => ws.iconForFileType(&NSString::from_str(e)),
         };
-        let n = px as isize;
+        rasterize(&image, px, px)
+    }
+
+    /// 解码一张图片(png / jpg / gif 第一帧……,NSImage 认得的都行),最长边缩到 `max_px` 以内(不放大)。
+    /// 返回位图和图片本来的尺寸(点)。在后台线程调用,自带 autorelease pool
+    pub(crate) fn decode_image(path: &Path, max_px: u32) -> Option<(egui::ColorImage, egui::Vec2)> {
+        objc2::rc::autoreleasepool(|_| {
+            let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()))?;
+            let size = image.size();
+            if !(size.width >= 1.0 && size.height >= 1.0) {
+                return None;
+            }
+            let k = (max_px as f64 / size.width.max(size.height)).min(1.0);
+            let (w, h) = (((size.width * k).round() as usize).max(1), ((size.height * k).round() as usize).max(1));
+            let bitmap = rasterize(&image, w, h)?;
+            Some((bitmap, egui::vec2(size.width as f32, size.height as f32)))
+        })
+    }
+
+    /// 把 NSImage 画进一张 w×h 的 RGBA 位图
+    fn rasterize(image: &NSImage, w: usize, h: usize) -> Option<egui::ColorImage> {
+        let (px, n, nh) = (w, w as isize, h as isize);
         // SAFETY: planes 传空指针,由 AppKit 自己分配位图内存;参数是标准的 8 位 RGBA
         let rep = unsafe {
             NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
                 NSBitmapImageRep::alloc(),
                 std::ptr::null_mut(),
                 n,
-                n,
+                nh,
                 8,
                 4,
                 true,
@@ -497,7 +545,8 @@ mod system_icon {
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;
         NSGraphicsContext::saveGraphicsState_class();
         NSGraphicsContext::setCurrentContext(Some(&ctx));
-        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(px as f64, px as f64));
+        ctx.setImageInterpolation(NSImageInterpolation::High);
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(w as f64, h as f64));
         image.drawInRect_fromRect_operation_fraction(rect, NSRect::ZERO, NSCompositingOperation::SourceOver, 1.0);
         ctx.flushGraphics();
         NSGraphicsContext::restoreGraphicsState_class();
@@ -507,20 +556,25 @@ mod system_icon {
             return None;
         }
         let stride = rep.bytesPerRow() as usize;
-        let mut rgba = Vec::with_capacity(px * px * 4);
-        for y in 0..px {
-            // SAFETY: 位图有 px 行、每行 stride 字节(≥ px*4),由上面的 rep 持有,此刻仍然有效
+        let mut rgba = Vec::with_capacity(px * h * 4);
+        for y in 0..h {
+            // SAFETY: 位图有 h 行、每行 stride 字节(≥ px*4),由上面的 rep 持有,此刻仍然有效
             let row = unsafe { std::slice::from_raw_parts(data.add(y * stride), px * 4) };
             rgba.extend_from_slice(row);
         }
         // NSBitmapImageRep 默认是预乘 alpha
-        Some(egui::ColorImage::from_rgba_premultiplied([px, px], &rgba))
+        Some(egui::ColorImage::from_rgba_premultiplied([px, h], &rgba))
     }
 }
 
 #[cfg(not(target_os = "macos"))]
 mod system_icon {
     pub(super) fn render(_key: &super::IconKey, _px: usize) -> Option<egui::ColorImage> {
+        None
+    }
+
+    /// 其他平台暂不解码图片,预览里显示图标
+    pub(crate) fn decode_image(_path: &std::path::Path, _max_px: u32) -> Option<(egui::ColorImage, egui::Vec2)> {
         None
     }
 }
@@ -616,7 +670,9 @@ impl CompassOneApp {
     pub(crate) fn files_layout(&mut self, ui: &mut Ui, area: Rect, pane: PaneId) -> Rect {
         let p = palette(ui.ctx());
         let cwd = self.ws.panes.get(&pane).and_then(|s| s.session.shared.cwd());
-        let (tree_w, list_w) = column_widths(area.width(), self.files.tree_w, self.files.list_w);
+        let gallery = self.files.view == ViewMode::Gallery;
+        let mid_w = if gallery { self.files.gallery_w } else { self.files.list_w };
+        let (tree_w, list_w) = column_widths(area.width(), self.files.tree_w, mid_w);
         let tree_rect = Rect::from_min_size(area.min, vec2(tree_w, area.height()));
         let list_rect = Rect::from_min_size(pos2(tree_rect.max.x + GAP, area.min.y), vec2(list_w, area.height()));
         let term_rect = Rect::from_min_max(pos2(list_rect.max.x + GAP, area.min.y), area.max);
@@ -631,7 +687,7 @@ impl CompassOneApp {
             b.refresh(false);
             b.sort(sort, ascending);
             tree_panel(ui, tree_rect, b, &mut files.icons, &p, pane);
-            list_panel(ui, list_rect, b, &mut files.icons, &p, pane, &mut opts, &mut actions);
+            list_panel(ui, list_rect, b, &mut files.icons, &mut files.previews, &p, pane, &mut opts, &mut actions);
         }
         self.files.view = opts.view;
         self.files.col_w = opts.col_w;
@@ -647,10 +703,10 @@ impl CompassOneApp {
         let room = area.width() - TERM_MIN - 2.0 * GAP;
         if let Some(x) = divider(ui, tree_div, ("files-div-tree", pane), &p) {
             self.files.tree_w = (x - area.min.x).clamp(TREE_MIN, (room - list_w).max(TREE_MIN));
-            self.files.list_w = list_w;
+            *self.files.mid_w_mut(gallery) = list_w;
         }
         if let Some(x) = divider(ui, list_div, ("files-div-list", pane), &p) {
-            self.files.list_w = (x - list_rect.min.x).clamp(LIST_MIN, (room - tree_w).max(LIST_MIN));
+            *self.files.mid_w_mut(gallery) = (x - list_rect.min.x).clamp(LIST_MIN, (room - tree_w).max(LIST_MIN));
             self.files.tree_w = tree_w;
         }
 
@@ -761,6 +817,7 @@ fn list_panel(
     rect: Rect,
     b: &mut FileBrowser,
     icon_cache: &mut IconCache,
+    previews: &mut gallery::Previews,
     p: &Palette,
     pane: PaneId,
     opts: &mut ListOptions,
@@ -791,13 +848,18 @@ fn list_panel(
     if ui.put(close_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::Close, false, 24.0, 11.0)).on_hover_text(t("关闭文件预览", "Close file preview")).clicked() {
         actions.push(FileAction::Close);
     }
-    let grid_rect = btn(close_rect.min.x - 18.0);
+    let gallery_rect = btn(close_rect.min.x - 18.0);
+    let grid_rect = btn(gallery_rect.min.x - 13.0);
     let list_rect = btn(grid_rect.min.x - 13.0);
     if ui.put(list_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::List, *view == ViewMode::List, 24.0, 13.0)).on_hover_text(t("列表", "List")).clicked() {
         *view = ViewMode::List;
     }
     if ui.put(grid_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::Grid, *view == ViewMode::Icons, 24.0, 13.0)).on_hover_text(t("图标", "Icons")).clicked() {
         *view = ViewMode::Icons;
+    }
+    let gallery_tip = t("预览\n上面看大图,下面一排缩略图;可预览 jpg、png、gif、txt、md", "Preview\nLarge preview on top, thumbnails below. Previews jpg, png, gif, txt and md");
+    if ui.put(gallery_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::Gallery, *view == ViewMode::Gallery, 24.0, 13.0)).on_hover_text(gallery_tip).clicked() {
+        *view = ViewMode::Gallery;
     }
     let refresh_rect = btn(list_rect.min.x - 16.0);
     if ui.put(refresh_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::Refresh, false, 24.0, 12.0)).on_hover_text(t("刷新", "Refresh")).clicked() {
@@ -836,6 +898,7 @@ fn list_panel(
     match *view {
         ViewMode::List => list_view(&mut body_ui, b, icon_cache, p, pane, sort, col_w, actions),
         ViewMode::Icons => icon_view(&mut body_ui, b, icon_cache, p, pane, actions),
+        ViewMode::Gallery => gallery::gallery_view(&mut body_ui, b, icon_cache, previews, p, pane, actions),
     }
 }
 
