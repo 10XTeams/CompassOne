@@ -4,7 +4,7 @@ build/
 
 # Local Claude Code skill library (personal, not part of the project)
 .claude/
-# Raw screen recordings used to produce docs/demo.gif
+# Raw screen recordings
 *.mov
 
 # Playwright MCP session artifacts (console logs / page snapshots)

@@ -14,8 +14,6 @@
 
 [**中文文档 →**](README.zh-CN.md)
 
-![CompassOne demo](docs/demo.gif)
-
 </div>
 
 ## Highlights

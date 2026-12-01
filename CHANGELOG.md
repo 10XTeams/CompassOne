@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.4.2] — 2026-12-01
+
+### 移除
+- 删掉 README 里已过时的产品演示动图(docs/demo.gif)。
+
 ## [2.4.1] — 2026-11-30
 
 ### 变更
@@ -184,7 +189,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.4.1...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.4.2...HEAD
+[2.4.2]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.2
 [2.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.1
 [2.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.0
 [2.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.3.0

@@ -14,8 +14,6 @@
 
 [**English →**](README.md)
 
-![CompassOne 演示](docs/demo.gif)
-
 </div>
 
 ## 亮点
