@@ -733,11 +733,22 @@ impl CompassOneApp {
 
     /// Live caption: during recording / recognition, show what's been heard so far, right after the capsule
     fn live_caption(&mut self, ui: &mut Ui, p: &Palette) {
-        if !(self.pipeline.is_recording() || self.pipeline.is_busy()) {
+        // Screenshot tests preview a voice state without a real recording
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut recording = self.pipeline.is_recording();
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut busy = self.pipeline.is_busy();
+        #[cfg(test)]
+        match &self.preview_voice {
+            Some(VoiceUi::Recording { .. }) => recording = true,
+            Some(VoiceUi::Working(_)) => busy = true,
+            _ => {}
+        }
+        if !(recording || busy) {
             return;
         }
         let Some(text) = self.caption.as_deref().filter(|t| !t.is_empty()) else { return };
-        let color = if self.pipeline.is_recording() { p.text2 } else { p.text3 };
+        let color = if recording { p.text2 } else { p.text3 };
         let resp = ui.add(
             egui::Label::new(RichText::new(text).italics().color(color))
                 .truncate()

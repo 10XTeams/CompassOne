@@ -16,6 +16,8 @@
 
 </div>
 
+<p align="center"><img src="docs/demo.gif" width="860" alt="CompassOne demo: push-to-talk dictation, AI mode, status lights, usage insights, file panel" /></p>
+
 ## Highlights
 
 - 🎙 **Hold Space to talk** — offline whisper recognition with live captions; text lands at the cursor. **Never auto-presses Enter** — you decide what runs.

@@ -9,6 +9,7 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
 use super::{CompassOneApp, VoiceUi};
+use crate::pipeline::VoiceMode;
 
 const SIZE: [f32; 2] = [1120.0, 700.0];
 
@@ -753,4 +754,346 @@ fn files_gallery_shots() {
         settle(&mut h, Duration::from_secs(1));
         save(&mut h, &dir, shot);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// README demo GIF: renders frames of a scripted walkthrough (English UI) at a fixed frame rate.
+//   VG_SHOTS=/tmp/demo cargo test -p vg-app --features whisper demo_frames -- --ignored --nocapture
+//   then scripts/make-demo-gif.sh /tmp/demo
+// Everything runs in a throwaway HOME: a clean prompt, demo repos and fake agent screens, no real paths or settings.
+// The storyboard lives in docs/demo-script.md.
+
+/// Seconds of UI time per output frame (12.5 fps)
+const DEMO_DT: f32 = 0.08;
+
+struct Reel {
+    dir: PathBuf,
+    frame: usize,
+    captions: Vec<(f32, f32, String)>,
+    open: Option<(f32, String)>,
+    levels: std::collections::VecDeque<f32>,
+}
+
+impl Reel {
+    fn t(&self) -> f32 {
+        self.frame as f32 * DEMO_DT
+    }
+
+    /// One output frame: give the shells a moment, advance UI time by exactly DEMO_DT, save
+    fn shot(&mut self, h: &mut Harness<'_, CompassOneApp>) {
+        std::thread::sleep(Duration::from_millis(30));
+        h.step();
+        h.step();
+        let img = h.render().expect("wgpu render");
+        img.save(self.dir.join(format!("f{:04}.png", self.frame))).unwrap();
+        self.frame += 1;
+    }
+
+    fn hold(&mut self, h: &mut Harness<'_, CompassOneApp>, secs: f32) {
+        for _ in 0..(secs / DEMO_DT).round() as usize {
+            self.shot(h);
+        }
+    }
+
+    /// Start a caption card (ends the previous one)
+    fn caption(&mut self, text: &str) {
+        self.end_caption();
+        self.open = Some((self.t(), text.into()));
+    }
+
+    fn end_caption(&mut self) {
+        if let Some((start, text)) = self.open.take() {
+            self.captions.push((start, self.t(), text));
+        }
+    }
+
+    /// Hold the talk key: animated level meter + a live caption that grows word by word
+    fn speak(&mut self, h: &mut Harness<'_, CompassOneApp>, words: &[&str], secs: f32) {
+        let frames = (secs / DEMO_DT).round() as usize;
+        let lead = 6; // a beat before the first word is heard
+        for i in 0..frames {
+            let k = self.frame as f32;
+            let loud = 0.03 + 0.09 * ((k * 0.7).sin() * (k * 0.23).cos()).abs() + 0.02 * (k * 1.9).sin().abs();
+            self.levels.push_back(if i < 2 { 0.01 } else { loud });
+            while self.levels.len() > super::chrome::WAVE_BARS {
+                self.levels.pop_front();
+            }
+            let mut levels: Vec<f32> = self.levels.iter().copied().collect();
+            while levels.len() < super::chrome::WAVE_BARS {
+                levels.insert(0, 0.01);
+            }
+            let heard = if i < lead { 0 } else { 1 + (i - lead) * words.len() / (frames - lead).max(1) };
+            let app = h.state_mut();
+            app.preview_voice = Some(VoiceUi::Recording { secs: i as f32 * DEMO_DT, levels });
+            app.caption = (heard > 0).then(|| words[..heard.min(words.len())].join(" "));
+            self.shot(h);
+        }
+        self.levels.clear();
+    }
+
+    fn write_captions(&mut self) {
+        self.end_caption();
+        let mut out = format!("total {:.2}\n", self.t());
+        for (a, b, text) in &self.captions {
+            out += &format!("{a:.2}\t{b:.2}\t{text}\n");
+        }
+        std::fs::write(self.dir.join("captions.tsv"), out).unwrap();
+    }
+}
+
+fn idle_voice() -> VoiceUi {
+    VoiceUi::Idle("large-v3-turbo".into())
+}
+
+/// Fake agent screens shown in the four status-light panes
+const DEMO_SCREENS: [(&str, &str); 4] = [
+    (
+        "api-server",
+        "\x1b[38;5;245m>\x1b[0m add rate limiting to the /login route\n\n\
+         \x1b[38;5;114m●\x1b[0m Read(src/routes/auth.rs)\n\
+         \x1b[38;5;114m●\x1b[0m Update(src/middleware/rate_limit.rs)\n\
+         \x1b[38;5;245m  └ Added 42 lines\x1b[0m\n\
+         \x1b[38;5;114m●\x1b[0m Bash(cargo test)\n\
+         \x1b[38;5;245m  └ Running 128 tests...\x1b[0m\n\n\
+         \x1b[38;5;209m* Testing... (38s · esc to interrupt)\x1b[0m\n",
+    ),
+    (
+        "web-app",
+        "\x1b[38;5;245m>\x1b[0m upgrade react to 19 and fix the build\n\n\
+         \x1b[38;5;114m●\x1b[0m Bash(npm install react@19 react-dom@19)\n\n\
+         \x1b[38;5;215m┌──────────────────────────────────┐\x1b[0m\n\
+         \x1b[38;5;215m│\x1b[0m \x1b[1mDo you want to proceed?\x1b[0m          \x1b[38;5;215m│\x1b[0m\n\
+         \x1b[38;5;215m│\x1b[0m \x1b[38;5;75m> 1. Yes\x1b[0m                         \x1b[38;5;215m│\x1b[0m\n\
+         \x1b[38;5;215m│\x1b[0m   2. No, tell it what to change  \x1b[38;5;215m│\x1b[0m\n\
+         \x1b[38;5;215m└──────────────────────────────────┘\x1b[0m\n",
+    ),
+    (
+        "docs",
+        "\x1b[38;5;245m>\x1b[0m rewrite the quickstart for v2\n\n\
+         \x1b[38;5;114m●\x1b[0m Update(docs/quickstart.md)\n\
+         \x1b[38;5;245m  └ +86 -41\x1b[0m\n\
+         \x1b[38;5;114m●\x1b[0m Done. The quickstart now covers brew\n  install, first launch and the model download.\n",
+    ),
+    (
+        "infra",
+        "\x1b[38;5;245m>\x1b[0m has staging drifted from main?\n\n\
+         \x1b[38;5;114m●\x1b[0m Bash(terraform plan -no-color)\n\
+         \x1b[38;5;245m  └ No changes. Infrastructure matches.\x1b[0m\n\
+         \x1b[38;5;114m●\x1b[0m Staging matches main, nothing to apply.\n",
+    ),
+];
+
+fn sh(dir: &Path, args: &[&str]) {
+    let ok = std::process::Command::new(args[0])
+        .args(&args[1..])
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "Demo")
+        .env("GIT_AUTHOR_EMAIL", "demo@example.com")
+        .env("GIT_COMMITTER_NAME", "Demo")
+        .env("GIT_COMMITTER_EMAIL", "demo@example.com")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    assert!(ok, "{args:?}");
+}
+
+/// A throwaway HOME: clean zsh prompt with the git branch, a small demo repo, project folders and a fake `agent` command
+fn demo_home(root: &Path, icon: &Path) -> PathBuf {
+    let home = root.join("home");
+    let _ = std::fs::remove_dir_all(&home);
+    let code = home.join("code");
+    std::fs::create_dir_all(home.join(".demo/bin")).unwrap();
+    std::fs::create_dir_all(home.join(".demo/screens")).unwrap();
+    std::fs::write(
+        home.join(".zshrc"),
+        "export PATH=\"$HOME/.demo/bin:$PATH\" CLICOLOR=1\nsetopt prompt_subst\n\
+         PROMPT='%F{75}%1~%f%F{242}$(b=$(git branch --show-current 2>/dev/null); [ -n \"$b\" ] && echo \" ($b)\")%f %F{114}❯%f '\n",
+    )
+    .unwrap();
+    let agent = home.join(".demo/bin/agent");
+    std::fs::write(&agent, "#!/bin/sh\nclear\ncat \"$HOME/.demo/screens/$1.txt\"\nexec sleep 100000\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (name, screen) in DEMO_SCREENS {
+        std::fs::create_dir_all(code.join(name)).unwrap();
+        std::fs::write(home.join(".demo/screens").join(format!("{name}.txt")), screen).unwrap();
+    }
+
+    let repo = code.join("compassone");
+    for d in ["src", "docs", "assets"] {
+        std::fs::create_dir_all(repo.join(d)).unwrap();
+    }
+    std::fs::write(repo.join("Cargo.toml"), "[package]\nname = \"compassone-demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(repo.join("README.md"), "# Demo\n\nA small project for the CompassOne demo.\n").unwrap();
+    std::fs::write(repo.join("src/main.rs"), "fn main() {\n    println!(\"hello\");\n}\n").unwrap();
+    std::fs::write(repo.join("src/voice.rs"), "pub fn caption() {}\n").unwrap();
+    std::fs::write(repo.join("docs/quickstart.md"), "# Quickstart\n").unwrap();
+    std::fs::copy(icon, repo.join("logo.png")).unwrap();
+    std::fs::write(repo.join("assets/.keep"), "").unwrap();
+    sh(&repo, &["git", "init", "-q", "-b", "main"]);
+    sh(&repo, &["git", "add", "."]);
+    sh(&repo, &["git", "commit", "-q", "-m", "Initial commit"]);
+    std::fs::write(repo.join("src/voice.rs"), "pub fn caption() {}\npub fn live_caption() {}\n").unwrap();
+    sh(&repo, &["git", "commit", "-qam", "Add live captions"]);
+    std::fs::write(repo.join("src/voice.rs"), "pub fn caption() {}\npub fn live_caption() { /* wip */ }\n").unwrap();
+    std::fs::write(repo.join("src/main.rs"), "fn main() {\n    println!(\"hello, voice\");\n}\n").unwrap();
+    home
+}
+
+fn run_in(h: &Harness<'_, CompassOneApp>, pane: crate::workspace::PaneId, cmd: &str) {
+    h.state().ws.panes[&pane].session.write(format!("{cmd}\r").into_bytes());
+}
+
+#[test]
+#[ignore]
+fn demo_frames() {
+    use crate::split::Axis;
+    use vg_core::SessionStatus;
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    let frames = dir.join("frames");
+    let _ = std::fs::remove_dir_all(&frames);
+    std::fs::create_dir_all(&frames).unwrap();
+    let icon = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packaging/macos/AppIcon.png");
+    let home = demo_home(&dir, &icon);
+    std::env::set_var("HOME", &home);
+    std::env::set_var("SHELL", "/bin/zsh");
+    vg_core::i18n::set_thread_lang(Some(vg_core::i18n::Lang::En));
+
+    let mut h = Harness::builder()
+        .with_size(SIZE)
+        .with_pixels_per_point(2.0)
+        .with_step_dt(DEMO_DT / 2.0)
+        .wgpu()
+        .build_eframe(|cc| {
+            let mut app = CompassOneApp::new(cc);
+            app.settings.save_history = false;
+            app.settings.done_sound = false;
+            app.settings.notify_in_background = false;
+            app.settings.show_sidebar = false;
+            app.show_model_dialog = false;
+            app.preview_voice = Some(idle_voice());
+            app.font_size = 15.0;
+            app
+        });
+    let repo = home.join("code/compassone");
+    let first = h.state().ws.active_pane_id().unwrap();
+    settle(&mut h, Duration::from_secs(2));
+    run_in(&h, first, &format!("cd {} && clear && git status -sb", repo.display()));
+    settle(&mut h, Duration::from_secs(2));
+
+    let mut reel = Reel { dir: frames.clone(), frame: 0, captions: vec![], open: None, levels: Default::default() };
+
+    // 1. Dictation: hold Space, talk, text lands at the cursor and is not run
+    reel.caption("Hold Space and talk · offline Whisper with live captions");
+    reel.hold(&mut h, 0.8);
+    reel.speak(&mut h, &["git", "checkout", "-b", "voice-captions"], 2.6);
+    h.state_mut().preview_voice = Some(VoiceUi::Working("Transcribing…".into()));
+    reel.hold(&mut h, 0.5);
+    {
+        let app = h.state_mut();
+        app.preview_voice = Some(idle_voice());
+        app.caption = None;
+        app.active_session().unwrap().type_text("git checkout -b voice-captions");
+        app.set_status("Inserted: git checkout -b voice-captions", false);
+    }
+    reel.caption("It lands at your cursor. You press Enter, never the app.");
+    reel.hold(&mut h, 2.2);
+    run_in(&h, first, "");
+    reel.hold(&mut h, 1.0);
+
+    // 2. AI mode: say the intent, get the command plus a one-line explanation
+    run_in(&h, first, "clear && git log --oneline -3");
+    {
+        let app = h.state_mut();
+        app.set_mode(VoiceMode::NaturalLanguage);
+        app.set_status("", false);
+    }
+    reel.caption("AI mode: say what you want, get the command");
+    reel.hold(&mut h, 0.6);
+    reel.speak(&mut h, &["undo", "the", "last", "commit", "but", "keep", "the", "changes"], 2.8);
+    h.state_mut().preview_voice = Some(VoiceUi::Working("Generating command…".into()));
+    reel.hold(&mut h, 0.9);
+    {
+        let app = h.state_mut();
+        app.preview_voice = Some(idle_voice());
+        app.caption = None;
+        app.active_session().unwrap().type_text("git reset --soft HEAD~1");
+        app.set_status("\"undo the last commit but keep the changes\" → soft reset; changes stay staged", false);
+    }
+    reel.caption("Claude API or local Ollama · comes with a one-line explanation");
+    reel.hold(&mut h, 2.8);
+
+    // 3. Status lights: four agents in a 2x2 split; who is working, who is waiting for you, who is done
+    {
+        let ctx = h.ctx.clone();
+        let app = h.state_mut();
+        app.set_mode(VoiceMode::Dictation);
+        app.set_status("", false);
+        app.new_tab(&ctx);
+        app.settings.show_sidebar = true;
+    }
+    let a = h.state().ws.active_pane_id().unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().split(&ctx, Axis::Horizontal);
+    let b = h.state().ws.active_pane_id().unwrap();
+    h.state_mut().split(&ctx, Axis::Vertical);
+    let d = h.state().ws.active_pane_id().unwrap();
+    h.state_mut().ws.focus_pane(a);
+    h.state_mut().split(&ctx, Axis::Vertical);
+    let c = h.state().ws.active_pane_id().unwrap();
+    let panes = [(a, 0, SessionStatus::Busy), (b, 1, SessionStatus::Waiting), (c, 2, SessionStatus::Done), (d, 3, SessionStatus::Normal)];
+    settle(&mut h, Duration::from_millis(800));
+    for (id, k, status) in panes {
+        let name = DEMO_SCREENS[k].0;
+        run_in(&h, id, &format!("cd {} && agent {name}", home.join("code").join(name).display()));
+        *h.state().ws.panes[&id].session.shared.forced_status.lock().unwrap() = Some(status);
+    }
+    h.state_mut().ws.focus_pane(d);
+    settle(&mut h, Duration::from_secs(2));
+    reel.caption("One light per pane: working · waiting for you · done");
+    reel.hold(&mut h, 3.2);
+    *h.state().ws.panes[&a].session.shared.forced_status.lock().unwrap() = Some(SessionStatus::Done);
+    reel.caption("Blinking yellow means it's your turn");
+    reel.hold(&mut h, 2.6);
+
+    // 4. Usage insights (⌘I)
+    let now = vg_core::insights::time::now_ms();
+    h.state().insights.replace(crate::insights_panel::sample_snapshot(now));
+    {
+        let app = h.state_mut();
+        app.insights_panel.open(crate::insights_panel::Tab::Usage, None);
+        app.show_insights = true;
+    }
+    reel.caption("⌘I  See where your Claude Code tokens and dollars go");
+    reel.hold(&mut h, 2.4);
+    h.state_mut().insights_panel.open(crate::insights_panel::Tab::Advice, None);
+    reel.hold(&mut h, 2.0);
+
+    // 5. Folder beside the terminal, following cd, with a preview view
+    {
+        let app = h.state_mut();
+        app.show_insights = false;
+        app.settings.show_sidebar = false;
+        app.ws.select_tab(0);
+    }
+    run_in(&h, first, "\x15clear");
+    settle(&mut h, Duration::from_millis(600));
+    h.state_mut().toggle_files();
+    h.state_mut().files.view = super::files::ViewMode::Gallery;
+    settle(&mut h, Duration::from_millis(1500));
+    let pane = h.state().files_pane().unwrap();
+    h.state_mut().files.browsers.get_mut(&pane).unwrap().set_picked(repo.join("logo.png"));
+    settle(&mut h, Duration::from_millis(1500));
+    reel.caption("Your project folder, right beside the terminal");
+    reel.hold(&mut h, 3.0);
+    reel.end_caption();
+    reel.hold(&mut h, 0.4);
+
+    reel.write_captions();
+    eprintln!("{} frames in {}", reel.frame, frames.display());
+    drop(h);
+    vg_core::i18n::set_thread_lang(None);
+    vg_voice::shutdown();
 }

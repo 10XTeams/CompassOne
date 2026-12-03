@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.6.1] — 2026-12-03
+
+### 变更
+- README 顶部加回产品演示动图(英文界面,约 30 秒):按住空格说话、自然语言生成命令、窗格状态灯、用量洞察、文件面板。动图由截图测试离屏渲染,`scripts/make-demo-gif.sh` 一键重新生成,分镜见 docs/demo-script.md。
+
 ## [2.6.0] — 2026-12-02
 
 ### 变更
@@ -206,7 +211,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.6.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.6.1...HEAD
+[2.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.1
 [2.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.0
 [2.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.5.0
 [2.4.2]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.2

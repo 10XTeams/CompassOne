@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/vg-core", "crates/vg-voice", "crates/vg-remote", "crates/vg-app"]
 
 [workspace.package]
-version = "2.6.0"
+version = "2.6.1"
 edition = "2021"
 license = "MIT"
 

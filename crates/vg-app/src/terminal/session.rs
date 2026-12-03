@@ -141,6 +141,9 @@ pub struct PaneShared {
     /// Set by the UI: this is the pane you're watching (window in front, pane has focus). Counts as seen after [`SEEN_AFTER`]:
     /// busy still spins the red fan, but no blinking or sound; your own light shouldn't nag you
     pub neutral: AtomicBool,
+    /// Screenshot / demo tests: pin the status light to this state regardless of what the monitor sees
+    #[cfg(test)]
+    pub forced_status: Mutex<Option<SessionStatus>>,
 }
 
 /// Result of one monitor tick
@@ -154,6 +157,10 @@ pub struct TickResult {
 
 impl PaneShared {
     pub fn status(&self) -> SessionStatus {
+        #[cfg(test)]
+        if let Some(s) = *self.forced_status.lock().unwrap() {
+            return s;
+        }
         self.status.lock().unwrap().machine.status
     }
 
@@ -402,6 +409,8 @@ impl TerminalSession {
             scrollback: AtomicUsize::new(scrollback),
             history_every: AtomicU64::new(history_ticks(settings.history_save_seconds)),
             neutral: AtomicBool::new(false),
+            #[cfg(test)]
+            forced_status: Mutex::new(None),
         });
 
         Ok(TerminalSession {
