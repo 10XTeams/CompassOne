@@ -1,10 +1,10 @@
-//! 界面语言(中文 / English)。和「识别语言」无关:那个只影响语音识别。
+//! UI language (中文 / English). Unrelated to "识别语言" (recognition language), which only affects speech recognition.
 //!
-//! 文案直接写在调用处,中英成对:`t("设置", "Settings")` 返回 `&'static str`,
-//! 带参数的用 `tr!("已上屏:{text}", "Inserted: {text}")`(和 `format!` 一样,支持内联变量和位置参数)。
-//! 不用字符串表:两种语言挨在一起,改一边时另一边就在眼前,不会漂移。
+//! Text is written at the call site as Chinese/English pairs: `t("设置", "Settings")` returns `&'static str`,
+//! and parameterized ones use `tr!("已上屏:{text}", "Inserted: {text}")` (like `format!`, supports inline variables and positional arguments).
+//! No string table: with both languages side by side, editing one puts the other right in view, so they don't drift.
 //!
-//! 当前语言是进程级全局量:界面每帧重画,改了立刻生效;后台线程(下载、监视、手机输入服务)也能直接读。
+//! The current language is a process-wide global: the UI redraws every frame so changes apply immediately; background threads (downloads, watchers, phone input server) can read it directly too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -27,12 +27,12 @@ pub fn lang() -> Lang {
     if EN.load(Ordering::Relaxed) { Lang::En } else { Lang::Zh }
 }
 
-/// 进程级:界面和所有后台线程都跟着变
+/// Process-wide: the UI and all background threads follow it
 pub fn set_lang(lang: Lang) {
     EN.store(lang == Lang::En, Ordering::Relaxed);
 }
 
-/// 只改当前线程(`None` 取消)。给测试用:测试并行跑,改全局会和断言中文文案的测试互相干扰
+/// Changes only the current thread (`None` clears). For tests: they run in parallel, and changing the global would interfere with tests asserting Chinese text
 pub fn set_thread_lang(lang: Option<Lang>) {
     THREAD_LANG.with(|c| c.set(lang));
 }
@@ -41,12 +41,12 @@ pub fn is_en() -> bool {
     lang() == Lang::En
 }
 
-/// 按当前界面语言二选一
+/// Picks one according to the current UI language
 pub fn t(zh: &'static str, en: &'static str) -> &'static str {
     if is_en() { en } else { zh }
 }
 
-/// 常量里的中英成对文案(`const` 里调不了 `t()`)。按当前界面语言显示:`Display` / `as_str()` / `String::from`
+/// Chinese/English text pairs in constants (`t()` can't be called in a `const`). Displayed in the current UI language: `Display` / `as_str()` / `String::from`
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bilingual {
     pub zh: &'static str,
@@ -75,12 +75,12 @@ impl From<Bilingual> for String {
     }
 }
 
-/// 按设置里的「界面语言」切换:启动和设置页改动都走这里
+/// Switches per the "界面语言" (UI language) setting: both startup and settings changes go through here
 pub fn apply(setting: Option<&str>) {
     set_lang(resolve(setting));
 }
 
-/// 设置里的「界面语言」:`system`(默认,跟随系统)/ `zh` / `en`。认不出的值当作跟随系统
+/// The "界面语言" (UI language) setting: `system` (default, follow the system) / `zh` / `en`. Unrecognized values are treated as follow-the-system
 pub fn resolve(setting: Option<&str>) -> Lang {
     match setting.map(str::trim) {
         Some("zh") => Lang::Zh,
@@ -89,9 +89,9 @@ pub fn resolve(setting: Option<&str>) -> Lang {
     }
 }
 
-/// 系统首选语言是中文(任何 zh 变体)就用中文,其他语言用英文;探测不到时用中文(升级前只有中文界面,老用户不会被突然换成英文)。
-/// macOS 从 Finder 启动的 app 没有 LANG,所以先问系统偏好;其他平台看 LC_ALL / LC_MESSAGES / LANG。
-/// 结果缓存:系统语言运行中几乎不变
+/// Chinese if the system's preferred language is Chinese (any zh variant), English for other languages; Chinese if detection fails (before this change the UI was Chinese-only, so existing users aren't suddenly switched to English).
+/// On macOS an app launched from Finder has no LANG, so ask system preferences first; other platforms check LC_ALL / LC_MESSAGES / LANG.
+/// The result is cached: the system language almost never changes at runtime
 pub fn system_lang() -> Lang {
     static CACHED: std::sync::OnceLock<Lang> = std::sync::OnceLock::new();
     *CACHED.get_or_init(|| system_locale().map_or(Lang::Zh, |l| from_locale(&l)))
@@ -112,7 +112,7 @@ fn from_locale(locale: &str) -> Lang {
     if locale.to_ascii_lowercase().starts_with("zh") { Lang::Zh } else { Lang::En }
 }
 
-/// 用 CoreFoundation 读首选语言列表的第一项(形如 "zh-Hans-CN" / "en-US"),进程内调用,不起 `defaults` 子进程
+/// Reads the first entry of the preferred language list via CoreFoundation (like "zh-Hans-CN" / "en-US"), in-process, without spawning a `defaults` subprocess
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::{c_char, c_void, CStr};
@@ -130,7 +130,7 @@ mod mac {
     }
 
     pub fn preferred_language() -> Option<String> {
-        // SAFETY:Copy 来的数组由我们 CFRelease;取出的元素归数组所有,只在释放前读
+        // SAFETY: we CFRelease the copied array; the extracted element is owned by the array and only read before it's released
         unsafe {
             let langs = CFLocaleCopyPreferredLanguages();
             if langs.is_null() {
@@ -150,7 +150,7 @@ mod mac {
     }
 }
 
-/// `tr!("中文 {x}", "English {x}", ...)`:按当前界面语言 `format!` 其中一个
+/// `tr!("中文 {x}", "English {x}", ...)`: `format!`s one of them according to the current UI language
 #[macro_export]
 macro_rules! tr {
     ($zh:tt, $en:tt $(,)?) => {

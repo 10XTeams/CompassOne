@@ -1,17 +1,17 @@
-//! 🧩 加载器:扫描设置里添加的文件夹,把其中的技能 / Agent / 插件 / MCP 服务器加载进当前项目。
+//! 🧩 Loader: scans the folders added in settings and loads their skills / Agents / plugins / MCP servers into the current project.
 //!
-//! 扫描只问文件夹"里面有什么",不问"它是什么":插件看 `.claude-plugin/`,技能看带 `SKILL.md` 的文件夹,
-//! Agent 看带 front matter 的 `.md`——在文件夹本层或其 `skills/` / `agents/` 下。
-//! 唯一的二选一是插件:**声明了插件的文件夹只贡献这个插件**,里面的技能和 Agent 属于插件、随插件加载,
-//! 单独再列一遍只会诱导重复加载。MCP 服务器看文件夹根目录的 `.mcp.json`(或 `mcp.json`),同样只在非插件文件夹里列。
+//! Scanning only asks what a folder "contains", not what it "is": plugins by `.claude-plugin/`, skills by folders with a `SKILL.md`,
+//! Agents by `.md` files with front matter -- at the folder's top level or under its `skills/` / `agents/`.
+//! The only either-or is plugins: **a folder that declares a plugin contributes only that plugin**; the skills and Agents inside belong to the plugin and load with it,
+//! and listing them again separately would only invite duplicate loading. MCP servers come from `.mcp.json` (or `mcp.json`) at the folder root, likewise listed only for non-plugin folders.
 //!
-//! 应用时两类东西去两个地方:技能和 Agent 复制进项目的 `.claude/`;插件在项目的
-//! `.claude/settings.local.json` 里开关(用 `.local` 是因为注册插件文件夹要写绝对路径,那是本机的事实,
-//! 不属于仓库);MCP 服务器写进项目根目录的 `.mcp.json`(Claude Code 认的项目级 MCP 配置),
-//! 同时在 `settings.local.json` 的 `enabledMcpjsonServers` 里批准它,免得每次启动都弹窗问。
+//! On apply the two kinds of things go to two places: skills and Agents are copied into the project's `.claude/`; plugins are toggled in the project's
+//! `.claude/settings.local.json` (`.local` because registering a plugin folder needs an absolute path, which is a fact about this machine,
+//! not the repo); MCP servers are written into `.mcp.json` at the project root (Claude Code's project-level MCP config),
+//! and also approved in `enabledMcpjsonServers` in `settings.local.json`, so there's no prompt on every launch.
 //!
-//! 一个名字只能加载一次(`.claude/skills/<name>` 只有一个,`enabledPlugins` 的键也只有一个),
-//! 所以第一个提供某名字的文件夹拥有它,后面的同名项显示为"重名"并禁用,而不是悄悄挑一个。
+//! A name can only be loaded once (there is only one `.claude/skills/<name>`, and only one key in `enabledPlugins`),
+//! so the first folder providing a name owns it; later items with the same name show as "duplicate" and are disabled, rather than silently picking one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
@@ -56,14 +56,14 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginEntry {
     pub name: String,
-    /// 所属 marketplace;没有 marketplace.json 的单插件文件夹为空
+    /// Owning marketplace; empty for a single-plugin folder without marketplace.json
     pub marketplace: String,
     pub description: String,
     pub library_dir: PathBuf,
 }
 
 impl PluginEntry {
-    /// Claude Code 在 `enabledPlugins` 里用的 id
+    /// The id Claude Code uses in `enabledPlugins`
     pub fn id(&self) -> String {
         if self.marketplace.is_empty() {
             self.name.clone()
@@ -76,7 +76,7 @@ impl PluginEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillEntry {
     pub name: String,
-    /// 源文件夹(不一定是 `<库>/<name>`,可能在 `skills/` 下)
+    /// Source folder (not necessarily `<library>/<name>`; may be under `skills/`)
     pub path: PathBuf,
 }
 
@@ -95,14 +95,14 @@ impl AgentEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpEntry {
     pub name: String,
-    /// `mcpServers` 里这一项的原样配置,应用时原样写进项目
+    /// This entry's config from `mcpServers` verbatim, written into the project as-is on apply
     pub config: Value,
-    /// 提供它的清单文件
+    /// The manifest file that provides it
     pub path: PathBuf,
 }
 
 impl McpEntry {
-    /// 一行说明:本地命令显示命令行,远程服务显示地址
+    /// One-line description: the command line for local commands, the address for remote services
     pub fn summary(&self) -> String {
         if let Some(url) = self.config.get("url").and_then(Value::as_str) {
             return url.to_string();
@@ -115,13 +115,13 @@ impl McpEntry {
     }
 }
 
-/// 库文件夹里会被当成 MCP 清单的文件名,靠前的优先
+/// File names in a library folder treated as MCP manifests, earlier ones take precedence
 pub const MCP_FILES: &[&str] = &[".mcp.json", "mcp.json"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scan {
     pub dir: PathBuf,
-    /// `marketplace.json` 声明的名字;只有有名字的 marketplace 能注册进项目设置
+    /// Name declared in `marketplace.json`; only a named marketplace can be registered in project settings
     pub marketplace: Option<String>,
     pub plugins: Vec<PluginEntry>,
     pub skills: Vec<SkillEntry>,
@@ -129,14 +129,14 @@ pub struct Scan {
     pub mcp_servers: Vec<McpEntry>,
 }
 
-/// 扫描所有仍然存在的文件夹,保持添加顺序
+/// Scans all folders that still exist, keeping the order they were added in
 pub fn scan_all(dirs: &[PathBuf]) -> Vec<Scan> {
     dirs.iter().filter(|d| d.is_dir()).map(|d| scan(d)).collect()
 }
 
 pub fn scan(dir: &Path) -> Scan {
     let (marketplace, plugins) = read_plugins(dir);
-    // 以清单为准而不是插件个数:列了零个插件的 marketplace 也是插件文件夹,不能把它的插件源码当技能列出来
+    // Go by the manifest, not the plugin count: a marketplace listing zero plugins is still a plugin folder, and its plugin sources must not be listed as skills
     if marketplace.is_some() || !plugins.is_empty() {
         return Scan { dir: dir.to_path_buf(), marketplace, plugins, skills: vec![], agents: vec![], mcp_servers: vec![] };
     }
@@ -150,7 +150,7 @@ pub fn scan(dir: &Path) -> Scan {
     }
 }
 
-/// MCP 服务器 = 文件夹根目录清单里 `mcpServers` 的每一项。坏清单当作没有,不影响别的
+/// MCP servers = each entry of `mcpServers` in the manifest at the folder root. A broken manifest counts as none and doesn't affect anything else
 fn read_mcp_servers(dir: &Path) -> Vec<McpEntry> {
     let mut found: Vec<McpEntry> = vec![];
     for file in MCP_FILES {
@@ -170,11 +170,11 @@ fn file_stem_name(dir: &Path) -> String {
     dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// marketplace 带 `.claude-plugin/marketplace.json`,单插件带 `.claude-plugin/plugin.json`
+/// A marketplace has `.claude-plugin/marketplace.json`, a single plugin has `.claude-plugin/plugin.json`
 fn read_plugins(dir: &Path) -> (Option<String>, Vec<PluginEntry>) {
     let manifest = dir.join(".claude-plugin");
     if let Some(obj) = read_object(&manifest.join("marketplace.json")) {
-        // 名字读不出来的 marketplace 仍是 marketplace,用文件夹名
+        // A marketplace whose name can't be read is still a marketplace; use the folder name
         let name = obj.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| file_stem_name(dir));
         let plugins = obj
             .get("plugins")
@@ -210,8 +210,8 @@ fn read_plugins(dir: &Path) -> (Option<String>, Vec<PluginEntry>) {
     (None, vec![])
 }
 
-/// 技能 = 带 `SKILL.md` 的文件夹,在 `skills/` 下或本层。
-/// 兼容旧式库:哪儿都没有 `SKILL.md` 时,每个子文件夹都算一个技能。
+/// Skill = a folder with `SKILL.md`, under `skills/` or at the top level.
+/// Legacy library compatibility: if there's no `SKILL.md` anywhere, every subfolder counts as a skill.
 fn read_skills(dir: &Path) -> Vec<SkillEntry> {
     let mut found = vec![];
     let mut seen = HashSet::new();
@@ -229,11 +229,11 @@ fn read_skills(dir: &Path) -> Vec<SkillEntry> {
     subfolders(dir).into_iter().map(|name| SkillEntry { path: dir.join(&name), name }).collect()
 }
 
-/// 只在旧式兜底里用得到:文件夹自己的文档,不是 Agent
+/// Only needed for the legacy fallback: the folder's own docs, not Agents
 const DOC_FILES: &[&str] = &["readme.md", "license.md", "changelog.md", "contributing.md", "claude.md", "agents.md"];
 
-/// Agent = 以 YAML front matter 开头的 `.md`,在 `agents/` 下或本层。
-/// 兼容旧式库:哪儿都没有 front matter 时,本层除文档外的所有 `.md` 都算
+/// Agent = an `.md` that starts with YAML front matter, under `agents/` or at the top level.
+/// Legacy library compatibility: if there's no front matter anywhere, every top-level `.md` except docs counts
 fn read_agents(dir: &Path) -> Vec<AgentEntry> {
     let mut found = vec![];
     let mut seen = HashSet::new();
@@ -255,12 +255,12 @@ fn read_agents(dir: &Path) -> Vec<AgentEntry> {
         .collect()
 }
 
-/// 本层非隐藏子文件夹名,排序
+/// Non-hidden subfolder names at the top level, sorted
 pub fn subfolders(dir: &Path) -> Vec<String> {
     list(dir, |p| p.is_dir(), |_| true)
 }
 
-/// 本层非隐藏 `.md` 文件名,排序
+/// Non-hidden `.md` file names at the top level, sorted
 pub fn markdown_files(dir: &Path) -> Vec<String> {
     list(dir, |p| p.is_file(), |n| n.to_lowercase().ends_with(".md"))
 }
@@ -278,7 +278,7 @@ fn list(dir: &Path, kind: impl Fn(&Path) -> bool, name_ok: impl Fn(&str) -> bool
     names
 }
 
-/// 文件开头(跳过空行)是否 `---`。只读前 512 字节:前几行没声明 front matter 就是没有
+/// Whether the file starts (skipping blank lines) with `---`. Reads only the first 512 bytes: no front matter in the first few lines means none
 fn has_front_matter(path: &Path) -> bool {
     let Ok(mut f) = std::fs::File::open(path) else { return false };
     let mut buf = vec![0u8; 512];
@@ -287,7 +287,7 @@ fn has_front_matter(path: &Path) -> bool {
     head.lines().map(str::trim).find(|l| !l.is_empty()) == Some("---")
 }
 
-/// 缺失或损坏的清单返回 None——坏清单只意味着"这里没有插件",文件夹里的技能和 Agent 仍可加载
+/// Missing or broken manifests return None -- a broken manifest only means "no plugin here"; the folder's skills and Agents can still load
 fn read_object(path: &Path) -> Option<Map<String, Value>> {
     let text = std::fs::read_to_string(path).ok()?;
     match serde_json::from_str(&text).ok()? {
@@ -296,9 +296,9 @@ fn read_object(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-// MARK: - 项目插件设置(只读写 enabledPlugins 与 extraKnownMarketplaces 两个键)
+// MARK: - Project plugin settings (only reads/writes the two keys enabledPlugins and extraKnownMarketplaces)
 
-/// 解析 JSON 对象文件。缺失或空 → 空对象;格式错误 → 报错,免得一次写入把手改出错的设置文件抹平
+/// Parses a JSON object file. Missing or empty -> empty object; malformed -> error, so one write doesn't flatten a hand-edited settings file that has a mistake
 fn read_settings(path: &Path) -> Result<Map<String, Value>, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
@@ -317,7 +317,7 @@ fn read_settings(path: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// 设置文件里开着的插件 id。文件或键不存在是空集,不是错误
+/// Plugin ids enabled in the settings file. A missing file or key is an empty set, not an error
 pub fn enabled_plugin_ids(path: &Path) -> Result<BTreeSet<String>, String> {
     let root = read_settings(path)?;
     Ok(root
@@ -327,8 +327,8 @@ pub fn enabled_plugin_ids(path: &Path) -> Result<BTreeSet<String>, String> {
         .unwrap_or_default())
 }
 
-/// 把 `enabledPlugins` 改写为恰好 `enabled`,并维护本面板负责的那部分 `extraKnownMarketplaces`,
-/// 文件里其余设置原样保留。已经没有插件开着的 marketplace 把注册撤掉,免得文件里越积越多路径。
+/// Rewrites `enabledPlugins` to exactly `enabled`, and maintains the part of `extraKnownMarketplaces` this panel owns;
+/// all other settings in the file are preserved. Marketplaces with no plugins enabled any more are unregistered, so paths don't pile up in the file.
 pub fn write_plugin_settings(
     path: &Path,
     enabled: &BTreeSet<String>,
@@ -350,7 +350,7 @@ pub fn write_plugin_settings(
         if still_enabled {
             markets.insert(name.clone(), json!({"source": {"source": "directory", "path": dir_str}}));
         } else if markets.get(name).and_then(|m| m.pointer("/source/path")).and_then(Value::as_str) == Some(&dir_str) {
-            markets.remove(name); // 是我们加的,且不再需要
+            markets.remove(name); // We added it, and it's no longer needed
         }
     }
     if markets.is_empty() {
@@ -362,7 +362,7 @@ pub fn write_plugin_settings(
     write_json(path, root, existed)
 }
 
-/// 写回 JSON 对象文件。原本没有的文件写出来是空对象时不写——只是浏览面板,绝不能在项目里留下空文件
+/// Writes back a JSON object file. Doesn't write if the file didn't exist and would be an empty object -- just browsing the panel must never leave empty files in the project
 fn write_json(path: &Path, root: Map<String, Value>, existed: bool) -> Result<(), String> {
     if root.is_empty() && !existed {
         return Ok(());
@@ -371,22 +371,22 @@ fn write_json(path: &Path, root: Map<String, Value>, existed: bool) -> Result<()
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())?;
-    // 先写临时文件再改名:写一半崩溃不会留下损坏的设置
+    // Write a temp file then rename: crashing halfway won't leave corrupted settings
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, text + "\n").map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
-// MARK: - 项目 MCP 配置(`.mcp.json` 的 mcpServers + settings.local.json 的批准名单)
+// MARK: - Project MCP config (mcpServers in `.mcp.json` + the approval list in settings.local.json)
 
-/// 项目 `.mcp.json` 里已有的服务器名。文件或键不存在是空集
+/// Server names already in the project's `.mcp.json`. A missing file or key is an empty set
 pub fn project_mcp_names(path: &Path) -> Result<BTreeSet<String>, String> {
     let root = read_settings(path)?;
     Ok(root.get("mcpServers").and_then(Value::as_object).map(|m| m.keys().cloned().collect()).unwrap_or_default())
 }
 
-/// 往 `.mcp.json` 的 mcpServers 里加入 `add`(已有同名的不覆盖)、去掉 `remove`,文件里其余内容原样保留。
-/// 返回实际加入的名字
+/// Adds `add` to mcpServers in `.mcp.json` (existing names are not overwritten) and removes `remove`; everything else in the file is preserved.
+/// Returns the names actually added
 pub fn write_mcp_servers(path: &Path, add: &[(String, Value)], remove: &[String]) -> Result<Vec<String>, String> {
     let existed = path.exists();
     let mut root = read_settings(path)?;
@@ -407,7 +407,7 @@ pub fn write_mcp_servers(path: &Path, add: &[(String, Value)], remove: &[String]
         root.insert("mcpServers".into(), Value::Object(servers));
     }
     if root.is_empty() && existed {
-        // 只剩空壳:这个文件本来就只为这些服务器存在
+        // Only an empty shell left: this file existed only for these servers
         std::fs::remove_file(path).map_err(|e| e.to_string())?;
         return Ok(added);
     }
@@ -415,8 +415,8 @@ pub fn write_mcp_servers(path: &Path, add: &[(String, Value)], remove: &[String]
     Ok(added)
 }
 
-/// 在设置文件里批准 / 撤销项目 `.mcp.json` 的服务器:`enabledMcpjsonServers` 加上 `approve`、去掉 `revoke`,
-/// 批准的同时从 `disabledMcpjsonServers` 里拿掉(否则它仍被拒)。其余设置原样保留
+/// Approves / revokes the project's `.mcp.json` servers in the settings file: adds `approve` to `enabledMcpjsonServers` and removes `revoke`;
+/// approving also removes them from `disabledMcpjsonServers` (otherwise they'd still be rejected). All other settings are preserved
 pub fn write_mcp_approvals(path: &Path, approve: &[String], revoke: &[String]) -> Result<(), String> {
     let existed = path.exists();
     let mut root = read_settings(path)?;
@@ -445,30 +445,30 @@ pub fn write_mcp_approvals(path: &Path, approve: &[String], revoke: &[String]) -
     write_json(path, root, existed)
 }
 
-// MARK: - 面板模型
+// MARK: - Panel model
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocker {
-    /// 另一个已添加的文件夹已经提供了这个名字
+    /// Another added folder already provides this name
     Duplicate(PathBuf),
-    /// 裸插件文件夹没声明 marketplace,项目设置没法引用它
+    /// A bare plugin folder declares no marketplace, so project settings can't reference it
     NoMarketplace,
 }
 
 #[derive(Debug, Clone)]
 pub struct LoaderItem {
     pub kind: Kind,
-    /// 落地时的名字:技能文件夹名、`<agent>.md`、`name@marketplace`、或 MCP 服务器名
+    /// Name when installed: skill folder name, `<agent>.md`, `name@marketplace`, or MCP server name
     pub key: String,
     pub name: String,
-    /// 来源文件夹;None = 项目里已有、但没有任何已添加文件夹提供
+    /// Source folder; None = already in the project but not provided by any added folder
     pub source_dir: Option<PathBuf>,
     pub source_path: Option<PathBuf>,
-    /// MCP 服务器要写进项目的配置
+    /// Config to write into the project for an MCP server
     pub mcp_config: Option<Value>,
     pub detail: String,
     pub blocker: Option<Blocker>,
-    /// 打开面板时就已加载
+    /// Already loaded when the panel was opened
     pub loaded: bool,
     pub checked: bool,
 }
@@ -478,7 +478,7 @@ pub const ORPHAN_NOTE: Bilingual = Bilingual::new(
     "In the project, but none of the added folders provide it. Unchecking removes it for good",
 );
 
-/// 第一个文件夹拥有某个名字,之后的都是重名
+/// The first folder owns a name; all later ones are duplicates
 #[derive(Default)]
 struct Ownership(HashMap<(Kind, String), PathBuf>);
 
@@ -507,7 +507,7 @@ pub struct ApplyOutcome {
     pub mcp_added: usize,
     pub mcp_removed: usize,
     pub failures: Vec<String>,
-    /// 需要让正在运行的 claude 执行的重载命令(技能/Agent 与插件各一个,互不覆盖)
+    /// Reload commands the running claude needs to execute (one for skills/Agents and one for plugins, not overwriting each other)
     pub reloads: Vec<&'static str>,
 }
 
@@ -539,7 +539,7 @@ pub struct LoaderState {
     pub project: PathBuf,
     pub scans: Vec<Scan>,
     pub items: Vec<LoaderItem>,
-    /// 缺失的文件夹、读不了的设置文件……只提示,不阻断
+    /// Missing folders, unreadable settings files ... only warn, don't block
     pub warning: Option<String>,
 }
 
@@ -564,7 +564,7 @@ impl LoaderState {
         self.items.iter().any(|i| i.checked != i.loaded)
     }
 
-    /// 文件夹自己的名字;与另一个已添加文件夹同名时改用完整路径
+    /// The folder's own name; the full path when it shares a name with another added folder
     pub fn folder_title(&self, dir: &Path) -> String {
         folder_title(&self.scans, dir)
     }
@@ -673,7 +673,7 @@ impl LoaderState {
             }
         }
 
-        // 项目里已有、但没有文件夹提供的:也列出来,仍可关掉(否则被移除的文件夹留下的东西就看不见了)
+        // Things already in the project but provided by no folder: list them too, still uncheckable (otherwise leftovers from removed folders would be invisible)
         let orphan = |kind: Kind, key: String, name: String| LoaderItem {
             kind,
             key,
@@ -695,7 +695,7 @@ impl LoaderState {
         for name in loaded_mcp.iter().filter(|n| !owners.is_claimed(Kind::Mcp, n)) {
             items.push(orphan(Kind::Mcp, name.clone(), name.clone()));
         }
-        // 插件按名字认领、按 id 开启——所以这里按设置文件里的 id 匹配
+        // Plugins are claimed by name but enabled by id -- so match against the ids in the settings file here
         let offered: HashSet<String> = items.iter().filter(|i| i.kind == Kind::Plugin).map(|i| i.key.clone()).collect();
         for id in enabled.iter().filter(|id| !offered.contains(*id)) {
             items.push(orphan(Kind::Plugin, id.clone(), id.clone()));
@@ -706,8 +706,8 @@ impl LoaderState {
         state
     }
 
-    /// 把勾选状态落到磁盘:技能/Agent 复制或删除(只动目标目录下的那一项,已存在的绝不覆盖);
-    /// 插件只在确有开关变化时重写一次设置文件
+    /// Writes the checked state to disk: skills/Agents are copied or deleted (touching only that one entry under the target dir, never overwriting an existing one);
+    /// plugins rewrite the settings file once, only if a toggle actually changed
     pub fn apply(&self) -> ApplyOutcome {
         let mut out = ApplyOutcome::default();
         for item in self.items.iter().filter(|i| i.checked != i.loaded) {
@@ -715,8 +715,8 @@ impl LoaderState {
             let target = dir.join(&item.key);
             let result = if item.checked {
                 match &item.source_path {
-                    None => Ok(()),                        // 孤儿:没有来源可复制
-                    Some(_) if target.exists() => Ok(()), // 已存在的不覆盖
+                    None => Ok(()),                        // Orphan: no source to copy from
+                    Some(_) if target.exists() => Ok(()), // Don't overwrite what exists
                     Some(src) => std::fs::create_dir_all(&dir).and_then(|_| copy_all(src, &target)).map(|_| out.copied += 1),
                 }
             } else if target.exists() {
@@ -735,7 +735,7 @@ impl LoaderState {
                 if i.checked { out.switched_on += 1 } else { out.switched_off += 1 }
             }
             let desired: BTreeSet<String> = plugins.iter().filter(|i| i.checked).map(|i| i.key.clone()).collect();
-            // 只有本面板认识的 marketplace 才可能被注册或撤销;文件里其他的是别人放的,不碰
+            // Only marketplaces this panel knows about can be registered or unregistered; others in the file were put there by someone else, leave them alone
             let managed: Vec<(String, PathBuf)> =
                 self.scans.iter().filter_map(|s| Some((s.marketplace.clone()?, s.dir.clone()))).collect();
             if let Err(e) = write_plugin_settings(&self.settings_path(), &desired, &managed) {
@@ -754,7 +754,7 @@ impl LoaderState {
         out
     }
 
-    /// MCP:改动只写一次 `.mcp.json`、一次批准名单。已有同名的不覆盖,也就不去批准它——那不是我们放的
+    /// MCP: changes write `.mcp.json` once and the approval list once. Existing same-name entries aren't overwritten, so they aren't approved either -- we didn't put them there
     fn apply_mcp(&self, out: &mut ApplyOutcome) {
         let changed: Vec<&LoaderItem> = self.items.iter().filter(|i| i.kind == Kind::Mcp && i.checked != i.loaded).collect();
         if changed.is_empty() {
@@ -778,7 +778,7 @@ impl LoaderState {
     }
 }
 
-/// 设置页添加文件夹时立即提示:新加的文件夹里有多少项与上面的文件夹重名、无法从这里加载
+/// Immediate hint when adding a folder in settings: how many items in the new folder clash with names from folders above and can't be loaded from it
 pub fn duplicate_counts(dirs: &[PathBuf]) -> BTreeMap<PathBuf, usize> {
     let mut owners = Ownership::default();
     let mut counts = BTreeMap::new();
@@ -824,7 +824,7 @@ pub fn folder_title(scans: &[Scan], dir: &Path) -> String {
     if collides { tilde(dir) } else { name }
 }
 
-/// 家目录缩写成 `~`
+/// Abbreviates the home directory to `~`
 pub fn tilde(path: &Path) -> String {
     let home = home_dir();
     match path.strip_prefix(&home) {
@@ -940,7 +940,7 @@ mod tests {
         write(&lib.join("s1/extra/data.txt"), "nested");
         write(&lib.join("agents/rev.md"), AGENT);
         write(&mkt.join(".claude-plugin/marketplace.json"), r#"{"name":"m","plugins":[{"name":"p"}]}"#);
-        // 项目里原有别的设置,必须保留
+        // The project has other settings already; they must be preserved
         write(&proj.join(".claude/settings.local.json"), r#"{"permissions":{"allow":["Bash(ls)"]}}"#);
 
         let dirs = [lib.clone(), mkt.clone()];
@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(settings["extraKnownMarketplaces"]["m"]["source"]["path"], mkt.to_string_lossy().as_ref());
         assert_eq!(settings["permissions"]["allow"][0], "Bash(ls)");
 
-        // 重新打开:都是已加载;全部取消 → 删除,marketplace 注册撤掉,其他设置仍在
+        // Reopen: all loaded; uncheck all -> deleted, marketplace unregistered, other settings still there
         let mut st = LoaderState::load(&proj, &dirs);
         assert!(st.items.iter().all(|i| i.loaded));
         for item in &mut st.items {
@@ -981,17 +981,17 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let (lib, mkt, proj) = (d.path().join("lib"), d.path().join("mkt"), d.path().join("proj"));
         write(&lib.join(".mcp.json"), r#"{"mcpServers":{"blender":{"command":"/bin/blender-mcp","args":["--x"]},"web":{"type":"http","url":"https://e.x/mcp"}}}"#);
-        // 插件文件夹里的 .mcp.json 属于插件,不单独列
+        // A .mcp.json inside a plugin folder belongs to the plugin and isn't listed separately
         write(&mkt.join(".claude-plugin/marketplace.json"), r#"{"name":"m","plugins":[]}"#);
         write(&mkt.join(".mcp.json"), r#"{"mcpServers":{"inner":{"command":"x"}}}"#);
-        // 项目原有的服务器和设置都要保留;禁用名单里的 blender 被批准后要拿掉
+        // The project's existing servers and settings must be kept; blender in the disabled list must be removed once approved
         write(&proj.join(".mcp.json"), r#"{"mcpServers":{"mine":{"command":"keep"}}}"#);
         write(&proj.join(".claude/settings.local.json"), r#"{"disabledMcpjsonServers":["blender","other"]}"#);
 
         let dirs = [lib.clone(), mkt.clone()];
         let mut st = LoaderState::load(&proj, &dirs);
         let names: Vec<&str> = st.items.iter().filter(|i| i.kind == Kind::Mcp).map(|i| i.name.as_str()).collect();
-        assert_eq!(names, ["blender", "web", "mine"]); // mine 是孤儿
+        assert_eq!(names, ["blender", "web", "mine"]); // mine is an orphan
         assert_eq!(st.items[0].detail, "/bin/blender-mcp --x");
         assert_eq!(st.items[1].detail, "https://e.x/mcp");
         for item in st.items.iter_mut().filter(|i| i.name == "blender") {
@@ -1007,7 +1007,7 @@ mod tests {
         assert_eq!(settings["enabledMcpjsonServers"], json!(["blender"]));
         assert_eq!(settings["disabledMcpjsonServers"], json!(["other"]));
 
-        // 取消勾选:从两个文件里都去掉;孤儿 mine 也取消 → 文件只剩空壳,删掉
+        // Uncheck: removed from both files; orphan mine also unchecked -> file is just an empty shell, delete it
         let mut st = LoaderState::load(&proj, &dirs);
         for item in st.items.iter_mut().filter(|i| i.kind == Kind::Mcp) {
             item.checked = false;
@@ -1040,7 +1040,7 @@ mod tests {
         let st = LoaderState::load(&proj, &[]);
         assert_eq!(st.items.len(), 1);
         assert!(st.items[0].source_dir.is_none() && st.items[0].loaded);
-        // 没有改动就 apply:不应创建设置文件
+        // apply with no changes: must not create a settings file
         let out = st.apply();
         assert_eq!(out.summary(), "没有变化");
         assert!(!proj.join(".claude/settings.local.json").exists());

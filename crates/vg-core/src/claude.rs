@@ -1,6 +1,6 @@
-//! 最小 Claude API 客户端(Rust 没有官方 SDK,直接 POST /v1/messages)。
-//! 只做一件事:自然语言 → {command, explanation} JSON。
-//! 结构化输出(output_config.format json_schema)由 API 层保证输出结构,客户端无需"抠 JSON"兜底。
+//! Minimal Claude API client (Rust has no official SDK, so POST /v1/messages directly).
+//! Does exactly one thing: natural language -> {command, explanation} JSON.
+//! Structured output (output_config.format json_schema) guarantees the output shape at the API level, so the client needs no "dig out the JSON" fallback.
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use crate::tr;
 
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 const ENDPOINT: &str = "https://api.anthropic.com/v1/messages";
-/// 服务端 refusal fallback:安全分类器拒绝时,API 在同一次调用里按拒绝类别换模型重跑
+/// Server-side refusal fallback: when the safety classifier refuses, the API reruns with a different model per refusal category within the same call
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 pub fn translate(
@@ -27,7 +27,7 @@ pub fn translate(
         "max_tokens": 1024,
         "system": instructions,
         "fallbacks": "default",
-        // 语音场景要快:effort=low 降低延迟;json_schema 保证输出恰好是目标 JSON
+        // Voice needs to be fast: effort=low reduces latency; json_schema guarantees the output is exactly the target JSON
         "output_config": {
             "effort": "low",
             "format": {
@@ -80,7 +80,7 @@ fn parse_response(bytes: &[u8]) -> Result<Translation, NlError> {
     let message: MessageResponse = serde_json::from_slice(bytes)
         .map_err(|_| NlError::Message(t("Claude API 返回了看不懂的内容", "Unexpected Claude API response").into()))?;
 
-    // 安全分类器拒绝(fallback 也没能救回):HTTP 200 + stop_reason=refusal
+    // Safety classifier refusal (the fallback couldn't rescue it either): HTTP 200 + stop_reason=refusal
     if message.stop_reason.as_deref() == Some("refusal") {
         return Err(NlError::Message(
             t(
@@ -90,7 +90,7 @@ fn parse_response(bytes: &[u8]) -> Result<Translation, NlError> {
             .into(),
         ));
     }
-    // fallback 重跑时 content 里可能先有被中断的块,取最后一个 text 块
+    // When the fallback reruns, content may start with an interrupted block; take the last text block
     let text = message
         .content
         .iter()
@@ -105,9 +105,9 @@ fn parse_response(bytes: &[u8]) -> Result<Translation, NlError> {
     })
 }
 
-/// 把 HTTP 错误翻译成一句用户看得懂的话
+/// Translate an HTTP error into a sentence the user can understand
 fn error_text(status: u16, body: &[u8]) -> String {
-    // 错误体:{"type":"error","error":{"type":"...","message":"..."}}
+    // Error body: {"type":"error","error":{"type":"...","message":"..."}}
     let api_message = serde_json::from_slice::<ErrorResponse>(body)
         .ok()
         .map(|e| e.error.message);

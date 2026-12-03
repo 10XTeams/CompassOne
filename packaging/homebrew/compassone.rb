@@ -44,7 +44,7 @@ cask "compassone" do
     "~/.config/compassone",
     "~/Library/Preferences/com.10xteams.compassone.plist",
     "~/Library/Saved Application State/com.10xteams.compassone.savedState",
-    # 更名前(VoiceGhostty)留下的
+    # Left over from before the rename (VoiceGhostty)
     "~/.config/voiceghostty",
     "~/Library/Preferences/com.10xteams.voiceghostty.plist",
     "~/Library/Saved Application State/com.10xteams.voiceghostty.savedState",

@@ -1,6 +1,6 @@
-//! 快捷键表:一个动作一条定义,macOS 与 Linux/Windows 各一套。按键处理和帮助窗口都读这张表,不会对不上。
-//! macOS 沿用 Swift 版(⌘ 系);其他平台单 Ctrl 组合要留给终端(Ctrl+T/W/D 都是 shell 里常用的),
-//! 所以基本用 Ctrl+Shift,分屏移动这类再加 Alt。
+//! Shortcut table: one definition per action, one set for macOS and one for Linux/Windows. Key handling and the help window both read this table, so they can't drift apart.
+//! macOS follows the Swift version (Cmd-based); on other platforms single-Ctrl combos must be left to the terminal (Ctrl+T/W/D are all common in the shell),
+//! so mostly Ctrl+Shift, adding Alt for things like moving splits.
 
 use egui::{Key, KeyboardShortcut, Modifiers};
 use vg_core::i18n::t;
@@ -27,9 +27,9 @@ pub enum Action {
     MoveToNewTab,
     MoveToPrevTab,
     MoveToNextTab,
-    /// 当前分屏放大占满标签页 / 还原
+    /// Zoom the current split to fill the tab / restore
     ToggleZoom,
-    /// 当前标签页的分屏恢复等分
+    /// Restore equal sizes for the current tab's splits
     EqualizeSplits,
     FontBigger,
     FontSmaller,
@@ -39,14 +39,14 @@ pub enum Action {
     SelectAll,
     ToggleRecording,
     ToggleMode,
-    /// 撤销上一次语音上屏的文本
+    /// Undo the text from the last voice input
     UndoVoice,
     Loader,
-    /// 用量洞察面板
+    /// Usage insights panel
     Insights,
     Settings,
     Help,
-    /// 窗格列表侧边栏
+    /// Pane list sidebar
     Sidebar,
 }
 
@@ -69,7 +69,7 @@ const ALT: Modifiers = Modifiers::ALT;
 const DIGITS: [Key; 9] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
 
 impl Action {
-    /// 该动作的快捷键(可能有备选,比如 ⌘+ 与 ⌘=)
+    /// Shortcuts for this action (there may be alternatives, e.g. Cmd+ and Cmd=)
     pub fn shortcuts(self) -> Vec<KeyboardShortcut> {
         use Action::*;
         let pick = |mac: KeyboardShortcut, other: KeyboardShortcut| vec![if MAC { mac } else { other }];
@@ -78,7 +78,7 @@ impl Action {
             Close => pick(m(CMD, Key::W), m(CS, Key::W)),
             SplitRight => pick(m(CMD, Key::D), m(CS, Key::D)),
             SplitDown => pick(m(CMD_SHIFT, Key::D), m(CS, Key::E)),
-            // ⇧] 在美式键盘上是 },两种写法都认
+            // Shift+] is } on a US keyboard; accept both spellings
             NextTab => {
                 if MAC {
                     vec![m(CMD_SHIFT, Key::CloseBracket), m(CMD_SHIFT, Key::CloseCurlyBracket)]
@@ -99,7 +99,7 @@ impl Action {
             FocusRight => pick(m(CMD_ALT, Key::ArrowRight), m(CA, Key::ArrowRight)),
             FocusUp => pick(m(CMD_ALT, Key::ArrowUp), m(CA, Key::ArrowUp)),
             FocusDown => pick(m(CMD_ALT, Key::ArrowDown), m(CA, Key::ArrowDown)),
-            // 非 macOS 上 Ctrl+Alt+Shift+←→ 已被「移到相邻标签页」占用,交换用 Ctrl+Shift+方向键
+            // On non-macOS, Ctrl+Alt+Shift+Left/Right is taken by "移到相邻标签页" (move to adjacent tab), so swapping uses Ctrl+Shift+arrows
             SwapLeft => pick(m(CMD_ALT_SHIFT, Key::ArrowLeft), m(CS, Key::ArrowLeft)),
             SwapRight => pick(m(CMD_ALT_SHIFT, Key::ArrowRight), m(CS, Key::ArrowRight)),
             SwapUp => pick(m(CMD_ALT_SHIFT, Key::ArrowUp), m(CS, Key::ArrowUp)),
@@ -108,7 +108,7 @@ impl Action {
             MoveToNewTab => pick(m(CMD_CTRL, Key::T), m(CAS, Key::T)),
             MoveToPrevTab => pick(m(CMD_CTRL, Key::ArrowLeft), m(CAS, Key::ArrowLeft)),
             MoveToNextTab => pick(m(CMD_CTRL, Key::ArrowRight), m(CAS, Key::ArrowRight)),
-            // 与 Ghostty 的 toggle_split_zoom / equalize_splits 一致
+            // Matches Ghostty's toggle_split_zoom / equalize_splits
             ToggleZoom => pick(m(CMD_SHIFT, Key::Enter), m(CS, Key::Enter)),
             EqualizeSplits => pick(m(CMD_CTRL, Key::Equals), m(CA, Key::Equals)),
             FontBigger => {
@@ -134,7 +134,7 @@ impl Action {
         }
     }
 
-    /// 本帧按下了就消费掉(不再传给终端)
+    /// Consume it if pressed this frame (not passed on to the terminal)
     pub fn consume(self, ctx: &egui::Context) -> bool {
         self.shortcuts().iter().any(|s| ctx.input_mut(|i| i.consume_shortcut(s)))
     }
@@ -142,7 +142,7 @@ impl Action {
     pub fn label(self) -> String {
         let s = self.shortcuts()[0];
         if MAC {
-            // egui 的 Ctrl 符号是 ^、方向键是 ⏴⏵⏶⏷;macOS 菜单里的写法是 ⌃ 和 ←→↑↓
+            // egui's Ctrl symbol is ^ and arrows are ⏴⏵⏶⏷; macOS menus write ⌃ and ←→↑↓
             s.format(&egui::ModifierNames::SYMBOLS, true)
                 .replace('^', "⌃")
                 .replace('⏴', "←")
@@ -155,14 +155,14 @@ impl Action {
     }
 }
 
-/// 帮助表右侧的一个片段:键帽,或键帽之间的小字(「按住」「/」「等方向键」、纯说明「双击标签」)
+/// One fragment on the right of the help table: a keycap, or small text between keycaps ("按住", "/", "等方向键", or a pure description like "双击标签")
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyToken {
     Cap(String),
     Text(String),
 }
 
-/// 帮助窗口的分组标识:不随界面语言变,两栏怎么分靠它
+/// Help-window group identifier: independent of UI language; the two-column split relies on it
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HelpGroup {
     Voice,
@@ -175,7 +175,7 @@ pub enum HelpGroup {
 }
 
 impl HelpGroup {
-    /// 两栏布局时放左栏(按行数大致对半分)
+    /// Goes in the left column in the two-column layout (split roughly in half by row count)
     pub fn left_column(self) -> bool {
         matches!(self, HelpGroup::Voice | HelpGroup::Tabs | HelpGroup::Other)
     }
@@ -184,11 +184,11 @@ impl HelpGroup {
 pub struct HelpSection {
     pub group: HelpGroup,
     pub title: &'static str,
-    /// (右侧按键, 说明)
+    /// (keys on the right, description)
     pub rows: Vec<(Vec<KeyToken>, &'static str)>,
 }
 
-/// 一个快捷键标签拆成键帽:"⌘⇧]" → ⌘ ⇧ ];"Ctrl+Shift+D" → Ctrl Shift D;范围("⌘1…⌘8")整体一个
+/// Split a shortcut label into keycaps: "⌘⇧]" -> ⌘ ⇧ ]; "Ctrl+Shift+D" -> Ctrl Shift D; a range ("⌘1…⌘8") stays as one
 fn caps(label: &str) -> Vec<KeyToken> {
     crate::kit::split_keys(&label.replace('^', "⌃")).into_iter().map(KeyToken::Cap).collect()
 }
@@ -197,7 +197,7 @@ fn text(s: impl Into<String>) -> KeyToken {
     KeyToken::Text(s.into())
 }
 
-/// "A / B":A 的键帽、文字 /、B 的键帽
+/// "A / B": A's keycaps, the text /, B's keycaps
 fn either(a: &str, b: &str) -> Vec<KeyToken> {
     let mut v = caps(a);
     v.push(text("/"));
@@ -205,19 +205,19 @@ fn either(a: &str, b: &str) -> Vec<KeyToken> {
     v
 }
 
-/// 帮助窗口的分组,按 Swift 版的结构。`ptt_key`:说话键的名字(默认「空格」);
-/// `global_hotkey`:已注册的全局热键标签,没有则不列
+/// Help-window groups, following the Swift version's structure. `ptt_key`: name of the talk key (default "空格" (Space));
+/// `global_hotkey`: label of the registered global hotkey; omitted if none
 pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<HelpSection> {
     use Action::*;
     let row = |a: Action, desc: &'static str| (caps(&a.label()), desc);
     let pair = |a: Action, b: Action, desc: &'static str| (either(&a.label(), &b.label()), desc);
-    // 键帽后面跟一句小字(「⌘⌥← 等方向键」)
+    // Keycaps followed by small text ("⌘⌥← 等方向键")
     let arrows = |a: Action, desc: &'static str| {
         let mut keys = caps(&a.label());
         keys.push(text(t("等方向键", "+ arrows")));
         (keys, desc)
     };
-    // 没有按键、只是一句操作说明(「双击标签」)
+    // No keys, just a description of an action ("双击标签")
     let gesture = |how: &'static str, desc: &'static str| (vec![text(how)], desc);
     let tab_n = if MAC { "⌘1…⌘8" } else { "Alt+1…8" };
     let move_n = if MAC { "⌘⌃1…⌘⌃8" } else { "Ctrl+Alt+1…8" };

@@ -1,10 +1,10 @@
-//! 用户配置,读自 `~/.config/compassone/config`(更名前在 `~/.config/voiceghostty/`,启动时自动搬过来)。
-//! 极简 `key = value`,`#` 开头为注释,未知 key 与非法行一律忽略。
+//! User configuration, read from `~/.config/compassone/config` (before the rename it lived in `~/.config/voiceghostty/` and is moved over automatically at startup).
+//! Minimal `key = value`; lines starting with `#` are comments; unknown keys and malformed lines are ignored.
 //!
-//! 终端/LLM:font-family, font-size, theme, foreground, background, scrollback,
+//! Terminal/LLM: font-family, font-size, theme, foreground, background, scrollback,
 //!           llm-provider, llm-model, llm-api-key, llm-local-model, llm-local-url, correction,
 //!           skill-library-dir
-//! 语音(Rust 版新增,识别引擎可插拔):
+//! Voice (new in the Rust version, pluggable recognition engines):
 //!           voice-engine, voice-language, voice-punctuation, voice-api-url, voice-api-key,
 //!           voice-api-model, voice-command, voice-model, voice-device, voice-hold-ms
 
@@ -16,11 +16,11 @@ use crate::{claude, ollama};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LlmProvider {
-    /// 有 Claude Key 用 Claude,否则本地 Ollama
+    /// Use Claude if there's a Claude key, otherwise local Ollama
     #[default]
     Auto,
     Claude,
-    /// 旧配置里的 `apple` 也映射到这里:Apple 端侧模型不跨平台
+    /// `apple` in old configs also maps here: Apple's on-device model isn't cross-platform
     Ollama,
 }
 
@@ -42,19 +42,19 @@ impl LlmProvider {
     }
 }
 
-/// 语音识别引擎。具体实现在 vg-voice crate,这里只描述"用户选了什么"。
+/// Speech recognition engine. The implementations live in the vg-voice crate; this only describes "what the user picked".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum VoiceEngineKind {
-    /// 按可用性自动挑:内置 whisper(编译进来且有模型)→ 外部命令 → HTTP(有 Key 或本机服务)
+    /// Pick automatically by availability: built-in whisper (compiled in and has a model) -> external command -> HTTP (has a key or a local service)
     #[default]
     Auto,
-    /// OpenAI 兼容的 `/v1/audio/transcriptions`(OpenAI、Groq、本地 faster-whisper-server、whisper.cpp server…)
+    /// OpenAI-compatible `/v1/audio/transcriptions` (OpenAI, Groq, local faster-whisper-server, whisper.cpp server...)
     Http,
-    /// 任意外部命令,`{wav}` `{lang}` 占位符,读 stdout 作为结果(如 whisper.cpp 的 whisper-cli)
+    /// Any external command, with `{wav}` `{lang}` placeholders; stdout is read as the result (e.g. whisper.cpp's whisper-cli)
     Command,
-    /// 进程内 whisper.cpp(需编译时开启 `whisper` feature)
+    /// In-process whisper.cpp (requires the `whisper` feature at compile time)
     Whisper,
-    /// 关闭语音
+    /// Voice off
     Off,
 }
 
@@ -83,37 +83,37 @@ impl VoiceEngineKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceConfig {
     pub engine: VoiceEngineKind,
-    /// ISO 639-1:"zh" / "en" / "auto"。Swift 版的 zh-CN / en-US 写法同样接受
+    /// ISO 639-1: "zh" / "en" / "auto". The Swift version's zh-CN / en-US forms are also accepted
     pub language: String,
-    /// 是否要标点(HTTP 引擎通过 prompt 提示;听写 shell 命令时句号是噪音,可关)
+    /// Whether to include punctuation (HTTP engines hint via the prompt; periods are noise when dictating shell commands, so it can be turned off)
     pub punctuation: bool,
     pub api_url: String,
-    /// 为空时回退环境变量 VOICE_API_KEY / OPENAI_API_KEY
+    /// When empty, falls back to the VOICE_API_KEY / OPENAI_API_KEY environment variables
     pub api_key: String,
     pub api_model: String,
-    /// 外部命令模板,例:`whisper-cli -m ~/models/ggml-base.bin -l {lang} -nt -f {wav}`
+    /// External command template, e.g.: `whisper-cli -m ~/models/ggml-base.bin -l {lang} -nt -f {wav}`
     pub command: String,
-    /// 内置 whisper 的 ggml 模型路径;不写时在 `<配置目录>/models/` 里找 `ggml-*.bin`
+    /// ggml model path for built-in whisper; if unset, looks for `ggml-*.bin` in `<config dir>/models/`
     pub model_path: Option<PathBuf>,
-    /// 麦克风设备名(空 = 系统默认)
+    /// Microphone device name (empty = system default)
     pub device: String,
-    /// 按住说话键多久算"按住说话",低于此值视为普通点按
+    /// How long the talk key must be held to count as push-to-talk; shorter counts as a normal tap
     pub hold_ms: u64,
-    /// 说话键(egui 按键名,默认 Space;也可以是 F13–F19、Insert 等不产生字符的键)
+    /// Talk key (egui key name, default Space; can also be a non-character key like F13-F19 or Insert)
     pub ptt_key: String,
-    /// 全局热键(`ctrl+alt+space`、`f19` 等;空 = 不注册)。窗口在后台也能按住说话,目前只支持 macOS
+    /// Global hotkey (`ctrl+alt+space`, `f19`, etc.; empty = not registered). Allows push-to-talk while the window is in the background; currently macOS only
     pub global_hotkey: String,
-    /// 录音期间边说边出实时字幕(只对本机引擎生效:进程内 whisper、本机 HTTP 服务)
+    /// Show live captions while recording (only for local engines: in-process whisper, local HTTP service)
     pub live_caption: bool,
-    /// 听写模式把口述的符号名换成符号(「点」→ `.`、「横杠」→ `-`,见 rewrite 模块)
+    /// Dictation mode turns spoken symbol names into symbols ("点" (dot) -> `.`, "横杠" (dash) -> `-`, see the rewrite module)
     pub spoken_symbols: bool,
-    /// 个人词典:`(听成的, 想要的)`,两种模式都先替换
+    /// Personal dictionary: `(misheard, intended)`, applied first in both modes
     pub replacements: Vec<(String, String)>,
-    /// 整句是「清屏」「新标签」这类动作时直接执行(见 voice_commands 模块)
+    /// When the whole utterance is an action like "清屏" (clear screen) or "新标签" (new tab), execute it directly (see the voice_commands module)
     pub commands: bool,
-    /// 开始录音时把当前目录的文件名和 git 分支名当热词塞进 Whisper 提示词
+    /// When recording starts, feed file names in the current directory and the git branch name into the Whisper prompt as hotwords
     pub hotwords_auto: bool,
-    /// 手动热词(`voice-hotwords`,逗号分隔,可多行累加)
+    /// Manual hotwords (`voice-hotwords`, comma-separated, can accumulate across multiple lines)
     pub hotwords: Vec<String>,
 }
 
@@ -143,7 +143,7 @@ impl Default for VoiceConfig {
 }
 
 impl VoiceConfig {
-    /// 内置 whisper 要用的模型:配置里写了就用它(不存在则 None),否则取模型目录里的第一个 `ggml-*.bin`
+    /// Model for built-in whisper: use the configured one if set (None if it doesn't exist), otherwise the first `ggml-*.bin` in the model directory
     pub fn resolved_model(&self) -> Option<PathBuf> {
         if let Some(p) = &self.model_path {
             return p.is_file().then(|| p.clone());
@@ -174,12 +174,12 @@ impl VoiceConfig {
     }
 }
 
-/// 内置 whisper 默认的模型目录
+/// Default model directory for built-in whisper
 pub fn models_dir() -> PathBuf {
     crate::paths::config_dir().join("models")
 }
 
-/// "zh-CN" → "zh","en-US" → "en","auto" 保持
+/// "zh-CN" -> "zh", "en-US" -> "en", "auto" unchanged
 pub fn normalize_language(v: &str) -> String {
     let v = v.trim().to_ascii_lowercase();
     if v == "auto" {
@@ -194,30 +194,30 @@ fn parse_bool(v: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// 空 = 平台默认等宽字体
+    /// Empty = the platform's default monospace font
     pub font_family: String,
     pub font_size: f32,
     pub theme_name: String,
     pub foreground_override: Option<Rgb>,
     pub background_override: Option<Rgb>,
-    /// 每个窗格保留多少行滚出屏幕的历史
+    /// How many lines of scrolled-off history each pane keeps
     pub scrollback: usize,
 
     pub llm_provider: LlmProvider,
     pub llm_model: String,
-    /// 为空时回退 ANTHROPIC_API_KEY 环境变量
+    /// When empty, falls back to the ANTHROPIC_API_KEY environment variable
     pub llm_api_key: String,
 
-    /// 转写纠错(仅自然语言模式;听写模式始终原样)
+    /// Transcription correction (natural-language mode only; dictation mode is always verbatim)
     pub correction_enabled: bool,
-    /// 自然语言模式把屏幕最后几十行和上一条命令(含退出码)一起喂给 LLM,
-    /// 这样「刚才为什么报错」「把上面那个文件删掉」有所指。关掉则只给工作目录
+    /// Natural-language mode feeds the last few dozen screen lines and the previous command (with exit code) to the LLM,
+    /// so things like "why did that just fail" or "delete that file above" have a referent. When off, only the working directory is given
     pub llm_screen_context: bool,
     pub llm_local_model: String,
     pub llm_local_url: String,
 
-    /// 加载器的来源文件夹,一个文件夹一组。默认为空:`~/.claude/` 是 Claude 自己到处都加载的全局目录,
-    /// 不是可以往项目里复制的素材库
+    /// Source folders for the loader, one set per folder. Empty by default: `~/.claude/` is the global directory Claude itself loads everywhere,
+    /// not an asset library to copy into projects
     pub skill_library_dirs: Vec<PathBuf>,
 
     pub voice: VoiceConfig,
@@ -246,12 +246,12 @@ impl Default for Config {
 }
 
 impl Config {
-    /// 解析后的最终主题(已应用 fg/bg 覆盖)
+    /// The final resolved theme (fg/bg overrides applied)
     pub fn theme(&self) -> Theme {
         Theme::named(&self.theme_name).overriding(self.foreground_override, self.background_override)
     }
 
-    /// 读取并解析配置文件;文件不存在就用默认值
+    /// Read and parse the config file; use defaults if the file doesn't exist
     pub fn load() -> Config {
         std::fs::read_to_string(config_file())
             .map(|text| Config::parse(&text))
@@ -333,7 +333,7 @@ impl Config {
                         v.replacements.push(rule);
                     }
                 }
-                _ => {} // 未知 key 忽略
+                _ => {} // ignore unknown keys
             }
         }
         config

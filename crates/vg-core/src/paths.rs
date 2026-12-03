@@ -1,5 +1,5 @@
-//! 配置目录 `~/.config/compassone/`;Windows 上没有 `~/.config` 的惯例,改用系统配置目录(`%APPDATA%\compassone`)。
-//! 产品更名前(VoiceGhostty)用的是 `voiceghostty`,启动时由 [`migrate_legacy_dir`] 整体搬过来。
+//! Config directory `~/.config/compassone/`; Windows has no `~/.config` convention, so it uses the system config directory (`%APPDATA%\compassone`).
+//! Before the rename (VoiceGhostty) it was `voiceghostty`; [`migrate_legacy_dir`] moves it over wholesale at startup.
 
 use std::path::{Path, PathBuf};
 
@@ -19,13 +19,13 @@ pub fn config_dir() -> PathBuf {
     base_dir().join("compassone")
 }
 
-/// 更名前的配置目录
+/// Config directory from before the rename
 pub fn legacy_config_dir() -> PathBuf {
     base_dir().join("voiceghostty")
 }
 
-/// 把更名前的旧目录搬到新目录(配置、设置、模型、历史、用量台账一起带走)。应在读任何配置之前调用一次。
-/// 新目录还不存在时整体改名;已存在(比如被提前建出来)时逐项合并,见 [`merge_into`]。
+/// Move the pre-rename directory to the new one (config, settings, models, history, usage ledger all go along). Call once before reading any config.
+/// If the new directory doesn't exist yet, rename wholesale; if it already exists (e.g. created early), merge item by item, see [`merge_into`].
 pub fn migrate_legacy_dir() {
     if let Err(e) = migrate(&legacy_config_dir(), &config_dir()) {
         log::warn!("迁移旧配置目录失败:{e}");
@@ -44,8 +44,8 @@ fn migrate(old: &Path, new: &Path) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// 旧目录里有、新目录没有的项直接改名过去;两边都是目录就往里递归;同名文件以新目录为准、旧的留在原处。
-/// 搬空的旧目录随手删掉,所以旧目录最后只剩冲突时没搬的东西(没有就整个消失)。
+/// Items present in the old directory but not the new are renamed over; if both are directories, recurse; on a file name clash the new directory wins and the old file stays put.
+/// Emptied old directories are removed along the way, so in the end the old directory holds only what wasn't moved due to clashes (or vanishes entirely if none).
 fn merge_into(old: &Path, new: &Path) -> std::io::Result<()> {
     for entry in std::fs::read_dir(old)? {
         let entry = entry?;
@@ -56,21 +56,21 @@ fn merge_into(old: &Path, new: &Path) -> std::io::Result<()> {
             merge_into(&src, &dst)?;
         }
     }
-    let _ = std::fs::remove_dir(old); // 只删空目录
+    let _ = std::fs::remove_dir(old); // only removes empty directories
     Ok(())
 }
 
-/// 只读的 `key = value` 配置文件
+/// Read-only `key = value` config file
 pub fn config_file() -> PathBuf {
     config_dir().join("config")
 }
 
-/// GUI 设置(对应 Swift 版的 UserDefaults)
+/// GUI settings (the Swift version's UserDefaults)
 pub fn settings_file() -> PathBuf {
     config_dir().join("settings.json")
 }
 
-/// 展开开头的 `~`
+/// Expand a leading `~`
 pub fn expand_tilde(path: &str) -> PathBuf {
     if path == "~" {
         return home_dir();
@@ -81,17 +81,17 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
-/// 会话记录(每个窗格一个 .log)
+/// Session logs (one .log per pane)
 pub fn history_dir() -> PathBuf {
     config_dir().join("history")
 }
 
-/// 运行期文件(各窗格的命令边界状态文件)
+/// Runtime files (each pane's command-boundary state file)
 pub fn run_dir() -> PathBuf {
     config_dir().join("run")
 }
 
-/// 用量洞察的台账(按月一个文件)与扫描游标
+/// Usage insights ledger (one file per month) and scan cursors
 pub fn usage_dir() -> PathBuf {
     config_dir().join("usage")
 }
@@ -122,7 +122,7 @@ mod migrate_tests {
         std::fs::write(old.join("settings.json"), "{}").unwrap();
         std::fs::write(old.join("history/a.log"), "old").unwrap();
         std::fs::write(old.join("input-color"), "#old").unwrap();
-        // 新目录被提前建出来了(比如跑过一次测试)
+        // The new directory was created early (e.g. a test ran once)
         std::fs::create_dir_all(new.join("history")).unwrap();
         std::fs::write(new.join("history/b.log"), "new").unwrap();
         std::fs::write(new.join("input-color"), "#new").unwrap();
@@ -132,10 +132,10 @@ mod migrate_tests {
         assert!(new.join("settings.json").exists());
         assert!(new.join("history/a.log").exists() && new.join("history/b.log").exists());
         assert_eq!(std::fs::read_to_string(new.join("input-color")).unwrap(), "#new");
-        // 冲突的那个文件留在旧目录,其余都搬走了
+        // The conflicting file stays in the old directory; everything else was moved
         assert!(old.join("input-color").exists());
         assert!(!old.join("models").exists() && !old.join("history").exists());
-        // 没冲突时旧目录整个消失
+        // Without conflicts the old directory disappears entirely
         std::fs::remove_file(old.join("input-color")).unwrap();
         assert!(migrate(&old, &new).unwrap());
         assert!(!old.exists());

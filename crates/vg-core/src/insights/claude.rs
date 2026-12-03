@@ -1,16 +1,16 @@
-//! Claude Code 适配器:找会话文件,把 JSONL 解析成一轮一行的 `TurnRecord`。
+//! Claude Code adapter: finds session files and parses JSONL into one `TurnRecord` per turn.
 //!
-//! 文件:`~/.claude/projects/<cwd 换成 ->/<会话 id>.jsonl` 是主对话;
-//! `<会话 id>/subagents/agent-<id>.jsonl` 是子代理各自的对话(同名 `.meta.json` 里有 `agentType`)。
-//! 字段在 Claude Code 2.1.330 上核对过,解析是宽松的:缺字段就少算一项,不报错。
+//! Files: `~/.claude/projects/<cwd with / replaced by ->/<session id>.jsonl` is the main conversation;
+//! `<session id>/subagents/agent-<id>.jsonl` holds each subagent's own conversation (the same-named `.meta.json` has `agentType`).
+//! Fields were checked against Claude Code 2.1.330; parsing is lenient: a missing field just means one less item counted, no error.
 //!
-//! 几个不显然的地方:
-//! - 一次 API 响应会按内容块拆成好几条 assistant 记录,`message.id` 相同、`usage` 重复,要按 id 去重。
-//! - 一"轮"从用户发出的一句话开始(user 记录,不是工具结果、不是 isMeta),到下一句为止。
-//!   本地命令(`/clear` 之类)也是 user 记录,但它们后面没有请求,不会成行。
-//! - `system/turn_duration` 不是每轮都有,没有时用这一轮最后一条记录的时间减开始时间。
-//! - 增量解析:游标停在"最后一轮"的开头。最后一轮可能还没结束,每次都重新解析它、重新输出,
-//!   台账按去重键保留最后写入的那行,所以不会重复计数。
+//! A few non-obvious points:
+//! - One API response is split into several assistant records by content block, with the same `message.id` and repeated `usage`; dedupe by id.
+//! - A "turn" starts with a message the user sent (a user record that isn't a tool result and isn't isMeta) and runs until the next one.
+//!   Local commands (`/clear` etc.) are also user records, but no request follows them, so they don't form rows.
+//! - `system/turn_duration` isn't present for every turn; when missing, use the turn's last record time minus its start time.
+//! - Incremental parsing: the cursor stops at the start of the "last turn". The last turn may not be finished, so it is re-parsed and re-emitted each time;
+//!   the ledger keeps the last-written row per dedupe key, so nothing is double-counted.
 
 use std::collections::HashSet;
 use std::fs::File;
@@ -23,7 +23,7 @@ use serde_json::Value;
 use super::time::parse_rfc3339_ms;
 use super::{Agent, TurnRecord};
 
-/// 验证过的最高版本;遇到更新的版本面板里注明"未验证"
+/// Highest verified version; newer versions are marked "unverified" in the panel
 pub const VERIFIED_VERSION: &str = "2.1.330";
 
 const TTL_5M_MS: i64 = 5 * 60 * 1000;
@@ -33,15 +33,15 @@ pub fn projects_root() -> PathBuf {
     crate::paths::home_dir().join(".claude").join("projects")
 }
 
-/// 一个要扫描的文件
+/// A file to scan
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceFile {
     pub path: PathBuf,
-    /// 子代理文件:(父会话 id, 子代理 id)
+    /// Subagent file: (parent session id, subagent id)
     pub subagent: Option<(String, String)>,
 }
 
-/// 列出 projects 根目录下所有主对话和子代理文件
+/// List all main-conversation and subagent files under the projects root
 pub fn list_files(root: &Path) -> Vec<SourceFile> {
     let mut out = Vec::new();
     let Ok(projects) = std::fs::read_dir(root) else { return out };
@@ -72,31 +72,31 @@ pub fn list_files(root: &Path) -> Vec<SourceFile> {
     out
 }
 
-/// 每个文件的解析进度。`offset` 指向最后一轮的开头,而不是文件末尾
+/// Per-file parse progress. `offset` points at the start of the last turn, not the end of the file
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Cursor {
     pub offset: u64,
-    /// 从 `offset` 开始的那一轮的序号
+    /// Index of the turn starting at `offset`
     pub turn: u32,
-    /// `offset` 之前最后一次请求的时刻,判断缓存是否过期用
+    /// Time of the last request before `offset`, used to judge whether the cache expired
     pub last_request_ms: Option<i64>,
-    /// 这个会话用过 1 小时缓存
+    /// This session has used the 1-hour cache
     pub uses_1h: bool,
-    /// 上次看到的文件大小和修改时间,两者都没变就跳过
+    /// File size and modification time last seen; skip if neither changed
     pub size: u64,
     pub mtime_ms: i64,
-    /// 记录里见到的 Claude Code 版本
+    /// Claude Code version seen in the records
     #[serde(default)]
     pub version: String,
 }
 
-/// 解析一个文件从游标开始的部分。返回这次产出的轮次(含可能未结束的最后一轮)和新游标
+/// Parse a file from the cursor onward. Returns the turns produced this time (including a possibly unfinished last turn) and the new cursor
 pub fn parse_file(file: &SourceFile, cursor: &Cursor) -> std::io::Result<(Vec<TurnRecord>, Cursor)> {
     let mut f = File::open(&file.path)?;
     let meta = f.metadata()?;
     let size = meta.len();
     let mtime_ms = meta.modified().map(super::time::system_time_ms).unwrap_or(0);
-    // 文件比游标短:被截短或换了个文件,从头来
+    // File shorter than the cursor: truncated or replaced, start over
     let cursor = if size < cursor.offset { Cursor::default() } else { cursor.clone() };
     f.seek(SeekFrom::Start(cursor.offset))?;
     let mut data = Vec::with_capacity((size - cursor.offset) as usize);
@@ -109,7 +109,7 @@ pub fn parse_file(file: &SourceFile, cursor: &Cursor) -> std::io::Result<(Vec<Tu
         p.line(cursor.offset + start as u64, &data[start..start + pos]);
         start += pos + 1;
     }
-    // 最后一个换行之后是还在写的半行,不动它;它属于最后一轮,下次从这一轮开头重读
+    // After the last newline is a half-written line; leave it. It belongs to the last turn, which is re-read from its start next time
     let (records, mut next) = p.finish();
     next.size = size;
     next.mtime_ms = mtime_ms;
@@ -125,7 +125,7 @@ fn subagent_type(jsonl: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// 进行中的一轮
+/// The turn in progress
 #[derive(Default)]
 struct Turn {
     offset: u64,
@@ -134,7 +134,7 @@ struct Turn {
     explicit_duration: Option<u64>,
     rec: Option<TurnRecord>,
     seen_messages: HashSet<String>,
-    /// 这一轮开始时的缓存状态(游标要记)
+    /// Cache state at the start of this turn (the cursor needs to remember it)
     last_request_before: Option<i64>,
     uses_1h_before: bool,
 }
@@ -177,7 +177,7 @@ impl<'a> Parser<'a> {
             return;
         }
         let Ok(text) = std::str::from_utf8(line) else { return };
-        // 子串预筛:只有这几类记录有用,其余(api-request-blob 之类)可能很大,别逐条解析
+        // Substring prefilter: only these record kinds matter; others (api-request-blob etc.) may be large, don't parse them one by one
         let wanted = text.contains("\"type\":\"assistant\"")
             || text.contains("\"type\":\"user\"")
             || text.contains("turn_duration");
@@ -197,7 +197,7 @@ impl<'a> Parser<'a> {
                 self.version = ver.to_string();
             }
         }
-        // 主对话文件里的 sidechain 记录是旧版本把子代理写在一起的,不归主对话
+        // Sidechain records in the main conversation file are from old versions that wrote subagents inline; they don't belong to the main conversation
         if self.file.subagent.is_none() && v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             return;
         }
@@ -260,7 +260,7 @@ impl<'a> Parser<'a> {
     fn assistant(&mut self, v: &Value, ts: Option<i64>) {
         let Some(msg) = v.get("message") else { return };
         let model = msg.get("model").and_then(Value::as_str).unwrap_or("");
-        // 本地合成的消息(出错提示之类)不是真的请求
+        // Locally synthesized messages (error notices etc.) aren't real requests
         if model == "<synthetic>" {
             return;
         }
@@ -313,7 +313,7 @@ impl<'a> Parser<'a> {
                     Some(cc) => {
                         let h = cc.get("ephemeral_1h_input_tokens").and_then(Value::as_u64).unwrap_or(0);
                         let m = cc.get("ephemeral_5m_input_tokens").and_then(Value::as_u64).unwrap_or(0);
-                        // 分项和总数对不上时,差额按 5 分钟算(默认 TTL)
+                        // When the breakdown doesn't match the total, count the difference as 5 minutes (the default TTL)
                         (h, m + created.saturating_sub(h + m))
                     }
                     None => (0, created),
@@ -330,7 +330,7 @@ impl<'a> Parser<'a> {
                     r.first_context = context;
                 }
                 r.peak_context = r.peak_context.max(context + output);
-                // 距上一次请求超过 TTL,而且这次写缓存比读缓存多:缓存过期后重建
+                // More than the TTL since the previous request, and this one wrote more cache than it read: cache rebuilt after expiry
                 if let (Some(prev), Some(now)) = (last_request, ts) {
                     let ttl = if uses_1h { TTL_1H_MS } else { TTL_5M_MS };
                     if now - prev > ttl && created > read {
@@ -349,7 +349,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// 工具结果:记最大的一项输出体积
+    /// Tool result: record the largest output size
     fn tool_results(&mut self, v: &Value) {
         let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else { return };
         let mut biggest = 0u64;
@@ -373,7 +373,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// 结束当前这一轮:有请求才成行
+    /// End the current turn: it forms a row only if it had requests
     fn close_turn(&mut self) {
         let turn = std::mem::take(&mut self.cur);
         if let Some(mut r) = turn.rec {
@@ -393,7 +393,7 @@ impl<'a> Parser<'a> {
     }
 
     fn finish(mut self) -> (Vec<TurnRecord>, Cursor) {
-        // 最后一轮照样输出(可能还没结束),但游标停在它开头,下次重新解析
+        // The last turn is still emitted (it may not be finished), but the cursor stops at its start to re-parse next time
         let offset = self.cur.offset;
         let (before, before_1h) = (self.cur.last_request_before, self.cur.uses_1h_before);
         let index = self.turn_index;
@@ -411,7 +411,7 @@ impl<'a> Parser<'a> {
     }
 }
 
-/// 用户真正发出的一句话:不是工具结果、不是系统注入的 isMeta
+/// A message the user actually sent: not a tool result, not system-injected isMeta
 fn is_prompt(v: &Value) -> bool {
     if v.get("isMeta").and_then(Value::as_bool) == Some(true) || v.get("toolUseResult").is_some() {
         return false;
@@ -466,7 +466,7 @@ mod tests {
             &[
                 prompt("2026-11-22T10:00:00Z"),
                 reply("2026-11-22T10:00:05Z", "m1", (2, 1000, 0, 50), true),
-                // 同一条响应拆成的第二条记录:usage 不能再算一次
+                // Second record split from the same response: usage must not be counted again
                 reply("2026-11-22T10:00:05Z", "m1", (2, 1000, 0, 50), true),
                 tool_result("2026-11-22T10:00:06Z", 300),
                 reply("2026-11-22T10:00:09Z", "m2", (1, 10, 1000, 20), true),
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(cur.turn, 1);
         assert!(cur.uses_1h);
 
-        // 两小时后继续:超过 1 小时 TTL,缓存重建
+        // Continue two hours later: past the 1-hour TTL, cache rebuilt
         write(&path, &[reply("2026-11-22T12:00:03Z", "m3", (5, 2000, 0, 10), true)]);
         let (recs, cur2) = parse_file(&file, &cur).unwrap();
         assert_eq!(recs.len(), 1);
@@ -497,7 +497,7 @@ mod tests {
         assert_eq!(recs[0].duration_ms, 3000, "没有 turn_duration 时用时间戳差");
         assert_eq!(cur2.offset, cur.offset, "最后一轮可能没结束,游标不越过它");
 
-        // 再读一次:同一轮再输出一遍(台账按键去重),数字不变
+        // Read again: the same turn is emitted again (the ledger dedupes by key), numbers unchanged
         let (again, _) = parse_file(&file, &cur2).unwrap();
         assert_eq!(again, recs);
     }

@@ -1,13 +1,13 @@
-//! 把窗格的记录追加到 `~/.config/compassone/history/<目录>-<时间>.log`。
+//! Appends a pane's record to `~/.config/compassone/history/<dir>-<time>.log`.
 //!
-//! 数据源是终端网格而不是原始 PTY 流:行进入网格时转义序列都已生效,所以不断重绘的 TUI(claude 的转圈、
-//! 重新渲染的消息块)落下来就是你最后看到的那一行,而不是几十个画了一半的版本。只写已经滚出屏幕顶部的行
-//! (屏幕上的行还可能被重画);`finish()` 在关闭时把屏幕上剩下的也写进去。
+//! The source is the terminal grid, not the raw PTY stream: by the time a line enters the grid its escape sequences have taken effect, so a constantly redrawn TUI (claude's spinner,
+//! re-rendered message blocks) lands as the line you last saw, not dozens of half-drawn versions. Only lines already scrolled off the top of the screen are written
+//! (on-screen lines may still be redrawn); `finish()` writes the remaining on-screen lines at close.
 //!
-//! 增量写入(而不是最后整体倒出)意味着即使 scrollback 把最早的行从内存里裁掉,文件里仍有完整会话。
+//! Writing incrementally (rather than dumping everything at the end) means the file still has the full session even after scrollback trims the oldest lines from memory.
 //!
-//! 定位:alacritty 不提供"累计滚出多少行"。历史没满时,历史行数的增量就是新行数(精确);历史满了开始
-//! 轮转,或者行数反而变少(`clear`、改窗口宽度导致重排)时,在历史里找上次写过的最后几行作为锚点。
+//! Positioning: alacritty doesn't report "how many lines have scrolled off in total". While history isn't full, the growth in history lines is the number of new lines (exact); once history is full and starts
+//! rotating, or the line count shrinks (`clear`, reflow from a window width change), the last few lines written previously are searched for in history as an anchor.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -18,18 +18,18 @@ use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Term, TermMode};
 
-/// 锚点取历史末尾的几行(越长越不容易被重复行误配)
+/// The anchor is the last few lines of history (longer is less likely to be mismatched by repeated lines)
 const ANCHOR_LINES: usize = 8;
 
 pub struct SessionLogger {
     dir: PathBuf,
     started_at: String,
-    /// 上次写完时的历史行数
+    /// History line count at the end of the last write
     history_seen: usize,
     anchor: Vec<String>,
     file: Option<File>,
     open_failed: bool,
-    /// 文件第一次创建时用来命名(窗格都从家目录开始,等到真有输出时多半已经 cd 进项目了)
+    /// Used to name the file when first created (panes all start in the home dir; by the time real output arrives they've usually cd'd into a project)
     pub current_directory: Option<PathBuf>,
     pub path: Option<PathBuf>,
 }
@@ -48,19 +48,19 @@ impl SessionLogger {
         }
     }
 
-    /// 写入上次以来滚出屏幕的所有行
+    /// Write all lines that scrolled off the screen since last time
     pub fn flush<T>(&mut self, term: &Term<T>, scrollback_limit: usize) {
         self.append(term, scrollback_limit, false);
     }
 
-    /// 最后一次写入:屏幕上的行也写,然后关文件
+    /// Final write: also write the on-screen lines, then close the file
     pub fn finish<T>(&mut self, term: &Term<T>, scrollback_limit: usize) {
         self.append(term, scrollback_limit, true);
         self.file = None;
     }
 
     fn append<T>(&mut self, term: &Term<T>, scrollback_limit: usize, including_screen: bool) {
-        // 备用屏(vim、less)没有历史,编号也是自己的——记它只会往记录里掺垃圾
+        // The alternate screen (vim, less) has no history and its own numbering - recording it would only mix junk into the record
         if term.mode().contains(TermMode::ALT_SCREEN) {
             return;
         }
@@ -71,7 +71,7 @@ impl SessionLogger {
 
         let mut text = String::new();
         let start = if history > self.history_seen && history < scrollback_limit {
-            // 没满且在增长:精确
+            // Not full and growing: exact
             self.history_seen
         } else if history == self.history_seen && history < scrollback_limit {
             history
@@ -82,7 +82,7 @@ impl SessionLogger {
                     text.push_str("\n[… lines dropped: scrollback limit reached …]\n");
                     0
                 }
-                // 清屏/重排后找不到锚点:从头(历史为空时就是什么都不补)
+                // Anchor not found after clear/reflow: start from the top (with empty history, nothing is filled in)
                 None => 0,
             }
         };
@@ -102,7 +102,7 @@ impl SessionLogger {
             text.push_str(line);
             text.push('\n');
         }
-        // 此刻历史里的行都已写过,锚点就取历史的末尾
+        // Every line in history right now has been written, so the anchor is the end of history
         let tail = history_lines.len().saturating_sub(ANCHOR_LINES);
         self.anchor = history_lines[tail..].to_vec();
         self.history_seen = history;
@@ -130,15 +130,15 @@ impl SessionLogger {
                 self.file = Some(f);
                 self.path = Some(path);
             }
-            // 家目录只读、没权限……静默放弃,别每次 flush 都报
+            // Home dir read-only, no permission...: give up silently instead of reporting on every flush
             Err(_) => self.open_failed = true,
         }
     }
 }
 
-/// 在历史行里找锚点(上次历史末尾的几行),返回锚点之后第一行的下标。
-/// 先找完整锚点(取最靠下的匹配);找不到时,锚点的前半截可能已经被轮转出去,
-/// 那剩下的后半截一定正好在历史最顶上。
+/// Find the anchor (the last few lines of the previous history end) in the history lines; returns the index of the first line after it.
+/// Tries the full anchor first (taking the lowest match); if not found, the anchor's first part may have been rotated out,
+/// so the remaining tail must be exactly at the very top of history.
 fn find_anchor(lines: &[String], anchor: &[String]) -> Option<usize> {
     if anchor.is_empty() {
         return None;
@@ -154,7 +154,7 @@ fn find_anchor(lines: &[String], anchor: &[String]) -> Option<usize> {
         .find(|&k| lines[..k] == anchor[anchor.len() - k..])
 }
 
-/// 一行网格的文字:宽字符的占位格丢掉,行尾空白去掉
+/// Text of one grid line: wide-char spacer cells dropped, trailing whitespace trimmed
 pub fn line_text<T>(term: &Term<T>, line: Line) -> String {
     let grid = term.grid();
     let row = &grid[line];
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(read(&log), "a\nb\n");
         assert!(log.path.as_ref().unwrap().file_name().unwrap().to_string_lossy().starts_with("proj-"));
 
-        log.flush(&t, 100); // 没有新行
+        log.flush(&t, 100); // no new lines
         feed(&mut t, &mut p, "\nf");
         log.flush(&t, 100);
         assert_eq!(read(&log), "a\nb\nc\n");
@@ -232,13 +232,13 @@ mod tests {
         let mut p = Processor::new();
         let mut log = SessionLogger::new(dir.path().to_path_buf());
 
-        feed(&mut t, &mut p, "l1\nl2\nl3\nl4\nl5"); // 历史 = l1 l2 l3(满)
+        feed(&mut t, &mut p, "l1\nl2\nl3\nl4\nl5"); // history = l1 l2 l3 (full)
         log.flush(&t, 3);
         assert_eq!(read(&log), "l1\nl2\nl3\n");
-        feed(&mut t, &mut p, "\nl6"); // 历史轮转为 l2 l3 l4
+        feed(&mut t, &mut p, "\nl6"); // history rotates to l2 l3 l4
         log.flush(&t, 3);
         assert_eq!(read(&log), "l1\nl2\nl3\nl4\n");
-        feed(&mut t, &mut p, "\nx1\nx2\nx3\nx4\nx5"); // 锚点被挤出历史
+        feed(&mut t, &mut p, "\nx1\nx2\nx3\nx4\nx5"); // anchor pushed out of history
         log.flush(&t, 3);
         assert!(read(&log).contains("lines dropped"), "{}", read(&log));
     }

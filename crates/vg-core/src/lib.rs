@@ -1,4 +1,4 @@
-//! CompassOne 核心库。与平台、GUI 无关的逻辑都放这里,便于单测和跨平台复用。
+//! CompassOne core library. Platform- and GUI-independent logic lives here, for easy unit testing and cross-platform reuse.
 
 pub mod claude;
 pub mod claude_usage;

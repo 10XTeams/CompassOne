@@ -1,7 +1,7 @@
-//! 「下载语音模型」浮窗:选模型、看进度、取消 / 转到后台 / 重试。下载本身在 `vg_core::model_download`。
+//! "Download voice model" popup: pick a model, watch progress, cancel / send to background / retry. The download itself is in `vg_core::model_download`.
 //!
-//! 首次启动编进了 whisper 却没有模型时自动弹出;之后从状态栏的语音胶囊或设置页打开。
-//! 下载完成后把模型写进设置(`voice-model`)、立即在后台载入,不用重启。
+//! Pops up automatically on first launch when whisper is compiled in but there's no model; afterwards opened from the status-bar voice capsule or the settings page.
+//! When finished, writes the model into settings (`voice-model`) and loads it in the background right away, no restart needed.
 
 use egui::{vec2, Color32, Key, RichText, Sense, Stroke};
 
@@ -15,20 +15,20 @@ use crate::kit;
 use crate::style::{self, alpha, palette};
 
 impl CompassOneApp {
-    /// 开始下载当前选中的模型(已有同名的 .part 会接着下)
+    /// Starts downloading the selected model (resumes an existing .part of the same name)
     fn start_model_download(&mut self, ctx: &egui::Context) {
         let spec = MODELS[self.model_choice.min(MODELS.len() - 1)];
         let repaint = ctx.clone();
         self.model_download = Some(Download::start(spec, models_dir(), move || repaint.request_repaint()));
     }
 
-    /// 每帧调用:下载完成就启用模型、关浮窗、在状态栏报告
+    /// Called every frame: once the download finishes, enables the model, closes the popup, and reports in the status bar
     pub(crate) fn finish_model_download(&mut self, ctx: &egui::Context) {
         let Some(Phase::Done(path)) = self.model_download.as_ref().map(Download::phase) else { return };
         self.model_download = None;
         self.show_model_dialog = false;
         self.settings.voice_model = Some(path);
-        self.reload_config(ctx); // 顺带保存设置
+        self.reload_config(ctx); // Also saves settings
         vg_voice::preload(&self.config.voice);
         let msg = if matches!(self.config.voice.engine, VoiceEngineKind::Auto | VoiceEngineKind::Whisper) {
             vg_core::tr!("语音模型已就绪,按住 {} 说话", "Voice model ready. Hold {} to talk", self.ptt_key_label())
@@ -42,7 +42,7 @@ impl CompassOneApp {
         self.set_status(msg, false);
     }
 
-    /// 状态栏胶囊用:正在下载时的简短进度,如「下载模型 37%」
+    /// For the status-bar capsule: short progress while downloading, like "下载模型 37%" (Downloading model 37%)
     pub(crate) fn model_download_progress(&self) -> Option<String> {
         match self.model_download.as_ref()?.phase() {
             Phase::Connecting(_) => Some(t("下载模型 · 连接中", "Downloading model · connecting").into()),
@@ -83,7 +83,7 @@ impl CompassOneApp {
             );
             ui.add_space(12.0);
 
-            // 下载中仍列出全部(浮窗高度不跳),但不能改选
+            // While downloading, still list everything (so the popup height doesn't jump), but selection can't change
             for (i, spec) in MODELS.iter().enumerate() {
                 if model_row(ui, spec, i == 0, self.model_choice == i, !running).clicked() {
                     self.model_choice = i;
@@ -151,12 +151,12 @@ impl CompassOneApp {
     }
 }
 
-/// 模型目录里这个模型下到一半的字节数
+/// Bytes of this model partially downloaded in the model directory
 fn partial_bytes(spec: &ModelSpec) -> u64 {
     std::fs::metadata(models_dir().join(format!("{}.part", spec.file))).map(|m| m.len()).unwrap_or(0)
 }
 
-/// 一行可选的模型:单选圈、名字、大小、说明
+/// One selectable model row: radio circle, name, size, description
 fn model_row(ui: &mut egui::Ui, spec: &ModelSpec, recommended: bool, selected: bool, enabled: bool) -> egui::Response {
     let p = palette(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), if enabled { Sense::click() } else { Sense::hover() });
@@ -173,7 +173,7 @@ fn model_row(ui: &mut egui::Ui, spec: &ModelSpec, recommended: bool, selected: b
         painter.rect_stroke(rect, 8.0, Stroke::new(1.0, alpha(p.accent, 0.6)), egui::StrokeKind::Inside);
     }
     let c = egui::pos2(rect.min.x + 16.0, rect.center().y);
-    // 下载中没被选中的几行压暗:看得出能选什么,也看得出现在不能选
+    // While downloading, dim the unselected rows: shows what can be picked, and that it can't be picked right now
     let dim = |c: Color32| if enabled || selected { c } else { alpha(c, 0.4) };
     painter.circle_stroke(c, 6.0, Stroke::new(1.5, if selected { p.accent } else { dim(p.text3) }));
     if selected {
@@ -182,7 +182,7 @@ fn model_row(ui: &mut egui::Ui, spec: &ModelSpec, recommended: bool, selected: b
     let x = rect.min.x + 32.0;
     let title = if recommended { vg_core::tr!("{}  · 推荐", "{}  · Recommended", spec.title) } else { spec.title.to_string() };
     painter.text(egui::pos2(x, rect.min.y + 13.0), egui::Align2::LEFT_CENTER, title, crate::fonts::medium(13.0), dim(p.text));
-    // 英文说明比中文长得多:裁在大小数字左边,不叠上去
+    // English descriptions are much longer than Chinese: clip them left of the size figure instead of overlapping it
     let note_clip = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x - 72.0, rect.max.y));
     painter.with_clip_rect(note_clip.intersect(painter.clip_rect())).text(
         egui::pos2(x, rect.max.y - 12.0),
@@ -206,7 +206,7 @@ fn model_row(ui: &mut egui::Ui, spec: &ModelSpec, recommended: bool, selected: b
     }
 }
 
-/// 进度条 + 一行说明
+/// Progress bar + one line of description
 fn progress(ui: &mut egui::Ui, phase: &Phase) {
     let p = palette(ui.ctx());
     let small = |text: String, color| RichText::new(text).font(style::small()).color(color);
@@ -253,7 +253,7 @@ fn progress(ui: &mut egui::Ui, phase: &Phase) {
     }
 }
 
-/// 「45 秒」「3 分钟」「1 小时 5 分」
+/// "45 秒" "3 分钟" "1 小时 5 分" (45 s, 3 min, 1 h 5 min)
 fn duration(secs: u64) -> String {
     match secs {
         0..=59 => vg_core::tr!("{secs} 秒", "{secs} s"),

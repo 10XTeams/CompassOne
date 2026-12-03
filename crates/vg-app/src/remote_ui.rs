@@ -1,4 +1,4 @@
-//! 「手机输入」浮窗:开关、配对二维码、地址与验证码、作废链接;以及每帧把窗格列表交给服务线程。
+//! "Phone input" popup: on/off switch, pairing QR code, address and verification code, revoke link; plus handing the pane list to the server thread every frame.
 
 use egui::{vec2, Color32, Rect, RichText, Sense};
 use vg_core::i18n::t;
@@ -8,11 +8,11 @@ use crate::kit::{self, Kind};
 use crate::remote::Entry;
 use crate::style::{self, palette};
 
-/// 二维码边长(点)
+/// QR code side length (points)
 const QR_SIDE: f32 = 196.0;
 
 impl CompassOneApp {
-    /// 让服务与设置一致;开着却还没有 token 时先生成一个
+    /// Bring the server in line with the settings; if it's on but has no token yet, generate one first
     pub(crate) fn sync_remote(&mut self) {
         if self.settings.remote_enabled && self.settings.remote_token.is_empty() {
             self.settings.remote_token = vg_remote::new_token();
@@ -22,10 +22,10 @@ impl CompassOneApp {
         self.remote.apply(s.remote_enabled, &s.remote_token, s.remote_port);
     }
 
-    /// 每帧:刷新交给服务线程的窗格列表,处理手机上点的「在电脑上切过去」
+    /// Every frame: refresh the pane list handed to the server thread, handle "switch to it on the computer" taps from the phone
     pub(super) fn pump_remote(&mut self) {
         if self.settings.remote_enabled {
-            // 没起来(比如端口被占)时 apply 自己限频重试;换了 Wi-Fi、地址变了也在这里重新监听
+            // When it failed to start (e.g. port taken), apply retries with its own rate limit; switching Wi-Fi or an address change also re-listens here
             self.sync_remote();
         }
         if self.remote.server.is_none() {
@@ -41,7 +41,7 @@ impl CompassOneApp {
             let panes = tab.panes();
             for id in &panes {
                 let Some(pane) = self.ws.panes.get(id) else { continue };
-                // 分屏的标签页里每格单独一项,用各自的目录名;不分屏就用标签名(可能是手动改过的)
+                // In a split tab each pane is its own entry, using its directory name; without splits use the tab name (possibly renamed by hand)
                 let title = if panes.len() > 1 { pane.session.display_name() } else { tab_title.clone() };
                 list.push(Entry { id: *id, tab: i + 1, title, active: Some(*id) == active, handle: pane.session.handle() });
             }
@@ -74,7 +74,7 @@ impl CompassOneApp {
                     |ui| {
                         if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
                             changed = true;
-                            // 关掉就作废 token:下次打开是新链接,以前连过的设备要重新配对
+                            // Turning it off revokes the token: the next time it's a new link, and previously connected devices must pair again
                             if !self.settings.remote_enabled {
                                 self.settings.remote_token.clear();
                             }
@@ -135,7 +135,7 @@ impl CompassOneApp {
         self.show_remote = open;
     }
 
-    /// 二维码、地址、连接中的设备、作废按钮
+    /// QR code, address, connected devices, revoke button
     fn pairing(&mut self, ui: &mut egui::Ui, p: &style::Palette, reset_token: &mut bool) {
         if let Some(err) = &self.remote.error {
             ui.label(RichText::new(err).color(p.error));
@@ -143,7 +143,7 @@ impl CompassOneApp {
         }
         let Some(port) = self.remote.server.as_ref().map(|s| s.port()) else { return };
         let addrs = self.remote.addresses().to_vec();
-        // 用正在监听的地址,二维码和实际监听永远一致
+        // Use the address actually being listened on, so the QR code always matches the real listener
         let Some(std::net::IpAddr::V4(ip)) = self.remote.server.as_ref().map(|s| s.ip()) else {
             ui.label(RichText::new(t("没找到局域网地址:连上 Wi-Fi 后再打开这里", "No local network address found. Connect to Wi-Fi, then open this again")).color(p.text2));
             return;
@@ -212,11 +212,11 @@ impl CompassOneApp {
         self.code_login(ui, p, ip, port);
     }
 
-    /// 不扫码时:地址 + 验证码,在任意浏览器里手动输入
+    /// Without scanning: address + verification code, entered manually in any browser
     fn code_login(&mut self, ui: &mut egui::Ui, p: &style::Palette, ip: std::net::Ipv4Addr, port: u16) {
         let Some(code) = self.remote.server.as_ref().map(|s| s.pairing_code()) else { return };
         let base = vg_remote::base_url(ip, port);
-        // 验证码会在用过 / 连错后自己换,锁定倒计时也要走:浮窗开着就每秒刷新
+        // The verification code changes itself after use / a wrong attempt, and the lockout countdown must tick: refresh every second while the popup is open
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         ui.label(RichText::new(t("或在浏览器里打开地址,输入验证码", "Or open this address in a browser and enter the code")).color(p.text));
         ui.add_space(4.0);
@@ -261,7 +261,7 @@ impl CompassOneApp {
     }
 }
 
-/// 画二维码:白底(四格静区)黑块,深浅主题下都能扫
+/// Draw the QR code: black modules on white (four-module quiet zone), scannable in both light and dark themes
 fn paint_qr(ui: &mut egui::Ui, text: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(QR_SIDE, QR_SIDE), Sense::hover());
     let painter = ui.painter();
@@ -273,7 +273,7 @@ fn paint_qr(ui: &mut egui::Ui, text: &str) {
     for (i, dark) in cells.iter().enumerate() {
         if *dark {
             let (x, y) = ((i % n) as f32, (i / n) as f32);
-            // 稍微外扩半个像素,免得相邻黑块之间露出细缝
+            // Expand by half a pixel so no hairline gaps show between adjacent black modules
             let r = Rect::from_min_size(origin + vec2(x * cell, y * cell), vec2(cell, cell)).expand(0.25);
             painter.rect_filled(r, 0.0, Color32::BLACK);
         }

@@ -1,11 +1,11 @@
-//! 版本信息。版本号的唯一来源是 Cargo.toml 的 workspace version;提交号与构建时刻由 build.rs 注入。
+//! Version info. The single source of the version number is the workspace version in Cargo.toml; the commit hash and build time are injected by build.rs.
 
-/// 市场版本号,如 `1.0.0`
+/// Marketing version, e.g. `1.0.0`
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// 构建自哪个提交,如 `abc1234` 或 `abc1234+`(带未提交改动)
+/// The commit it was built from, e.g. `abc1234` or `abc1234+` (with uncommitted changes)
 pub const GIT_COMMIT: &str = env!("VG_GIT_COMMIT");
 
-/// 设置窗口底部那行:`v1.0.0 (abc1234+)`。提交号未知时只给版本号
+/// The line at the bottom of the settings window: `v1.0.0 (abc1234+)`. Only the version when the commit is unknown
 pub fn label() -> String {
     match GIT_COMMIT {
         "" | "unknown" => format!("v{VERSION}"),
@@ -13,7 +13,7 @@ pub fn label() -> String {
     }
 }
 
-/// 悬停提示:加上构建时刻,用来区分同一提交的两次构建
+/// Hover tooltip: adds the build time, to tell apart two builds of the same commit
 pub fn detail() -> String {
     let built = env!("VG_BUILD_EPOCH")
         .parse::<i64>()

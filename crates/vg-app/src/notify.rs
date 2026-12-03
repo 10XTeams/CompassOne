@@ -1,8 +1,8 @@
-//! 系统通知。macOS 用 `osascript -e 'display notification'`:零依赖、不弹权限请求(通知归 Script Editor 名下,
-//! 系统设置里显示为「脚本编辑器」)。Linux 用 `notify-send`(没有就静默)。Windows 暂无。
-//! 都是在后台线程里起子进程,不阻塞监视线程。
+//! System notifications. macOS uses `osascript -e 'display notification'`: zero dependencies, no permission prompt (notifications belong to Script Editor,
+//! shown in System Settings as "Script Editor"). Linux uses `notify-send` (silent if missing). Windows not yet supported.
+//! All spawn a child process on a background thread, so the watcher thread isn't blocked.
 
-/// 发一条通知。标题 / 正文里的引号会被转义,不会把脚本拆坏
+/// Send a notification. Quotes in the title / body are escaped so they can't break the script
 pub fn send(title: &str, body: &str) {
     let (title, body) = (title.to_string(), body.to_string());
     std::thread::spawn(move || {

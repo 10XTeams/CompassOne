@@ -1,8 +1,8 @@
-//! 可插拔识别引擎。所有引擎都是"整段录音 → 文本"(按住说话,松开后识别)。
+//! Pluggable recognition engines. All engines are "whole recording → text" (push to talk, recognize on release).
 //!
-//! - [`HttpEngine`]:OpenAI 兼容 `/v1/audio/transcriptions`。OpenAI、Groq、Azure 等云服务,
-//!   以及本机的 faster-whisper-server / whisper.cpp server / speaches 都走这个协议
-//! - [`CommandEngine`]:任意外部命令,`{wav}` `{lang}` 占位,读 stdout。最灵活,例如 whisper.cpp 的 `whisper-cli`
+//! - [`HttpEngine`]: OpenAI-compatible `/v1/audio/transcriptions`. Cloud services like OpenAI, Groq, Azure,
+//!   as well as local faster-whisper-server / whisper.cpp server / speaches all speak this protocol
+//! - [`CommandEngine`]: any external command with `{wav}` `{lang}` placeholders, reading stdout. Most flexible, e.g. whisper.cpp's `whisper-cli`
 
 use std::process::Command;
 use std::time::Duration;
@@ -19,7 +19,7 @@ pub struct TranscribeOptions {
     /// "zh" / "en" / "auto"
     pub language: String,
     pub punctuation: bool,
-    /// 热词(项目名、文件名、分支名…),附在提示词末尾让模型认得这些拼法
+    /// Hot words (project names, file names, branch names...), appended to the prompt so the model knows these spellings
     pub hotwords: Vec<String>,
 }
 
@@ -30,8 +30,8 @@ impl Default for TranscribeOptions {
 }
 
 impl TranscribeOptions {
-    /// 固定部分的提示词:中文时要求简体(否则常出繁体),关标点时给无标点示例。
-    /// 复读检测只跟这部分比:热词本身就是用户可能说出口的词,不能因为识别结果正好是个文件名就当成幻听
+    /// Fixed part of the prompt: for Chinese, ask for Simplified (otherwise it often outputs Traditional); with punctuation off, give an unpunctuated example.
+    /// Echo detection compares only against this part: hot words are words the user may actually say, so a result that happens to be a file name mustn't be taken as a hallucination
     pub fn base_prompt(&self) -> Option<String> {
         match (self.language.as_str(), self.punctuation) {
             ("zh", true) => Some("以下是普通话的句子，使用简体中文。".into()),
@@ -41,7 +41,7 @@ impl TranscribeOptions {
         }
     }
 
-    /// 实际送给引擎的提示词:固定部分 + 热词列表
+    /// Prompt actually sent to the engine: fixed part + hot word list
     pub fn prompt(&self) -> Option<String> {
         let base = self.base_prompt();
         if self.hotwords.is_empty() {
@@ -57,18 +57,18 @@ impl TranscribeOptions {
 }
 
 pub trait SpeechEngine: Send + Sync {
-    /// 显示在状态栏的名字
+    /// Name shown in the status bar
     fn name(&self) -> String;
-    /// `clip` 已是 16 kHz 单声道、已裁静音
+    /// `clip` is already 16 kHz mono with silence trimmed
     fn transcribe(&self, clip: &AudioClip, opts: &TranscribeOptions) -> anyhow::Result<String>;
-    /// 录音期间能否每秒多跑几次识别做实时字幕。只有本机引擎(进程内 whisper、本机 HTTP 服务)
-    /// 才值得:云端按次计费,外部命令每次要起进程
+    /// Whether recognition can run several times a second during recording for live captions. Only worth it for local engines (in-process whisper, local HTTP service):
+    /// cloud bills per request, and external commands spawn a process each time
     fn supports_live(&self) -> bool {
         false
     }
 }
 
-// MARK: - HTTP(OpenAI 兼容)
+// MARK: - HTTP (OpenAI-compatible)
 
 pub struct HttpEngine {
     pub url: String,
@@ -77,7 +77,7 @@ pub struct HttpEngine {
 }
 
 impl HttpEngine {
-    /// 指向本机服务(不需要 Key,且必须绕过系统代理)
+    /// Points at a local service (no key needed, and must bypass the system proxy)
     pub fn is_local(&self) -> bool {
         ["://127.0.0.1", "://localhost", "://[::1]", "://0.0.0.0"]
             .iter()
@@ -110,7 +110,7 @@ impl SpeechEngine for HttpEngine {
         }
 
         let mut builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60));
-        // 本机服务必须绕过系统代理(见 vg-core::ollama 的说明)
+        // Local services must bypass the system proxy (see the notes in vg-core::ollama)
         if self.is_local() {
             builder = builder.no_proxy();
         }
@@ -150,15 +150,15 @@ fn truncate(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-// MARK: - 外部命令
+// MARK: - External command
 
 pub struct CommandEngine {
-    /// 例:`whisper-cli -m ~/models/ggml-base.bin -l {lang} -nt -f {wav}`
+    /// Example: `whisper-cli -m ~/models/ggml-base.bin -l {lang} -nt -f {wav}`
     pub template: String,
 }
 
 impl CommandEngine {
-    /// 替换占位符。路径按平台 shell 规则加引号,防止空格/特殊字符把命令拆坏。
+    /// Substitute placeholders. Paths are quoted per the platform shell's rules so spaces / special characters don't break the command.
     fn render(&self, wav_path: &str, lang: &str) -> String {
         self.template
             .replace("{wav}", &shell_quote(wav_path))
@@ -206,7 +206,7 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-/// 统一清洗:多行拼成一行,去掉 Whisper 的 [BLANK_AUDIO] / [Music] / (音乐) 之类标注
+/// Common cleanup: join multiple lines into one, strip Whisper annotations like [BLANK_AUDIO] / [Music] / (音乐)
 pub fn clean_transcript(raw: &str) -> String {
     let mut out = String::new();
     for line in raw.lines() {
@@ -236,8 +236,8 @@ fn strip_annotations(line: &str) -> String {
     out.trim().to_string()
 }
 
-/// Whisper 在静音 / 纯噪音上最常"幻听"出的句子:训练语料里字幕收尾的套话。
-/// 比较前先归一化(去掉标点、空白,转小写),整句命中即视为没听到声音
+/// Sentences Whisper most often "hallucinates" on silence / pure noise: stock subtitle sign-offs from its training data.
+/// Normalized before comparing (punctuation and whitespace removed, lowercased); a whole-sentence match counts as no speech heard
 const HALLUCINATED_SENTENCES: &[&str] = &[
     "谢谢观看",
     "謝謝觀看",
@@ -262,7 +262,7 @@ const HALLUCINATED_SENTENCES: &[&str] = &[
     "ご視聴ありがとうございました",
     "시청해주셔서감사합니다",
 ];
-/// 出现这些片段的,不管整句是什么都是幻听(字幕组署名)
+/// Any result containing these fragments is a hallucination regardless of the rest (subtitle group credits)
 const HALLUCINATION_MARKERS: &[&str] = &[
     "amaraorg",
     "明镜与点点",
@@ -280,12 +280,12 @@ const HALLUCINATION_MARKERS: &[&str] = &[
     "字幕制作",
 ];
 
-/// 只留字母数字(含汉字)并转小写,比较时忽略标点、空白与大小写
+/// Keep only letters and digits (including CJK characters) and lowercase, so comparisons ignore punctuation, whitespace and case
 fn normalize(text: &str) -> Vec<char> {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
-/// 识别结果是不是 Whisper 对静音 / 噪音的幻听(见 [`HALLUCINATED_SENTENCES`])
+/// Whether the result is a Whisper hallucination on silence / noise (see [`HALLUCINATED_SENTENCES`])
 pub fn is_hallucination(text: &str) -> bool {
     let norm: String = normalize(text).into_iter().collect();
     if norm.is_empty() {
@@ -295,8 +295,8 @@ pub fn is_hallucination(text: &str) -> bool {
         || HALLUCINATION_MARKERS.iter().any(|m| norm.contains(m))
 }
 
-/// 识别结果是不是在复读提示词。没有语音时 Whisper 常把 initial prompt 吐回来(噪音 → "再用简体中文")。
-/// 判定:与提示词的最长公共子串至少 4 个字,且覆盖了识别结果的七成以上。
+/// Whether the result is echoing the prompt. With no speech, Whisper often spits the initial prompt back (noise → "再用简体中文").
+/// Rule: the longest common substring with the prompt is at least 4 characters and covers over 70% of the result.
 pub fn echoes_prompt(text: &str, prompt: &str) -> bool {
     let t = normalize(text);
     let p = normalize(prompt);
@@ -318,7 +318,7 @@ pub fn echoes_prompt(text: &str, prompt: &str) -> bool {
     best >= 4 && best * 10 >= t.len() * 7
 }
 
-/// 中文与中文之间不加空格,其他情况加
+/// No space between two Chinese segments, a space otherwise
 fn needs_space(prev: &str, next: &str) -> bool {
     let is_cjk = |c: char| ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{FF00}'..='\u{FFEF}').contains(&c);
     let a = prev.chars().last().map(is_cjk).unwrap_or(false);
@@ -375,7 +375,7 @@ mod tests {
         };
         assert_eq!(opts.prompt().unwrap(), "以下是普通话的句子，使用简体中文。 词汇:CompassOne, Cargo.toml");
         assert_eq!(opts.base_prompt().unwrap(), "以下是普通话的句子，使用简体中文。");
-        // 识别结果恰好是个热词:与固定提示词不相似,不能被当成复读
+        // Result happens to be a hot word: not similar to the fixed prompt, so it mustn't be treated as an echo
         assert!(!echoes_prompt("CompassOne", &opts.base_prompt().unwrap()));
         let en = TranscribeOptions { language: "en".into(), hotwords: vec!["egui".into()], ..Default::default() };
         assert_eq!(en.prompt().unwrap(), "Vocabulary: egui");
@@ -394,7 +394,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn command_engine_reads_stdout() {
-        // 用 wc -c 当"识别器":输出 WAV 字节数,验证临时文件确实写入并传进了命令
+        // Use wc -c as the "recognizer": it prints the WAV byte count, verifying the temp file was written and passed to the command
         let e = CommandEngine { template: "wc -c < {wav} | tr -d ' '".into() };
         let clip = AudioClip { samples: vec![0.1; 100], sample_rate: 16_000 };
         let opts = TranscribeOptions { language: "en".into(), punctuation: true, ..Default::default() };

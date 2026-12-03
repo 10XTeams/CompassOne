@@ -1,17 +1,17 @@
-//! 单价表与厂家归类。
+//! Price table and vendor grouping.
 //!
-//! 内置单价对照的是 Anthropic 官方价目(Claude API 技能的模型表与缓存定价说明,缓存于 2026-11-03):
-//! 缓存写 5 分钟 = 1.25 × 输入、1 小时 = 2 × 输入;缓存读各模型不同,官方单列了的按单列值,
-//! 没单列的按通用的 0.1 × 输入。Codex 的模型官方价目还没核对,先不内置,费用显示"—"。
-//! 用户可以在设置里按模型覆盖(`insights-prices`)。
+//! Built-in prices follow Anthropic's official pricing (the Claude API skill's model table and cache pricing notes, cached on 2026-11-03):
+//! 5-minute cache write = 1.25 × input, 1-hour = 2 × input; cache reads vary by model, using the listed value where the docs list one
+//! and the generic 0.1 × input otherwise. Codex model prices haven't been checked against official pricing, so they're not built in and cost shows "—".
+//! Users can override per model in settings (`insights-prices`).
 //!
-//! 订阅套餐不按 token 计费,这里算出来的只是"折合费用",用来比较轻重。
+//! Subscription plans aren't billed per token, so the numbers here are only "equivalent cost", for comparing how heavy usage is.
 
 use std::collections::BTreeMap;
 
 use super::TurnRecord;
 
-/// 每百万 token 的美元单价
+/// USD price per million tokens
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Price {
     pub input: f64,
@@ -22,18 +22,18 @@ pub struct Price {
 }
 
 impl Price {
-    /// 按官方的倍率由输入、缓存读、输出三项推出缓存写
+    /// Derives cache-write prices from input, cache read, and output using the official multipliers
     const fn anthropic(input: f64, cache_read: f64, output: f64) -> Price {
         Price { input, cache_write_5m: input * 1.25, cache_write_1h: input * 2.0, cache_read, output }
     }
 
-    /// 设置里的写法:[输入, 缓存写 5 分钟, 缓存写 1 小时, 缓存读, 输出]
+    /// Settings format: [input, 5-minute cache write, 1-hour cache write, cache read, output]
     pub fn from_array(a: [f64; 5]) -> Price {
         Price { input: a[0], cache_write_5m: a[1], cache_write_1h: a[2], cache_read: a[3], output: a[4] }
     }
 }
 
-/// (模型 id 前缀, 单价)。按前缀匹配,长的在前,这样 `claude-opus-5-5` 不会被 `claude-opus-5` 吃掉
+/// (model id prefix, prices). Matched by prefix, longer first, so `claude-opus-5-5` isn't swallowed by `claude-opus-5`
 const BUILTIN: &[(&str, Price)] = &[
     ("claude-fable-5-2", Price::anthropic(8.0, 0.20, 40.0)),
     ("claude-mythos-5-2", Price::anthropic(8.0, 0.20, 40.0)),
@@ -49,12 +49,12 @@ const BUILTIN: &[(&str, Price)] = &[
     ("claude-sonnet-5-5", Price::anthropic(2.0, 0.10, 10.0)),
     ("claude-sonnet-5", Price::anthropic(2.0, 0.20, 10.0)),
     ("claude-sonnet-4-6", Price::anthropic(3.0, 0.30, 15.0)),
-    // Haiku 5.5:提示超过 100K 时单价是 $0.50 / $2.50,按轮次记账分不出来,这里按 100K 以内计
+    // Haiku 5.5: prompts over 100K cost $0.50 / $2.50, which per-turn accounting can't distinguish; priced as under 100K here
     ("claude-haiku-5-5", Price::anthropic(0.10, 0.01, 0.50)),
     ("claude-haiku-4-5", Price::anthropic(1.0, 0.10, 5.0)),
 ];
 
-/// 内置单价 + 用户覆盖
+/// Built-in prices + user overrides
 #[derive(Debug, Clone, Default)]
 pub struct PriceTable {
     overrides: BTreeMap<String, Price>,
@@ -74,7 +74,7 @@ impl PriceTable {
     }
 }
 
-/// 去掉 `[1m]` 这类后缀、统一小写
+/// Strips suffixes like `[1m]` and lowercases
 fn normalize(model: &str) -> String {
     model.split('[').next().unwrap_or(model).trim().to_ascii_lowercase()
 }
@@ -88,7 +88,7 @@ pub fn cost_of(p: &Price, r: &TurnRecord) -> f64 {
         / 1_000_000.0
 }
 
-/// 厂家归类,筛选条和模型表按它分组;认不出的归到"其他"
+/// Vendor grouping, used to group the filter bar and model table; unrecognized ones go under "其他" (Other)
 pub fn vendor_of(model: &str) -> &'static str {
     let m = model.to_ascii_lowercase();
     if m.starts_with("claude") {

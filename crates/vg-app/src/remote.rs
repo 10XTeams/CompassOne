@@ -1,7 +1,7 @@
-//! 手机输入的 App 一侧:把窗格交给 `vg-remote` 的服务线程。
+//! The App side of phone input: hands panes to the `vg-remote` server thread.
 //!
-//! 窗格列表(标题、顺序、谁是活动窗格)由 UI 线程每帧刷新;读状态灯、读屏幕、写输入都在服务线程里
-//! 经 [`PaneHandle`] 直接做,不等重绘 —— 人不在 Mac 前时窗口多半在后台甚至锁屏,不能指望 UI 线程。
+//! The pane list (titles, order, which pane is active) is refreshed by the UI thread every frame; reading status lights, reading the screen and writing input are all done
+//! directly on the server thread via [`PaneHandle`] without waiting for a repaint - when you're away from the Mac the window is likely in the background or even locked, so the UI thread can't be relied on.
 
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
@@ -12,9 +12,9 @@ use vg_remote::{Command, Host, PaneInfo, Server, Snapshot};
 
 use crate::terminal::session::PaneHandle;
 
-/// 手机上看到的屏幕行数
+/// Number of screen lines shown on the phone
 const SCREEN_LINES: usize = 80;
-/// 文字写进去之后隔一会儿再回车:claude 会把紧跟在一大段输入后面的回车当成粘贴里的换行
+/// Press Return a moment after writing the text: claude treats a Return right after a big chunk of input as a newline inside a paste
 const ENTER_DELAY: Duration = Duration::from_millis(120);
 
 pub(crate) struct Entry {
@@ -27,7 +27,7 @@ pub(crate) struct Entry {
 
 pub(crate) struct RemoteHost {
     panes: Mutex<Vec<Entry>>,
-    /// 手机上点了「在 Mac 上切过去」,等 UI 线程处理
+    /// "在 Mac 上切过去" (Switch to it on the Mac) was tapped on the phone; waiting for the UI thread to handle it
     focus: Mutex<Option<u64>>,
     ctx: egui::Context,
 }
@@ -90,7 +90,7 @@ impl Host for RemoteHost {
             Command::Text { pane, text, enter } => {
                 let Some(h) = self.handle(pane) else { return false };
                 if !text.is_empty() {
-                    // 多行按粘贴处理,免得每一行都被 shell 当场执行
+                    // Multi-line text is handled as a paste so the shell doesn't execute each line on the spot
                     if text.contains('\n') {
                         h.paste(&text);
                     } else {
@@ -120,28 +120,28 @@ impl Host for RemoteHost {
     }
 }
 
-/// 服务没起来时隔多久重试
+/// How long to wait before retrying when the server failed to start
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
-/// 服务要用的 token、监听地址、端口:任何一项变了就重启服务
+/// Token, listen address and port the server uses: restart the server if any of them changes
 type Want = (String, Ipv4Addr, u16);
 
-/// 「手机输入」的运行状态
+/// Runtime state of "phone input"
 pub(crate) struct Remote {
     pub host: Arc<RemoteHost>,
     pub server: Option<Server>,
-    /// 服务起不来的原因(端口被占用等)
+    /// Why the server couldn't start (port in use, etc.)
     pub error: Option<String>,
     running: Option<Want>,
-    /// 上次没起来的设置和时间:隔一会儿再试,端口空出来后自己恢复
+    /// Settings and time of the last failed start: retry after a while, recovering by itself once the port frees up
     failed: Option<(Want, Instant)>,
-    /// 本机局域网地址(两秒刷新一次)与用户选的那个;没选或选的不在了就用第一个
+    /// Local LAN addresses (refreshed every two seconds) and the one the user picked; if none picked or it's gone, use the first
     addrs: Vec<(String, Ipv4Addr)>,
     addrs_at: Option<Instant>,
     pub addr_choice: Option<Ipv4Addr>,
-    /// HTTPS 证书;换了地址且不在证书里时重新生成
+    /// HTTPS certificate; regenerated when the address changes and isn't in the certificate
     identity: Option<vg_remote::tls::Identity>,
-    /// 测试用:只在 127.0.0.1 上监听,证书只放内存
+    /// For tests: listen only on 127.0.0.1, keep the certificate in memory only
     pub loopback_only: bool,
 }
 
@@ -162,12 +162,12 @@ impl Remote {
     }
 
     fn stop(&mut self) {
-        // drop 时会等正在执行的指令做完,之后到的请求都被拒绝
+        // On drop it waits for in-flight commands to finish; requests arriving after that are rejected
         self.server = None;
         self.running = None;
     }
 
-    /// 让服务和设置一致:关着或没有局域网地址就停;开着且 token / 地址 / 端口变了就重启
+    /// Keep the server in line with the settings: stop if off or no LAN address; restart if on and the token / address / port changed
     pub fn apply(&mut self, enabled: bool, token: &str, port: u16) {
         let ip = if self.loopback_only { Some(Ipv4Addr::LOCALHOST) } else { self.chosen_ip() };
         let (true, Some(ip)) = (enabled, ip) else {
@@ -183,7 +183,7 @@ impl Remote {
         if self.failed.as_ref().is_some_and(|(w, at)| *w == want && at.elapsed() < RETRY_AFTER) {
             return;
         }
-        // 先停旧的,释放端口
+        // Stop the old one first to free the port
         self.stop();
         match self.tls_for(ip).and_then(|tls| Server::start(ip, port, token, self.host.clone(), tls)) {
             Ok(s) => {
@@ -204,7 +204,7 @@ impl Remote {
         }
     }
 
-    /// 切了界面语言:没起来的话清掉旧语言的报错,下一帧立即重试并用新语言重写
+    /// The UI language changed: if the server isn't up, clear the error in the old language, retry next frame and rewrite it in the new language
     pub fn relocalize(&mut self) {
         if self.failed.take().is_some() {
             self.error = None;
@@ -212,7 +212,7 @@ impl Remote {
         }
     }
 
-    /// 证书要覆盖 `ip`;顺带把本机其他局域网地址也放进去,切地址时不用每次换证书
+    /// The certificate must cover `ip`; other local LAN addresses are included too, so switching addresses doesn't need a new certificate each time
     fn tls_for(&mut self, ip: Ipv4Addr) -> std::io::Result<Arc<vg_remote::TlsConfig>> {
         if !self.identity.as_ref().is_some_and(|id| id.covers(ip)) {
             let mut ips: Vec<Ipv4Addr> = self.addrs.iter().map(|(_, a)| *a).collect();
@@ -236,7 +236,7 @@ impl Remote {
         &self.addrs
     }
 
-    /// 二维码上的、也是服务监听的地址
+    /// The address in the QR code, which is also the address the server listens on
     pub fn chosen_ip(&mut self) -> Option<Ipv4Addr> {
         let choice = self.addr_choice;
         let addrs = self.addresses();

@@ -1,7 +1,7 @@
-//! 用量洞察的后台线程:定时扫描 Claude Code 的会话记录、整理台账,面板从这里拿整理好的数据。
+//! Background thread for usage insights: periodically scans Claude Code session records and maintains the ledger; the panel gets processed data from here.
 //!
-//! 三个触发点:启动时距上次成功扫描超过一个周期就补扫;运行期间每个周期一次(墙上时钟判断,
-//! 休眠期间线程不跑);打开面板时总是先扫一次。扫描本身在这个线程里做,不卡界面和监视线程。
+//! Three triggers: at startup, catch up if more than one period has passed since the last successful scan; once per period while running (judged by wall clock;
+//! the thread doesn't run during sleep); and always once when the panel opens. Scanning happens on this thread, so it doesn't stall the UI or the monitor thread.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -10,17 +10,17 @@ use std::time::Duration;
 
 use vg_core::insights::{claude, ledger, scan, TurnRecord};
 
-/// 面板读的快照
+/// Snapshot the panel reads
 #[derive(Default, Clone)]
 pub struct Snapshot {
     pub records: Arc<Vec<TurnRecord>>,
-    /// 正在扫描:(已处理文件, 总数)
+    /// Scanning in progress: (files processed, total)
     pub progress: Option<(usize, usize)>,
     pub last_scan_ms: Option<i64>,
     pub error: Option<String>,
-    /// 记录里见到的 Claude Code 版本比验证过的新
+    /// The Claude Code version seen in the records is newer than the verified one
     pub unverified_version: Option<String>,
-    /// 每次数据变了加一,面板据此决定要不要重算汇总
+    /// Incremented each time the data changes; the panel uses it to decide whether to recompute aggregates
     pub generation: u64,
 }
 
@@ -37,7 +37,7 @@ pub struct Insights {
 }
 
 impl Insights {
-    /// `background`:是否定时扫描(设置里关掉时只在打开面板时扫)
+    /// `background`: whether to scan periodically (when turned off in settings, scan only when the panel opens)
     pub fn start(ctx: egui::Context, period_minutes: u32, background: bool) -> Insights {
         Self::start_with(ctx, claude::projects_root(), ledger::usage_dir(), period_minutes, background)
     }
@@ -84,7 +84,7 @@ impl Insights {
         self.state.lock().unwrap().clone()
     }
 
-    /// 截图 / 测试用:直接换成给定的数据
+    /// For screenshots / tests: replace with the given data directly
     #[cfg(test)]
     pub fn replace(&self, snap: Snapshot) {
         let mut s = self.state.lock().unwrap();

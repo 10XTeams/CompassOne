@@ -47,13 +47,13 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
-          # 「## [1.2.0] — 日期」到下一个「## [」之间的内容
+          # Content between "## [1.2.0] — date" and the next "## ["
           awk -v v="$VERSION" 'index($0, "## [" v "]") == 1 {on=1; next} /^## \[/ {on=0} on && !/^\[[^]]*\]: /' CHANGELOG.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
             echo "CHANGELOG.md has no section for $VERSION — run scripts/bump-version.sh before tagging" >&2
             exit 1
           fi
-          # 去掉开头的空行
+          # Drop leading blank lines
           sed -i '' -e '/./,$!d' notes.md
           cat >> notes.md <<'EOF_INSTALL'
 

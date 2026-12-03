@@ -1,5 +1,5 @@
-//! 线条图标,直接用画笔画。不用 emoji:各平台字体不一定有(之前 🧩 ⇧ ✕ 都显示成方块),
-//! 风格也对不齐。所有图标画在 16×16 的网格上,线宽统一,随尺寸缩放。
+//! Line icons, drawn directly with the painter. No emoji: platform fonts may lack them (🧩 ⇧ ✕ all used to render as boxes),
+//! and the styles don't match. All icons are drawn on a 16×16 grid with a uniform stroke width, scaled with size.
 
 use std::f32::consts::{PI, TAU};
 
@@ -27,29 +27,29 @@ pub enum Icon {
     Play,
     Expand,
     Collapse,
-    /// 侧边栏:一个框,左边隔出一栏
+    /// Sidebar: a frame with a column partitioned off on the left
     Sidebar,
-    /// 用量洞察:三根高低不一的柱子
+    /// Usage insights: three bars of different heights
     Chart,
-    /// 手机输入:一部手机
+    /// Phone input: a phone
     Phone,
-    /// 常用项目:文件夹里一个启动三角(进目录并启动 Claude)
+    /// Favorite projects: a launch triangle inside a folder (enter the directory and start Claude)
     FolderPlay,
-    /// 更多:横排三个点(收起来的快捷按钮)
+    /// More: three dots in a row (collapsed quick buttons)
     More,
-    /// 文件预览:一棵小目录树
+    /// File preview: a small directory tree
     FolderTree,
-    /// 文件:折角的一页纸
+    /// File: a page with a folded corner
     File,
-    /// 图标视图:2×2 的方块
+    /// Icon view: 2×2 squares
     Grid,
-    /// 列表视图:一行一条
+    /// List view: one item per row
     List,
-    /// 预览视图:上面一大格,下面一排小格
+    /// Preview view: one large cell on top, a row of small cells below
     Gallery,
-    /// 显示隐藏文件:一只眼睛
+    /// Show hidden files: an eye
     Eye,
-    /// 不显示隐藏文件:眼睛上一道斜杠
+    /// Hide hidden files: an eye with a slash through it
     EyeOff,
 }
 
@@ -103,7 +103,7 @@ impl Pen<'_> {
     }
 }
 
-/// 在 rect 中心画一个边长 size 的图标
+/// Draw an icon of side length size centered in rect
 pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color32) {
     let unit = size / 16.0;
     let origin = rect.center() - vec2(8.0, 8.0) * unit;
@@ -120,7 +120,7 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
         }
         Icon::Gear => {
             pen.circle(8.0, 8.0, 2.2);
-            // 齿轮外廓:8 个齿,内外半径交替
+            // Gear outline: 8 teeth, alternating inner and outer radius
             let mut pts = vec![];
             let teeth = 8;
             for i in 0..teeth * 4 {

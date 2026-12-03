@@ -1,24 +1,24 @@
-//! Shell 选择与 zsh 集成(ZDOTDIR 包装)。
+//! Shell selection and zsh integration (ZDOTDIR wrapper).
 //!
-//! 对 zsh,写一个 ZDOTDIR 包装目录(`~/.config/compassone/shell/`),其中的点文件先 source 用户真正的
-//! `~/.z*`,再追加 CompassOne 的集成。放在 `.zshrc` 里执行,意味着**首个提示符绘制前**就已生效,不闪。
-//! - **输入高亮**:`line-pre-redraw` 钩子给正在输入的命令行上色,每次重绘用内建 `read` 读颜色文件(无子进程),
-//!   所以设置里改色立即对所有标签页生效
-//! - **命令边界**:`preexec`/`precmd` 把 `C <n>`(下一行跟命令原文)/ `D <n> <退出码>` 写进 `$VG_STATE_FILE`
-//!   (zsh 内建重定向,无子进程),App 轮询它驱动精确的状态灯,命令原文与退出码还喂给自然语言模式的 LLM。
-//!   alacritty_terminal 会丢弃不认识的 OSC,所以没法像 Swift 版那样走 OSC 133;OSC 133 仍照发,换别的终端也能用
+//! For zsh, write a ZDOTDIR wrapper directory (`~/.config/compassone/shell/`) whose dotfiles first source the user's real
+//! `~/.z*`, then append CompassOne's integration. Running it from `.zshrc` means it takes effect **before the first prompt is drawn**, with no flicker.
+//! - **Input highlighting**: a `line-pre-redraw` hook colors the command line being typed, reading the color file with the builtin `read` on every redraw (no subprocess),
+//!   so color changes in settings apply to all tabs immediately
+//! - **Command boundaries**: `preexec`/`precmd` write `C <n>` (followed by the command text on the next line) / `D <n> <exit code>` to `$VG_STATE_FILE`
+//!   (zsh builtin redirection, no subprocess); the App polls it to drive accurate status lights, and the command text and exit code are also fed to the natural-language mode LLM.
+//!   alacritty_terminal drops OSCs it doesn't recognize, so we can't use OSC 133 like the Swift version; OSC 133 is still emitted so other terminals work too
 //!
-//! 包装目录用 `shell-rs/` 而不是 Swift 版的 `shell/`:两个 App 每次开窗格都会重写自己的版本,共用会互相覆盖。
+//! The wrapper directory is `shell-rs/` rather than the Swift version's `shell/`: both Apps rewrite their own version every time a pane opens, so sharing would make them overwrite each other.
 
 use std::path::{Path, PathBuf};
 
 use crate::paths::config_dir;
 use crate::settings::Settings;
 
-/// 要启动的 shell 程序
+/// The shell program to launch
 pub fn default_shell() -> String {
     if cfg!(windows) {
-        // pwsh(PowerShell 7)优先,没有再用系统自带的 powershell
+        // Prefer pwsh (PowerShell 7); fall back to the system's built-in powershell
         return if which("pwsh.exe") { "pwsh.exe".into() } else { "powershell.exe".into() };
     }
     std::env::var("SHELL")
@@ -33,8 +33,8 @@ fn which(program: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 给 shell 进程追加的环境变量(包括 zsh 的 ZDOTDIR 包装)
-/// `state_file`:这个窗格的命令边界状态文件(见模块说明)
+/// Environment variables added to the shell process (including the zsh ZDOTDIR wrapper)
+/// `state_file`: this pane's command-boundary state file (see the module docs)
 pub fn shell_environment(shell: &str, settings: &Settings, state_file: &Path) -> Vec<(String, String)> {
     let mut env = vec![
         ("TERM".to_string(), "xterm-256color".to_string()),
@@ -51,9 +51,9 @@ pub fn shell_environment(shell: &str, settings: &Settings, state_file: &Path) ->
     env
 }
 
-/// 写 ZDOTDIR 包装并返回其路径(失败返回 None,shell 仍能正常启动,只是没有集成)
+/// Write the ZDOTDIR wrapper and return its path (None on failure; the shell still starts normally, just without integration)
 pub fn prepare_zdotdir(settings: &Settings) -> Option<PathBuf> {
-    // 钩子读颜色文件之前确保它存在
+    // Make sure the color file exists before the hook reads it
     settings.write_input_color_file().ok()?;
     let dir = config_dir().join("shell-rs");
     std::fs::create_dir_all(&dir).ok()?;
@@ -96,9 +96,9 @@ add-zsh-hook precmd _vg_pc
     ]
 }
 
-/// 把路径安全地放进一条 shell 命令(空格、引号都不会把命令拆坏)
+/// Safely put a path into a shell command (spaces and quotes won't break the command)
 pub fn quote(path: &str) -> String {
-    // POSIX shell 与 PowerShell 的单引号都是字面量;区别只在单引号本身怎么转义
+    // Single quotes are literal in both POSIX shell and PowerShell; the only difference is how a single quote itself is escaped
     if cfg!(windows) {
         format!("'{}'", path.replace('\'', "''"))
     } else {
@@ -106,8 +106,8 @@ pub fn quote(path: &str) -> String {
     }
 }
 
-/// `cd <dir> && claude`:常用项目菜单的动作。这是用户明确点击发出的,所以带回车执行,
-/// 与语音"永不自动回车"的安全规则不冲突
+/// `cd <dir> && claude`: the action of the frequent-projects menu. This is sent by an explicit user click, so it runs with Enter,
+/// which doesn't conflict with the voice safety rule of "never press Enter automatically"
 pub fn launch_claude_command(dir: &Path) -> String {
     format!("cd {} && claude\r", quote(&dir.to_string_lossy()))
 }

@@ -1,10 +1,10 @@
-//! 本地离线小模型(Ollama,默认 http://127.0.0.1:11434)。两个用途:
-//! 1. **转写纠错**:修同音错字、去语气词。只在自然语言路径上跑,听写模式原样上屏。
-//! 2. **本地命令生成**:没有 Claude API Key 时的跨平台兜底(替代 Swift 版的 Apple 端侧模型)。
+//! Small local offline model (Ollama, default http://127.0.0.1:11434). Two uses:
+//! 1. **Transcription correction**: fix homophone typos and remove filler words. Only runs on the natural-language path; dictation mode goes on screen verbatim.
+//! 2. **Local command generation**: cross-platform fallback when there's no Claude API key (replaces the Swift version's Apple on-device model).
 //!
-//! ★ 必须绕过系统代理直连本机:系统代理(Clash/Surge 等)会把 127.0.0.1 的请求也转发出去,
-//!   实测经代理后模型输出异常冗长直到超时。reqwest 用 `.no_proxy()` 关掉代理。
-//! qwen3 的 think 开关在 Ollama 的 chatml 模板下不可靠,真正压住思考输出的是 format(JSON Schema 语法)约束,所以 format 必须保留。
+//! ★ Must bypass the system proxy and connect to localhost directly: system proxies (Clash/Surge, etc.) forward requests to 127.0.0.1 too,
+//!   and in testing, going through the proxy made the model output abnormally long until it timed out. reqwest turns the proxy off with `.no_proxy()`.
+//! qwen3's think switch is unreliable under Ollama's chatml template; what actually suppresses thinking output is the format (JSON Schema grammar) constraint, so format must stay.
 
 use std::time::Duration;
 
@@ -16,12 +16,12 @@ use crate::nl2command::{parse_loose, NlError, Translation};
 pub const DEFAULT_MODEL: &str = "qwen3:1.7b";
 pub const DEFAULT_BASE_URL: &str = "http://127.0.0.1:11434";
 
-/// Ollama 服务没开/连不上/输出无法解析。调用方据此静默回退(纠错失败就用原文)
+/// The Ollama service isn't running / can't be reached / output can't be parsed. Callers fall back silently on this (if correction fails, use the original text)
 #[derive(Debug, thiserror::Error)]
 #[error("Ollama unavailable")]
 pub struct Unavailable;
 
-/// few-shot 必不可少:1.7B 级别的小模型只给规则会乱删实词,给了例子行为才稳定。
+/// Few-shot is essential: small 1.7B-class models given only rules delete content words at random; with examples their behavior is stable.
 const CORRECTION_INSTRUCTIONS: &str = "\
 You are a text tidier for voice dictation, responsible for cleaning up speech-recognition output. Rules:
 1. Fix obvious homophones/typos
@@ -46,21 +46,21 @@ fn client(timeout: Duration) -> Result<reqwest::blocking::Client, Unavailable> {
         .map_err(|_| Unavailable)
 }
 
-/// 纠正一句听写。模型输出异常时返回原文——纠错只能锦上添花,绝不能丢用户的话。
+/// Correct one dictated sentence. Returns the original text when the model output is abnormal: correction is only a nice-to-have and must never lose the user's words.
 pub fn correct(text: &str, model: &str, base_url: &str) -> Result<String, Unavailable> {
     let schema = json!({
         "type": "object",
         "properties": {"text": {"type": "string"}},
         "required": ["text"],
     });
-    // 纠错必须无感:模型热身后一句 <1 秒;超过 15 秒还不如用原文
+    // Correction must be unnoticeable: <1 second per sentence once the model is warm; past 15 seconds, the original text is better
     let raw = chat(CORRECTION_INSTRUCTIONS, text, model, base_url, schema, Duration::from_secs(15))?;
     let parsed: Value = serde_json::from_str(&raw).map_err(|_| Unavailable)?;
     let corrected = parsed.get("text").and_then(Value::as_str).ok_or(Unavailable)?;
     Ok(sanitize(corrected, text).unwrap_or_else(|| text.to_string()))
 }
 
-/// 本地模型生成命令(无 Claude Key 时的兜底)
+/// Generate a command with the local model (fallback when there's no Claude key)
 pub fn translate(
     natural_language: &str,
     instructions: &str,
@@ -89,9 +89,9 @@ pub fn translate(
     Ok(t)
 }
 
-/// 输出清洗 + 安全阀。
-/// - 去掉 /no_think、/think:Ollama qwen3 chatml 模板注入的软开关会被模型回显
-/// - 长度突变(相对原文缩太多/涨太多)视为模型跑偏,回退原文
+/// Output cleanup + safety valve.
+/// - Strip /no_think and /think: the soft switches injected by Ollama's qwen3 chatml template get echoed back by the model
+/// - A sudden length change (shrinking or growing too much relative to the original) means the model went off track; fall back to the original text
 pub fn sanitize(raw: &str, original: &str) -> Option<String> {
     let cleaned = raw.replace("/no_think", "").replace("/think", "");
     let cleaned = cleaned.trim();
@@ -99,7 +99,7 @@ pub fn sanitize(raw: &str, original: &str) -> Option<String> {
         return None;
     }
     let (new_len, old_len) = (cleaned.chars().count() as f64, original.chars().count() as f64);
-    // 很短的输入(如 "嗯 ls")本来就会压缩很多,只防膨胀
+    // Very short input (like "嗯 ls") naturally compresses a lot, so only guard against growth
     if old_len > 6.0 && new_len / old_len < 0.5 {
         return None;
     }
@@ -120,7 +120,7 @@ fn chat(
     let body = json!({
         "model": model,
         "stream": false,
-        // 模型常驻 30 分钟:Ollama 默认 5 分钟卸载,冷加载十几秒会像卡死
+        // Keep the model resident for 30 minutes: Ollama unloads after 5 minutes by default, and a cold load of over ten seconds would look like a hang
         "keep_alive": "30m",
         "messages": [
             {"role": "system", "content": system},
@@ -144,8 +144,8 @@ fn chat(
     Ok(reply.message.content)
 }
 
-/// 预热:让 Ollama 把模型载入内存(空 prompt 的 /api/generate 只触发加载)。
-/// 启动时后台调用,把冷加载挪到用户开口之前;失败静默忽略。
+/// Warm-up: have Ollama load the model into memory (a /api/generate with an empty prompt only triggers loading).
+/// Called in the background at startup to move the cold load before the user starts speaking; failures are silently ignored.
 pub fn warm_up(model: &str, base_url: &str) {
     if let Ok(c) = client(Duration::from_secs(120)) {
         let _ = c
@@ -181,7 +181,7 @@ mod tests {
     fn sanitize_rejects_shrink_and_balloon() {
         assert_eq!(sanitize("hi", "please restart the web service now"), None);
         assert_eq!(sanitize("a very very long rambling answer", "ls -la"), None);
-        // 短输入允许大幅压缩
+        // Short input may compress a lot
         assert_eq!(sanitize("ls", "嗯 ls").as_deref(), Some("ls"));
     }
 }

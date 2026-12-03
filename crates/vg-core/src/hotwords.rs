@@ -1,20 +1,20 @@
-//! 热词:喂给 Whisper 提示词的专有名词,让「CompassOne」「cargo」「main.rs」这类词不再被听成同音别字。
+//! Hotwords: proper nouns fed into the Whisper prompt so words like "CompassOne", "cargo" and "main.rs" stop being misheard as homophones.
 //!
-//! 来源有两个,都在开始录音那一刻采集(实时字幕与最终识别用同一份):
-//! - **自动**(`voice-hotwords-auto`,默认开):当前目录下的文件与文件夹名(跳过隐藏项与纯数字名),
-//!   以及 git 分支名。你正在这个目录里干活,说出来的多半就是这些名字。
-//! - **手动**(`voice-hotwords`,逗号分隔):项目、同事、工具的名字,长期有效。
+//! There are two sources, both collected the moment recording starts (live captions and final recognition use the same set):
+//! - **Automatic** (`voice-hotwords-auto`, on by default): file and folder names in the current directory (skipping hidden items and all-digit names),
+//!   plus the git branch name. You're working in this directory, so what you say is likely these names.
+//! - **Manual** (`voice-hotwords`, comma-separated): names of projects, colleagues and tools; long-lived.
 //!
-//! Whisper 的提示词只有 224 个 token 的窗口,所以总量封顶;手动词放前面,自动词按名字长度从长到短
-//! (短名字如 `src` 模型本来就认识,长名字才需要提示)。
+//! The Whisper prompt has only a 224-token window, so the total is capped; manual words go first, automatic words longest name first
+//! (the model already knows short names like `src`; only long names need hinting).
 
 use std::path::{Path, PathBuf};
 
-/// 自动热词最多取这么多个;整体最多这么多字符
+/// At most this many automatic hotwords; at most this many characters overall
 pub const MAX_AUTO_WORDS: usize = 30;
 pub const MAX_TOTAL_CHARS: usize = 400;
 
-/// 采集热词:手动列表 + (开着自动时)目录条目与分支名。去重、封顶
+/// Collect hotwords: manual list + (when automatic is on) directory entries and the branch name. Deduped, capped
 pub fn collect(cwd: Option<&Path>, manual: &[String], auto: bool) -> Vec<String> {
     let mut words: Vec<String> = manual.iter().map(|w| w.trim().to_string()).filter(|w| !w.is_empty()).collect();
     if auto {
@@ -41,8 +41,8 @@ pub fn collect(cwd: Option<&Path>, manual: &[String], auto: bool) -> Vec<String>
     out
 }
 
-/// 目录下值得当热词的名字:跳过隐藏项、纯数字 / 纯符号的名字和太短的(≤ 2 个字符模型本来就认识);
-/// 长的在前,最多 `limit` 个
+/// Names in the directory worth using as hotwords: skips hidden items, all-digit / all-symbol names and too-short ones (the model already knows <= 2 chars);
+/// longest first, at most `limit`
 pub fn directory_names(dir: &Path, limit: usize) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut names: Vec<String> = entries
@@ -57,7 +57,7 @@ pub fn directory_names(dir: &Path, limit: usize) -> Vec<String> {
     names
 }
 
-/// 当前 git 分支名(读 `.git/HEAD`,不起子进程;支持 worktree 的 `.git` 文件)。分离头指针返回 None
+/// Current git branch name (reads `.git/HEAD`, no subprocess; supports a worktree's `.git` file). Detached HEAD returns None
 pub fn git_branch(dir: &Path) -> Option<String> {
     let git_dir = find_git_dir(dir)?;
     let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
@@ -65,7 +65,7 @@ pub fn git_branch(dir: &Path) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_string())
 }
 
-/// 从 `dir` 往上找 `.git`;它是文件时(worktree / 子模块)读里面的 `gitdir:`
+/// Walk up from `dir` looking for `.git`; when it's a file (worktree / submodule), read the `gitdir:` in it
 fn find_git_dir(dir: &Path) -> Option<PathBuf> {
     for d in dir.ancestors() {
         let dot = d.join(".git");
@@ -95,8 +95,8 @@ mod tests {
         std::fs::create_dir(root.join("crates")).unwrap();
         std::fs::write(root.join("Cargo.toml"), "").unwrap();
         std::fs::write(root.join("README.zh-CN.md"), "").unwrap();
-        std::fs::write(root.join("ab"), "").unwrap(); // 太短
-        std::fs::write(root.join("2026"), "").unwrap(); // 纯数字
+        std::fs::write(root.join("ab"), "").unwrap(); // too short
+        std::fs::write(root.join("2026"), "").unwrap(); // all digits
         std::fs::write(root.join(".hidden"), "").unwrap();
 
         let words = collect(Some(root), &["CompassOne".into(), " ".into(), "compassone".into()], true);
@@ -105,7 +105,7 @@ mod tests {
         assert_eq!(&words[2..], &["README.zh-CN.md", "Cargo.toml", "crates"]);
         assert_eq!(words.len(), 5);
 
-        // 关掉自动只剩手动
+        // With automatic off only the manual ones remain
         assert_eq!(collect(Some(root), &["x".into()], false), vec!["x".to_string()]);
     }
 

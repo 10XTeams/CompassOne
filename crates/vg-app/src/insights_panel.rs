@@ -1,6 +1,6 @@
-//! 用量洞察面板:建议 / 用量 / 会话三个页签,共用一条筛选条(Agent、模型、项目)和时间范围。
-//! 数据来自 `insights.rs` 的后台线程,汇总与规则在 `vg_core::insights`,这里只管界面。
-//! 图表用 painter 自绘,不引入新 crate。原型见 `backlog/insights-panel-preview.html`。
+//! Usage insights panel: Advice / Usage / Sessions tabs sharing one filter bar (agent, model, project) and time range.
+//! Data comes from the background thread in `insights.rs`; aggregation and rules live in `vg_core::insights`; this file is UI only.
+//! Charts are drawn with the painter, no new crate. Prototype: `backlog/insights-panel-preview.html`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,10 +21,10 @@ use crate::kit;
 use crate::style::{self, alpha, palette, Palette};
 
 const DAY_MS: i64 = 86_400_000;
-/// 内容区高度(超出滚动)
+/// Content area height (scrolls beyond it)
 pub const BODY_H: f32 = 520.0;
 pub const PANEL_W: f32 = 936.0;
-/// 会话页最多列这么多个,再多的看筛选
+/// The Sessions tab lists at most this many; beyond that, use the filters
 const MAX_SESSIONS: usize = 200;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -57,7 +57,7 @@ pub struct InsightsPanel {
     cache: Option<(CacheKey, View)>,
 }
 
-/// 面板这一帧要 App 做的事
+/// What the panel needs the App to do this frame
 #[derive(Default)]
 pub struct PanelOutput {
     pub close: bool,
@@ -73,12 +73,12 @@ struct CacheKey {
     filter: Filter,
     muted: BTreeSet<String>,
     day0: i64,
-    /// 建议、厂商分组等文案在建 View 时就按界面语言写好了,切语言要重建
+    /// Advice text, vendor groups, etc. are rendered in the UI language when the View is built, so switching language requires a rebuild
     lang: vg_core::i18n::Lang,
 }
 
 impl InsightsPanel {
-    /// 打开到指定页签;`project` 非空时按它筛选(点状态栏用量条进来)
+    /// Open to the given tab; a non-empty `project` filters by it (entering from the status-bar usage bar)
     pub fn open(&mut self, tab: Tab, project: Option<String>) {
         self.tab = tab;
         if project.is_some() {
@@ -89,7 +89,7 @@ impl InsightsPanel {
         }
     }
 
-    /// 截图用:展开最新的一个会话
+    /// For screenshots: expand the latest session
     #[cfg(test)]
     pub fn expand_first_session(&mut self) {
         self.expanded = self.cache.as_ref().and_then(|(_, v)| v.sessions.iter().max_by_key(|s| s.start_ms)).map(|s| s.id.clone());
@@ -129,7 +129,7 @@ impl InsightsPanel {
         self.filter_bar(ui, &p, &view.1);
         ui.add_space(8.0);
 
-        // 应用窗口矮的时候跟着收:留出标题、工具行和上下边距
+        // Shrink with a short app window: leave room for the title, toolbar and top/bottom margins
         let body_h = BODY_H.min(ui.ctx().content_rect().height() - 220.0).max(160.0);
         egui::ScrollArea::vertical()
             .max_height(body_h)
@@ -219,7 +219,7 @@ impl InsightsPanel {
                 }
             });
             if self.agent != before {
-                // 已勾选的模型里不属于这个 agent 的去掉
+                // Drop selected models that don't belong to this agent
                 if let Some(a) = self.agent {
                     let usable: BTreeSet<&String> = view.all_models.iter().filter(|(_, ag)| ag.contains(&a)).map(|(m, _)| m).collect();
                     self.models.retain(|m| usable.contains(m));
@@ -247,10 +247,10 @@ impl InsightsPanel {
         });
     }
 
-    /// 两级多选:厂家 → 模型。不选即全部;勾厂家等于勾它名下全部模型
+    /// Two-level multi-select: vendor -> model. Nothing selected means all; checking a vendor equals checking all its models
     fn model_picker(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
         let label = model_filter_label(&self.models, view);
-        // 和旁边两个筛选用同一种下拉框;多选,所以点里面的勾选框不关
+        // Same kind of dropdown as the two filters beside it; multi-select, so clicking a checkbox inside doesn't close it
         egui::ComboBox::from_id_salt("insights-models")
             .selected_text(label)
             .width(150.0)
@@ -296,7 +296,7 @@ impl InsightsPanel {
             });
     }
 
-    // MARK: 建议
+    // MARK: advice
 
     fn advice_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View, out: &mut PanelOutput) {
         if view.advice.is_empty() {
@@ -370,7 +370,7 @@ impl InsightsPanel {
         }
     }
 
-    // MARK: 用量
+    // MARK: usage
 
     fn usage_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View) {
         let tot = &view.totals;
@@ -481,7 +481,7 @@ impl InsightsPanel {
         });
     }
 
-    // MARK: 会话
+    // MARK: sessions
 
     fn sessions_tab(&mut self, ui: &mut Ui, p: &Palette, view: &View, prices: &PriceTable) {
         ui.horizontal(|ui| {
@@ -544,7 +544,7 @@ impl InsightsPanel {
     }
 }
 
-/// 展开的会话:每轮一行,子代理附在后面
+/// An expanded session: one row per turn, subagents appended after
 fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &PriceTable) {
     let cols = [
         Col::flex(t("轮 / 子代理", "Turn / subagent")),
@@ -562,7 +562,7 @@ fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &Pr
     ui.add_space(2.0);
     egui::Frame::NONE.fill(alpha(p.hover, 0.35)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 4)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        // 吸顶时让出外层会话表的表头
+        // When sticky, leave room for the outer sessions table's header
         let bg = style::mix(p.surface, p.hover, 0.35 * p.hover.a() as f32 / 255.0);
         let table = Table::begin(ui, p, "turns", cols, bg, HEAD_H);
         let mut prev_peak = 0u64;
@@ -604,27 +604,27 @@ fn turn_table(ui: &mut Ui, p: &Palette, view: &View, s: &SessionRow, prices: &Pr
     ui.add_space(4.0);
 }
 
-// MARK: 汇总
+// MARK: aggregation
 
-/// 一次筛选的全部汇总,筛选或数据变了才重算
+/// All aggregates for one filter; recomputed only when the filter or data changes
 #[derive(Default)]
 struct View {
     rows: Vec<TurnRecord>,
-    /// 图表第一格的本地日期(自 1970-01-01 的天数)
+    /// Local date of the chart's first cell (days since 1970-01-01)
     day0: i64,
     totals: Totals,
     main_turns: u64,
     main_duration_ms: u64,
     subagent_rows: u64,
-    /// 每天(本地日期)一格:按类型 [输入, 缓存写, 缓存读, 输出] 的 token 与费用,以及按模型
+    /// One cell per day (local date): tokens and cost by type [input, cache write, cache read, output], plus by model
     days: Vec<Day>,
-    /// 图表按模型画时的系列(费用排序,最多 5 个 + 其他)
+    /// Series when the chart is drawn by model (sorted by cost, at most 5 + other)
     top_models: Vec<String>,
     vendors: Vec<(String, Totals, Vec<(String, Totals)>)>,
     project_rows: Vec<(String, Totals)>,
     sessions: Vec<SessionRow>,
     advice: Vec<Advice>,
-    /// 时间范围内(不看模型、项目筛选)出现过的模型及其 agent,筛选弹层用
+    /// Models (and their agents) seen in the time range (ignoring model/project filters), for the filter popover
     all_models: BTreeMap<String, BTreeSet<Agent>>,
     projects: Vec<String>,
 }
@@ -649,7 +649,7 @@ struct SessionRow {
     cost: f64,
     peak_context: u64,
     main_duration_ms: u64,
-    /// `View::rows` 里的下标:主对话按轮次,子代理在后
+    /// Indices into `View::rows`: main conversation by turn, subagents after
     rows: Vec<usize>,
 }
 
@@ -766,7 +766,7 @@ impl View {
         v
     }
 
-    /// 筛选弹层:按厂家分组的模型(选了 agent 只列它用过的)
+    /// Filter popover: models grouped by vendor (with an agent selected, only the ones it used)
     fn vendor_models(&self, agent: Option<Agent>) -> Vec<(&'static str, Vec<&String>)> {
         let mut g: BTreeMap<&'static str, Vec<&String>> = BTreeMap::new();
         for (m, agents) in &self.all_models {
@@ -789,7 +789,7 @@ fn merge(into: &mut Totals, t: &Totals) {
     into.duration_ms += t.duration_ms;
 }
 
-/// 按钮文字:全部模型 / 单个模型名 / "<厂家> 全部" / "N 个模型"
+/// Button text: all models / a single model name / "<vendor> all" / "N models"
 fn model_filter_label(models: &BTreeSet<String>, view: &View) -> String {
     match models.len() {
         0 => t("全部模型", "All models").into(),
@@ -808,14 +808,14 @@ fn model_filter_label(models: &BTreeSet<String>, view: &View) -> String {
     }
 }
 
-// MARK: 图表
+// MARK: chart
 
-/// 按模型:最多 5 个模型 + 其他
+/// By model: at most 5 models + other
 fn series_colors(p: &Palette) -> [Color32; 6] {
     [p.accent, p.done, p.warn, style::mix(p.accent, p.error, 0.6), style::mix(p.done, p.accent, 0.5), p.text3]
 }
 
-/// 按类型:输入、缓存写、缓存读、输出。缓存读通常占绝大部分,用压暗的颜色,别让它抢了别的
+/// By type: input, cache write, cache read, output. Cache reads usually dominate, so they get a dimmed color to avoid overpowering the rest
 fn type_colors(p: &Palette) -> [Color32; 6] {
     [p.accent, p.warn, style::mix(p.text3, p.term, 0.25), p.done, p.text3, p.text3]
 }
@@ -844,7 +844,7 @@ fn daily_chart(ui: &mut Ui, p: &Palette, view: &View, cost: bool, by_model: bool
     };
     let fmt = |x: f64| if cost { money(x) } else { compact(x as u64) };
 
-    // 图例
+    // Legend
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         for (i, n) in names.iter().enumerate() {
@@ -877,7 +877,7 @@ fn daily_chart(ui: &mut Ui, p: &Palette, view: &View, cost: bool, by_model: bool
         let cx = plot.min.x + slot * (i as f32 + 0.5);
         let x0 = cx - bar_w / 2.0;
         if !day.has_data {
-            // 没有记录的日期画虚线,不画成零
+            // Days without records are drawn dashed, not as zero
             painter.extend(egui::Shape::dashed_line(
                 &[pos2(x0, plot.max.y - 1.5), pos2(x0 + bar_w, plot.max.y - 1.5)],
                 Stroke::new(1.0, p.text3),
@@ -919,17 +919,17 @@ fn daily_chart(ui: &mut Ui, p: &Palette, view: &View, cost: bool, by_model: bool
     }
 }
 
-/// 第 i 格的日期 "11-22"
+/// Date of cell i, "11-22"
 fn day_label(view: &View, i: usize) -> String {
     let (_, m, day) = vg_core::insights::time::civil_from_days(view.day0 + i as i64);
     format!("{m:02}-{day:02}")
 }
 
-// MARK: 表格
+// MARK: table
 
 struct Col {
     title: &'static str,
-    /// 0 = 占满剩余宽度
+    /// 0 = fill the remaining width
     width: f32,
     right: bool,
 }
@@ -952,7 +952,7 @@ struct RowStyle {
     bold: bool,
     dim: bool,
     selected: bool,
-    /// Some(展开与否):第一列前画个箭头
+    /// Some(expanded or not): draw an arrow before the first column
     chevron: Option<bool>,
     height: f32,
 }
@@ -984,7 +984,7 @@ fn paint_header(painter: &egui::Painter, p: &Palette, cols: &[Col], rect: Rect) 
     let spans = layout(cols, rect.width());
     for (c, (x, w)) in cols.iter().zip(spans) {
         let (pos, align) = if c.right { (pos2(rect.min.x + x + w, rect.center().y), Align2::RIGHT_CENTER) } else { (pos2(rect.min.x + x, rect.center().y), Align2::LEFT_CENTER) };
-        // 英文表头比中文长,列窄时截断
+        // English headers are longer than Chinese; truncate when the column is narrow
         let font = crate::fonts::medium(11.0);
         let title = if painter.layout_no_wrap(c.title.to_string(), font.clone(), p.text3).size().x > w {
             elide(painter, c.title, &font, w)
@@ -996,15 +996,15 @@ fn paint_header(painter: &egui::Painter, p: &Palette, cols: &[Col], rect: Rect) 
     painter.hline(rect.x_range(), rect.max.y - 0.5, Stroke::new(1.0, alpha(p.border, 0.7)));
 }
 
-/// 一张表:表头滚出视口后吸在顶上;表头里的列边界可拖动改列宽,宽度按表名记在 egui 内存里。
-/// 用法:`begin` 画表头 → 用 `cols` 画行 → `end`。
+/// A table: the header sticks to the top once scrolled out of view; column borders in the header can be dragged to resize, widths are kept in egui memory keyed by table name.
+/// Usage: `begin` draws the header -> draw rows with `cols` -> `end`.
 struct Table {
     id: egui::Id,
     cols: Vec<Col>,
     head: Rect,
-    /// 吸顶时表头的底色(要不透明,盖住滚上来的行)
+    /// Header background when sticky (must be opaque to cover rows scrolling up underneath)
     bg: Color32,
-    /// 吸顶位置离视口顶的距离,嵌套表用它让出外层表头
+    /// Distance of the sticky position from the viewport top; nested tables use it to leave room for the outer header
     top: f32,
 }
 
@@ -1034,10 +1034,10 @@ impl Table {
         if y > self.head.min.y + 0.5 {
             ui.painter().rect_filled(head.expand2(vec2(4.0, 0.0)), 0.0, self.bg);
             paint_header(ui.painter(), p, &self.cols, head);
-            // 挡住压在下面的行,免得点表头点到行
+            // Block the rows underneath so clicking the header doesn't hit a row
             let _ = ui.interact(head, self.id.with("sticky"), Sense::click());
         }
-        // 列边界:弹性列左边的列拖右边界改自己,右边的列拖左边界改自己
+        // Column borders: columns left of the flexible column drag their right border, columns right of it drag their left border
         let flex = self.cols.iter().position(|c| c.width == 0.0).unwrap_or(self.cols.len());
         let spans = layout(&self.cols, head.width());
         let mut changed = false;
@@ -1095,7 +1095,7 @@ fn row(ui: &mut Ui, p: &Palette, cols: &[Col], cells: &[String], st: RowStyle) -
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 放不下时截断加省略号
+/// Truncate with an ellipsis when it doesn't fit
 fn elide(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut n = chars.len();
@@ -1140,7 +1140,7 @@ fn cost_note(tot: &Totals) -> String {
     s
 }
 
-// MARK: 小部件
+// MARK: widgets
 
 fn stat_tile(ui: &mut Ui, p: &Palette, w: f32, label: &str, value: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 62.0), Sense::hover());
@@ -1180,7 +1180,7 @@ fn severity_color(p: &Palette, s: Severity) -> Color32 {
     }
 }
 
-/// 项目路径只显示最后两段:"10XTeams/VoiceGhostty"
+/// Project paths show only the last two segments: "10XTeams/VoiceGhostty"
 fn short_project(path: &str) -> String {
     let parts: Vec<&str> = path.trim_end_matches('/').rsplit('/').take(2).collect();
     match parts.as_slice() {
@@ -1201,7 +1201,7 @@ fn bytes(n: u64) -> String {
     }
 }
 
-/// 本地时间 "11-22 20:15"
+/// Local time "11-22 20:15"
 fn local_time(ms: i64) -> String {
     use chrono::TimeZone;
     chrono::Local.timestamp_millis_opt(ms).single().map(|t| t.format("%m-%d %H:%M").to_string()).unwrap_or_default()
@@ -1212,19 +1212,19 @@ fn clock(ms: i64) -> String {
     chrono::Local.timestamp_millis_opt(ms).single().map(|t| t.format("%H:%M").to_string()).unwrap_or_default()
 }
 
-/// 本地时区相对 UTC 的偏移(毫秒)
+/// Local time zone offset from UTC (milliseconds)
 pub fn tz_offset_ms() -> i64 {
     chrono::Local::now().offset().local_minus_utc() as i64 * 1000
 }
 
-/// 截图和测试用的示例数据:9 天里 4 个模型、2 个项目,第 5 天空着
+/// Sample data for screenshots and tests: 4 models and 2 projects over 9 days, day 5 left empty
 #[cfg(test)]
 pub fn sample_snapshot(now_ms: i64) -> Snapshot {
     let mut rs = Vec::new();
     let models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "gpt-5.5-codex"];
     for d in 0..9i64 {
         if d == 4 {
-            continue; // 留一天空着,看虚线
+            continue; // leave one day empty to see the dashed line
         }
         for (k, m) in models.iter().enumerate().take(1 + (d as usize % 4)) {
             let project = if k % 2 == 0 { "/Users/me/work/CompassOne" } else { "/Users/me/work/Opera" };
@@ -1307,7 +1307,7 @@ mod tests {
             });
             full.textures_delta.clear();
         }
-        // 空数据
+        // Empty data
         let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
             panel.show(ui, &Snapshot::default(), &PriceTable::default(), &BTreeSet::new(), now, 0);
         });

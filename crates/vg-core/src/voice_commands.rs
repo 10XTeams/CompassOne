@@ -1,18 +1,18 @@
-//! 语音动作命令:整句恰好是「清屏」「新标签」「切到第二个标签」这类话时,直接执行动作而不是把字敲进终端。
+//! Voice action commands: when the whole utterance is exactly something like 「清屏」 (clear screen), 「新标签」 (new tab), 「切到第二个标签」 (switch to tab 2), perform the action instead of typing the words into the terminal.
 //!
-//! 只做**整句精确匹配**(去掉标点、空格、大小写之后与词表比),绝不在句子里找关键词:
-//! 「帮我清屏之前先保存」是一句要敲进去的话,不是命令。词表故意很短,全是终端自己的动作;
-//! 真正要 shell 做事的话走自然语言模式。两种语音模式都先过这一层(`voice-commands = off` 可关)。
+//! Only **exact whole-utterance matches** (compared to the word list after removing punctuation, spaces and case), never keyword search within a sentence:
+//! 「帮我清屏之前先保存」 ("save before clearing the screen for me") is a sentence to type, not a command. The word list is deliberately short, all terminal-level actions;
+//! anything that needs the shell to do work goes through natural language mode. Both voice modes pass through this layer first (`voice-commands = off` disables it).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceCommand {
     ClearScreen,
     NewTab,
-    /// 关闭当前分屏;没有分屏则关闭标签页(与 ⌘W 一致)
+    /// Close the current split; with no splits, close the tab (same as ⌘W)
     CloseActive,
     NextTab,
     PrevTab,
-    /// 1 起
+    /// 1-based
     Tab(u8),
     LastTab,
     SplitRight,
@@ -20,14 +20,14 @@ pub enum VoiceCommand {
     Find,
     Dictation,
     NaturalLanguage,
-    /// 撤销上一次语音上屏的文本
+    /// Undo the text typed by the last voice input
     UndoVoice,
-    /// 打开用量洞察
+    /// Open usage insights
     Insights,
 }
 
 impl VoiceCommand {
-    /// 状态栏里显示的动作名
+    /// Action name shown in the status bar
     pub fn label(self) -> String {
         match self {
             VoiceCommand::ClearScreen => crate::i18n::t("清屏", "Clear screen").into(),
@@ -47,7 +47,7 @@ impl VoiceCommand {
         }
     }
 
-    /// 帮助窗口里列的说法:(怎么说, 做什么)。英文界面只列 FIXED / tab_number 里真能识别的英文说法
+    /// Phrasings listed in the help window: (what to say, what it does). The English UI lists only English phrasings that FIXED / tab_number actually recognize
     pub fn help() -> Vec<(&'static str, &'static str)> {
         if crate::i18n::is_en() {
             return vec![
@@ -81,7 +81,7 @@ impl VoiceCommand {
     }
 }
 
-/// 固定说法(已归一化:无标点、无空格、小写)
+/// Fixed phrasings (already normalized: no punctuation, no spaces, lowercase)
 const FIXED: &[(&str, VoiceCommand)] = &[
     ("清屏", VoiceCommand::ClearScreen),
     ("清除屏幕", VoiceCommand::ClearScreen),
@@ -162,7 +162,7 @@ const FIXED: &[(&str, VoiceCommand)] = &[
     ("undothat", VoiceCommand::UndoVoice),
 ];
 
-/// 整句是不是一条动作命令
+/// Whether the whole utterance is an action command
 pub fn parse(text: &str) -> Option<VoiceCommand> {
     let norm = normalize(text);
     if norm.is_empty() {
@@ -179,7 +179,7 @@ fn tab_number(norm: &str) -> Option<u8> {
     for prefix in ["切换到第", "切到第", "跳到第", "跳转到第", "去第", "第", "切换到标签", "切到标签", "标签", "gototab", "switchtotab", "tab"] {
         let Some(rest) = norm.strip_prefix(prefix) else { continue };
         let rest = rest.trim_end_matches("标签页").trim_end_matches("标签").trim_end_matches("个");
-        // 「第二个标签页」去掉后缀后剩「二」;「tab2」剩「2」
+        // 「第二个标签页」 leaves 「二」 after stripping the affixes; 「tab2」 leaves 「2」
         let rest = rest.strip_suffix("个").unwrap_or(rest);
         if let Some(n) = number(rest) {
             if (1..=9).contains(&n) {
@@ -208,7 +208,7 @@ fn number(s: &str) -> Option<u8> {
     })
 }
 
-/// 去掉标点与空白,转小写;口述符号(「点」)不在这里处理
+/// Remove punctuation and whitespace, lowercase; spoken symbols (「点」) aren't handled here
 fn normalize(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(parse("新建标签页"), Some(VoiceCommand::NewTab));
         assert_eq!(parse("向下分屏"), Some(VoiceCommand::SplitDown));
         assert_eq!(parse("撤销"), Some(VoiceCommand::UndoVoice));
-        // 句子里含关键词不算
+        // A sentence that merely contains a keyword doesn't count
         assert_eq!(parse("帮我清屏之前先保存"), None);
         assert_eq!(parse("echo 新标签"), None);
         assert_eq!(parse(""), None);

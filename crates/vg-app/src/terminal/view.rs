@@ -1,6 +1,6 @@
-//! 终端控件:把 alacritty 的网格画到 egui 上,并把键盘/输入法/滚轮/粘贴转成 PTY 输入。
-//! 按住空格说话也在这里拦截——只有终端有焦点时空格才有这层含义。
-//! ⌘+悬停给链接画下划线,⌘+点击把地址交给 App 去打开(见 links.rs)。
+//! Terminal widget: draws alacritty's grid onto egui and turns keyboard / IME / scroll wheel / paste into PTY input.
+//! Hold-space-to-talk is intercepted here too - space only has that meaning while the terminal has focus.
+//! Cmd+hover underlines links, Cmd+click hands the address to the App to open (see links.rs).
 
 use std::time::{Duration, Instant};
 
@@ -21,28 +21,28 @@ use super::links::LinkFinder;
 use super::session::{GridSize, TerminalSession};
 use crate::ptt::{PttAction, PushToTalk};
 
-/// 每个终端窗格跨帧保留的输入状态
+/// Per-terminal-pane input state kept across frames
 #[derive(Default)]
 pub struct InputState {
     pub ptt: PushToTalk,
-    /// 输入法正在组字(拼音还没上屏)。组字时空格属于输入法,不能拦截成按住说话
+    /// The IME is composing (pinyin not yet committed). During composition space belongs to the IME and must not be intercepted as push-to-talk
     pub preedit: String,
-    /// 用户往这个窗格敲过多少次键(文字、控制键、粘贴、输入法上屏)。语音撤销靠它判断
-    /// 「上屏之后你有没有再敲过东西」:敲过就不能盲目退格了
+    /// How many keystrokes the user has sent to this pane (text, control keys, paste, IME commits). Voice undo uses it to tell
+    /// "whether you typed anything after the commit": if you did, it can't blindly backspace
     pub typed_seq: u64,
     scroll_accum: f32,
-    /// 鼠标选择:正在拖选 / 连击计数(1 单击、2 双击选词、3 三击选行)
+    /// Mouse selection: currently drag-selecting / click count (1 single click, 2 double-click selects word, 3 triple-click selects line)
     selecting: bool,
     last_click: Option<(Instant, Pos2)>,
     click_count: u8,
-    /// 拖选拖出上下边缘时的自动滚动:不足一行的累计量
+    /// Auto-scroll when a drag selection goes past the top/bottom edge: accumulated fraction of a line
     drag_scroll: f32,
-    /// 链接识别(正则只编译一次)与 ⌘+悬停时指针下的链接范围(画下划线用)
+    /// Link detection (regex compiled once) and the link range under the pointer while Cmd+hovering (for the underline)
     links: LinkFinder,
     hovered_link: Option<Match>,
 }
 
-/// 连击判定:间隔与位移
+/// Multi-click detection: interval and distance
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const MULTI_CLICK_SLOP: f32 = 4.0;
 
@@ -50,22 +50,22 @@ pub struct ViewOptions<'a> {
     pub theme: &'a Theme,
     pub font_size: f32,
     pub hold: Duration,
-    /// 为 false 时说话键就是普通按键(语音关闭 / 正在识别)
+    /// When false, the talk key is just an ordinary key (voice off / recognizing)
     pub ptt_enabled: bool,
-    /// 说话键(默认空格)
+    /// The talk key (space by default)
     pub ptt_key: egui::Key,
-    /// 这是当前窗格,且键盘焦点应该在终端上(没有搜索框、改名框之类的在用键盘)
+    /// This is the current pane, and keyboard focus should be on the terminal (no search box, rename box, etc. using the keyboard)
     pub grab_focus: bool,
 }
 
 pub struct ViewOutput {
-    /// 需要 App 处理的按住说话动作(开始/停止录音)
+    /// Push-to-talk action for the App to handle (start/stop recording)
     pub actions: Vec<PttAction>,
-    /// 这一帧终端控件持有键盘焦点(否则焦点在搜索框、改名框、设置里的输入框之类的地方)
+    /// The terminal widget holds keyboard focus this frame (otherwise focus is in a search box, rename box, a settings input, etc.)
     pub focused: bool,
-    /// 这一帧被点了:App 把它设为当前窗格
+    /// Clicked this frame: the App makes it the current pane
     pub clicked: bool,
-    /// ⌘+点击了一个链接:App 用系统默认程序打开它
+    /// Cmd+clicked a link: the App opens it with the system default program
     pub open_url: Option<String>,
 }
 
@@ -85,8 +85,8 @@ pub fn show(
     let response = ui.interact(rect, id, Sense::click());
     ui.allocate_rect(rect, Sense::hover());
 
-    // 点一下获取焦点;当前窗格在没有别的输入框占用键盘时自动持有焦点
-    // 按下就算(不等松开),拖选开始时焦点就该过来;contains_pointer 会考虑上层浮窗的遮挡
+    // A click takes focus; the current pane holds focus automatically when no other input box is using the keyboard.
+    // Press counts (no need to wait for release): focus should arrive as a drag selection begins; contains_pointer accounts for occlusion by overlays above
     let under_pointer = response.contains_pointer();
     let clicked = under_pointer && ui.input(|i| i.pointer.primary_pressed());
     if clicked || (opts.grab_focus && !response.has_focus()) {
@@ -112,9 +112,9 @@ pub fn show(
     let mut actions = Vec::new();
     if focused {
         handle_input(ui, session, state, opts, rect, cw, ch, response.hovered(), &mut actions);
-        // IME 候选框跟随光标。egui-winit 告诉系统的是 `rect` 而不是 `cursor_rect`(它按单行输入框设计,
-        // 两者差不多大),系统再把候选框摆在这个矩形的下沿。终端占满整个窗格,传整块区域候选框就跑到窗格底部去了,
-        // 所以这里两个字段都给光标所在的那个格子。
+        // The IME candidate window follows the cursor. egui-winit tells the system `rect` rather than `cursor_rect` (it's designed for single-line inputs,
+        // where the two are about the same size), and the system places the candidates along this rect's bottom edge. The terminal fills the whole pane, so passing
+        // the whole area would push the candidates to the pane's bottom; hence both fields get the cell the cursor is in.
         let cursor = session.term.lock().grid().cursor.point;
         let cursor_rect = Rect::from_min_size(
             pos2(rect.min.x + cursor.column.0 as f32 * cw, rect.min.y + cursor.line.0 as f32 * ch),
@@ -129,15 +129,15 @@ pub fn show(
             })
         });
     } else {
-        // 失焦后收不到输入法事件了,组字结束(上屏 / 取消)的通知会落到别的窗格头上。
-        // 留着它,那串拼音就永远画在光标后面、删也删不掉
+        // After losing focus we no longer get IME events, so the composition-end notice (commit / cancel) would land on another pane.
+        // Keeping it would leave that pinyin drawn after the cursor forever, impossible to delete
         state.preedit.clear();
-        // 失焦时放弃按键;正在录音就停止
+        // On losing focus, drop held keys; stop recording if it's in progress
         if state.ptt.cancel() == PttAction::StopRecording {
             actions.push(PttAction::StopRecording);
         }
     }
-    // 整个窗口失焦(切到别的应用)同理:系统可能悄悄丢掉组字。真还在组字的话,下一次按键会带来完整的 Preedit
+    // Same when the whole window loses focus (switching to another app): the system may silently drop the composition. If still composing, the next keypress brings a full Preedit
     if !ui.input(|i| i.focused) {
         state.preedit.clear();
     }
@@ -146,7 +146,7 @@ pub fn show(
     ViewOutput { actions, clicked, open_url, focused }
 }
 
-/// ⌘A:选中全部历史与屏幕
+/// Cmd+A: select all history and screen
 pub fn select_all(session: &TerminalSession) {
     let mut term = session.term.lock();
     let (top, bottom) = (term.grid().topmost_line(), term.grid().bottommost_line());
@@ -186,7 +186,7 @@ fn handle_input(
                     state.ptt.key_down(now);
                 } else if !pressed {
                     match state.ptt.key_up(now, opts.hold) {
-                        // 点按:补发这个键原本的按键
+                        // Tap: re-send the key's original keypress
                         PttAction::TypeSpace => {
                             if key == egui::Key::Space {
                                 session.write(&b" "[..]);
@@ -199,10 +199,10 @@ fn handle_input(
                     }
                 }
             }
-            // 空格由上面的按键事件负责(点按时补发),这里丢掉以免重复
+            // Space is handled by the key events above (re-sent on tap); drop it here to avoid duplicates
             Event::Text(t) if opts.ptt_enabled && opts.ptt_key == egui::Key::Space && t == " " && state.preedit.is_empty() => {}
             Event::Text(t) => {
-                // 组字期间按键都归输入法,不会有普通文字进来;进来了就说明组字早已结束,只是没通知到我们
+                // While composing, keys all go to the IME and no plain text arrives; if some does, composition ended long ago and we just weren't told
                 state.preedit.clear();
                 let mut term = session.term.lock();
                 term.scroll_display(Scroll::Bottom);
@@ -228,8 +228,8 @@ fn handle_input(
                 state.typed_seq += 1;
                 session.paste(&text);
             }
-            // macOS:⌘C 复制选区。Linux/Windows:egui 把 Ctrl+C 也变成复制事件——
-            // 带 Shift(Ctrl+Shift+C)才是复制,否则它在终端里应该是中断(^C)
+            // macOS: Cmd+C copies the selection. Linux/Windows: egui turns Ctrl+C into a copy event too -
+            // only with Shift (Ctrl+Shift+C) is it copy; otherwise in a terminal it should be an interrupt (^C)
             Event::Copy => {
                 let shift = ui.input(|i| i.modifiers.shift);
                 if cfg!(target_os = "macos") || shift {
@@ -270,7 +270,7 @@ fn handle_input(
     }
 }
 
-/// 屏幕坐标 → 网格坐标(含滚动偏移)与落在格子的哪半边
+/// Screen coordinates -> grid coordinates (including scroll offset) and which half of the cell it falls in
 fn grid_point(session: &TerminalSession, rect: Rect, cw: f32, ch: f32, pos: Pos2) -> (Point, Side) {
     let term = session.term.lock();
     let grid = term.grid();
@@ -304,8 +304,8 @@ fn handle_mouse(
     state.hovered_link = None;
     let pos = pos?;
 
-    // 按住 ⌘(Linux/Windows 是 Ctrl)悬停:指针下是链接就画下划线、换手形光标;再点一下就打开。
-    // 点到的不是链接时按普通点击处理(开始选区)
+    // Hovering with Cmd held (Ctrl on Linux/Windows): if a link is under the pointer, underline it and show the hand cursor; another click opens it.
+    // Clicking something that isn't a link is handled as a plain click (starts a selection)
     if command && under_pointer && !state.selecting {
         let (point, _) = grid_point(session, rect, cw, ch, pos);
         let link = state.links.at(&session.term.lock(), point);
@@ -343,15 +343,15 @@ fn handle_mouse(
     if released && state.selecting {
         state.selecting = false;
         state.drag_scroll = 0.0;
-        // 单击没拖动:清掉空选区
+        // Single click without dragging: clear the empty selection
         let mut term = session.term.lock();
         let was_click = term.selection.as_ref().is_some_and(|s| s.is_empty());
         if was_click {
             term.selection = None;
         }
         drop(term);
-        // 单击在正在编辑的命令行上:把光标挪过去(发等量的 ← / →)。只在 shell 停在提示符、
-        // 没滚动、不在备用屏、点的正是光标所在行时做;别处的单击照旧只是清选区
+        // Single click on the command line being edited: move the cursor there (send the equivalent number of Left / Right). Only when the shell is at its prompt,
+        // not scrolled, not on the alternate screen, and the click is on the cursor's own line; elsewhere a single click still just clears the selection
         if was_click && state.click_count == 1 && !command {
             if let Some(bytes) = click_to_move_cursor(session, rect, cw, ch, pos) {
                 session.write(bytes);
@@ -361,14 +361,14 @@ fn handle_mouse(
     None
 }
 
-/// 拖选时指针拖出终端上沿 / 下沿:往历史里滚 / 往回滚,离边缘越远滚得越快,
-/// 指针停着不动也继续滚(每帧重绘),这样超过一屏的内容也能一次选完。
-/// 选区记的是网格坐标,滚动不会弄丢已选的部分;备用屏没有历史,不滚
+/// When a drag selection goes past the terminal's top / bottom edge: scroll into history / back down; the farther from the edge, the faster,
+/// and it keeps scrolling while the pointer stays still (repaint every frame), so content longer than a screen can be selected in one go.
+/// The selection is stored in grid coordinates, so scrolling doesn't lose what's selected; the alternate screen has no history and doesn't scroll
 fn drag_autoscroll(ui: &egui::Ui, session: &TerminalSession, state: &mut InputState, rect: Rect, ch: f32, pos: Pos2) {
     let over = if pos.y < rect.min.y {
-        rect.min.y - pos.y // 正数:往上(历史)滚
+        rect.min.y - pos.y // positive: scroll up (history)
     } else if pos.y > rect.max.y {
-        rect.max.y - pos.y // 负数:往下滚
+        rect.max.y - pos.y // negative: scroll down
     } else {
         state.drag_scroll = 0.0;
         return;
@@ -377,7 +377,7 @@ fn drag_autoscroll(ui: &egui::Ui, session: &TerminalSession, state: &mut InputSt
     if term.mode().contains(TermMode::ALT_SCREEN) {
         return;
     }
-    // 每秒滚动的行数:贴着边缘约 8 行,每再远一行字高快 12 行,封顶 300
+    // Lines scrolled per second: about 8 right at the edge, 12 more per extra line-height of distance, capped at 300
     let dt = ui.input(|i| i.stable_dt).min(0.1);
     let speed = (8.0 + over.abs() / ch * 12.0).min(300.0);
     state.drag_scroll += speed * dt * over.signum();
@@ -390,7 +390,7 @@ fn drag_autoscroll(ui: &egui::Ui, session: &TerminalSession, state: &mut InputSt
     ui.ctx().request_repaint();
 }
 
-/// 点击命令行时把光标移到点击处所需的按键字节;条件不满足返回 None
+/// Key bytes needed to move the cursor to the click point on the command line; None if the conditions aren't met
 fn click_to_move_cursor(session: &TerminalSession, rect: Rect, cw: f32, ch: f32, pos: Pos2) -> Option<Vec<u8>> {
     if !session.shared.at_prompt() {
         return None;
@@ -407,7 +407,7 @@ fn click_to_move_cursor(session: &TerminalSession, rect: Rect, cw: f32, ch: f32,
         return None;
     }
     let col = (((pos.x - rect.min.x) / cw).floor().max(0.0) as usize).min(col_count.saturating_sub(1));
-    // 只能挪到有内容的地方:行尾(含)之后的空白不算
+    // Can only move to where there is content: blank space past (and including) the end of line doesn't count
     let line = &term.grid()[cursor.line];
     let mut last = cursor.column.0;
     for c in (0..col_count).rev() {
@@ -432,14 +432,14 @@ fn copy_selection(ui: &egui::Ui, session: &TerminalSession) {
     }
 }
 
-/// `cell`:指针所在格子(从 1 开始的列、行),报给要了鼠标的程序用
+/// `cell`: the cell under the pointer (1-based column, row), reported to programs that requested the mouse
 fn scroll(session: &TerminalSession, mode: TermMode, lines: i32, cell: (usize, usize)) {
     if mode.intersects(TermMode::MOUSE_MODE) {
-        // 程序自己要了鼠标(codex、vim `mouse=a`、htop…):滚轮按鼠标事件报给它,由它自己滚。
-        // 不报的话,备用屏没有滚动历史,滚轮就什么都不做
+        // The program requested the mouse itself (codex, vim `mouse=a`, htop...): report the wheel as mouse events and let it scroll.
+        // Otherwise the wheel would do nothing, since the alternate screen has no scrollback
         session.write(wheel_report(mode, lines > 0, cell).repeat(lines.unsigned_abs() as usize));
     } else if mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL) {
-        // 全屏程序(less/vim)里滚轮转成方向键
+        // In full-screen programs (less/vim) the wheel becomes arrow keys
         let seq: &[u8] = match (lines > 0, mode.contains(TermMode::APP_CURSOR)) {
             (true, true) => b"\x1bOA",
             (true, false) => b"\x1b[A",
@@ -452,8 +452,8 @@ fn scroll(session: &TerminalSession, mode: TermMode, lines: i32, cell: (usize, u
     }
 }
 
-/// 一格滚轮的鼠标报告:上 = 按钮 64,下 = 65。SGR(1006)是 `ESC [ < b ; x ; y M`,
-/// 否则用老式 X10 编码(每个值加 32 成一个字节,坐标最大 223)
+/// Mouse report for one wheel notch: up = button 64, down = 65. SGR (1006) is `ESC [ < b ; x ; y M`,
+/// otherwise the old X10 encoding (each value plus 32 as one byte, coordinates up to 223)
 fn wheel_report(mode: TermMode, up: bool, (col, row): (usize, usize)) -> Vec<u8> {
     let button = if up { 64 } else { 65 };
     if mode.contains(TermMode::SGR_MOUSE) {
@@ -520,10 +520,10 @@ fn draw(
             cursor_wide = cell.flags.contains(Flags::WIDE_CHAR);
         }
         if cell.c != ' ' && cell.c != '\t' && !cell.flags.contains(Flags::HIDDEN) {
-            // 光标下的字留到画完光标再画(反色),否则被光标盖住
+            // The glyph under the cursor is drawn after the cursor (inverted), otherwise the cursor would cover it
             let color = if at_cursor { c32(theme.background) } else { c32(fg) };
             let galley = painter.layout_no_wrap(cell.c.to_string(), font.clone(), color);
-            // CJK 字形比两格窄:放在两格正中,字距才均匀(靠左放每个字后面会空出一截)
+            // CJK glyphs are narrower than two cells: center them in the two cells so spacing is even (left-aligned leaves a gap after each character)
             let dx = if cell.flags.contains(Flags::WIDE_CHAR) { ((width - galley.size().x) / 2.0).max(0.0) } else { 0.0 };
             if at_cursor {
                 cursor_glyph = Some((pos2(x + dx, y), galley));
@@ -542,7 +542,7 @@ fn draw(
         }
     }
 
-    // 光标
+    // Cursor
     let cy = cursor.point.line.0 + offset;
     if cursor.shape != CursorShape::Hidden && cy >= 0 {
         let pos = pos2(rect.min.x + cursor.point.column.0 as f32 * cw, rect.min.y + cy as f32 * ch);
@@ -569,7 +569,7 @@ fn draw(
             }
         };
 
-        // 输入法组字中的拼音,画在光标处并加下划线
+        // Pinyin being composed by the IME, drawn at the cursor with an underline
         if !state.preedit.is_empty() {
             let galley = painter.layout_no_wrap(state.preedit.clone(), font.clone(), c32(theme.foreground));
             let r = Rect::from_min_size(pos, galley.size());
@@ -603,17 +603,17 @@ fn resolve(color: &AnsiColor, colors: &Colors, theme: &Theme) -> Rgb {
     }
 }
 
-/// 颜色下标(与 alacritty 的 NamedColor 编号一致)→ 主题颜色
+/// Color index (matching alacritty's NamedColor numbering) -> theme color
 pub fn resolve_index(theme: &Theme, index: usize) -> Rgb {
     match index {
         0..=15 => theme.ansi[index],
-        // 6×6×6 色立方
+        // 6x6x6 color cube
         16..=231 => {
             let i = index - 16;
             let level = |v: usize| if v == 0 { 0 } else { (55 + v * 40) as u8 };
             Rgb(level(i / 36), level((i / 6) % 6), level(i % 6))
         }
-        // 24 级灰阶
+        // 24-step grayscale
         232..=255 => {
             let v = (8 + (index - 232) * 10) as u8;
             Rgb(v, v, v)
@@ -631,7 +631,7 @@ pub fn resolve_index(theme: &Theme, index: usize) -> Rgb {
 mod tests {
     use super::*;
 
-    /// 程序要了鼠标时(codex 进备用屏 + 1000/1002/1003/1006),滚轮得编码成鼠标报告
+    /// When a program requested the mouse (codex on the alternate screen + 1000/1002/1003/1006), the wheel must be encoded as mouse reports
     #[test]
     fn wheel_reports_to_mouse_apps() {
         let sgr = TermMode::ALT_SCREEN | TermMode::MOUSE_REPORT_CLICK | TermMode::SGR_MOUSE;

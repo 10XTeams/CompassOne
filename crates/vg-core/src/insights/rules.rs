@@ -1,7 +1,7 @@
-//! 省钱建议:只用规则,不用 LLM —— 为了省 token 再花 token 不划算。纯函数,输入是筛选后的轮次。
+//! Money-saving advice: rules only, no LLM - spending tokens to save tokens isn't worth it. Pure functions; input is the filtered turns.
 //!
-//! 第一期只有两条:缓存过期后续聊、起步上下文偏重。节省量按折合费用估算和排序
-//! (token 数会被便宜的缓存读撑大,不适合用来比较)。
+//! The first iteration has just two: resuming after the cache expired, and heavy starting context. Savings are estimated and ranked by equivalent cost
+//! (token counts get inflated by cheap cache reads, so they're unsuitable for comparison).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +15,7 @@ pub enum RuleId {
 }
 
 impl RuleId {
-    /// 存在设置里("不再提示")
+    /// Stored in settings ("不再提示" / Don't show again)
     pub fn as_str(self) -> &'static str {
         match self {
             RuleId::CacheExpired => "cache-expired",
@@ -33,7 +33,7 @@ pub enum Severity {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdviceAction {
-    /// 只敲进终端、不回车,与现有安全模型一致
+    /// Only typed into the terminal, without Return, consistent with the existing safety model
     TypeCommand(&'static str),
     OpenLoader,
 }
@@ -48,14 +48,14 @@ pub struct Advice {
     pub title: String,
     pub evidence: String,
     pub suggestion: String,
-    /// 折合费用,排序依据;模型无单价时为 None,排在最后
+    /// Equivalent cost, used for sorting; None when the model has no price, sorted last
     pub saving_cost: Option<f64>,
     pub action: Option<AdviceAction>,
 }
 
-/// 起步上下文低于这个数不提示(系统提示 + 工具定义本身就有这么多)
+/// No advice when starting context is below this (system prompt + tool definitions alone are about this much)
 const HEAVY_START_FLOOR: u64 = 40_000;
-/// 比你所有项目的中位数高出这么多才算偏重:Claude Code 自己的起步量随版本变,只和自己比
+/// Only counts as heavy when this far above the median of all your projects: Claude Code's own starting size changes between versions, so compare only against yourself
 const HEAVY_START_RATIO: f64 = 1.3;
 
 pub fn advise(records: &[TurnRecord], prices: &PriceTable, muted: &BTreeSet<String>) -> Vec<Advice> {
@@ -86,9 +86,9 @@ fn severity(saving: Option<f64>, tokens: u64) -> Severity {
     }
 }
 
-/// 隔了超过 TTL 才接着聊:整段上下文要按缓存写重付。可省的是"缓存写 − 缓存读"的差价
+/// Resuming after more than the TTL: the whole context has to be paid again as cache writes. The savings are the "cache write - cache read" price difference
 fn cache_expired(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
-    // 按项目汇总,建议才能落到具体的地方
+    // Aggregate per project so advice can point at a specific place
     let mut by_project: BTreeMap<&str, (u64, u64, Option<f64>, BTreeSet<&str>)> = BTreeMap::new();
     for r in records.iter().filter(|r| r.agent == Agent::Claude && r.cache_rebuild > 0) {
         let e = by_project.entry(&r.project).or_insert((0, 0, Some(0.0), BTreeSet::new()));
@@ -96,7 +96,7 @@ fn cache_expired(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
         e.1 += r.cache_rebuild;
         e.3.insert(&r.model);
         e.2 = match (e.2, prices.get(&r.model)) {
-            // 重建时多付的:按 1 小时写价(Claude Code 默认用 1 小时缓存)减去读价
+            // Extra paid on rebuild: the 1-hour write price (Claude Code uses the 1-hour cache by default) minus the read price
             (Some(acc), Some(p)) => Some(acc + r.cache_rebuild as f64 * (p.cache_write_1h - p.cache_read) / 1_000_000.0),
             _ => None,
         };
@@ -127,8 +127,8 @@ fn cache_expired(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
         .collect()
 }
 
-/// 会话第一条请求就很重:多半是这个项目装了一堆用不到的技能 / 插件 / MCP。
-/// 和你自己其他项目的起步量比,不和固定值比,只挑出明显偏重的项目
+/// The session's first request is already heavy: most likely the project has a pile of unused skills / plugins / MCP installed.
+/// Compared with your own other projects' starting sizes, not a fixed value; only clearly heavy projects are picked out
 fn heavy_start(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
     let starts: Vec<&TurnRecord> =
         records.iter().filter(|r| r.agent == Agent::Claude && r.turn == 0 && !r.is_subagent() && r.first_context > 0).collect();
@@ -147,7 +147,7 @@ fn heavy_start(records: &[TurnRecord], prices: &PriceTable) -> Vec<Advice> {
             continue;
         }
         let excess = m - baseline;
-        // 每个会话第一次多写进缓存的那部分;之后每轮读缓存也要多付,这里只算第一次,偏保守
+        // The extra written into cache on each session's first request; every later turn also pays more on cache reads, but only the first is counted here, to be conservative
         let saving = starts.iter().try_fold(0.0, |acc, r| {
             prices.get(&r.model).map(|p| acc + excess as f64 * p.cache_write_1h / 1_000_000.0)
         });

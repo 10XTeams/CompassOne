@@ -1,17 +1,17 @@
-//! 一键下载内置 whisper 的模型(whisper.cpp 的 ggml 格式)。
+//! One-click download of models for the built-in whisper (whisper.cpp's ggml format).
 //!
-//! - **两个下载源依次尝试**:huggingface.co,连不上再用国内镜像 hf-mirror.com(两边文件逐字节相同)。
-//! - **断点续传**:先写 `<文件名>.part`,中断后再下从已有长度接着要(HTTP Range);换下载源也接着下。
-//! - **自动重连**:传输中途断开时,只要这次连接下到了东西,就马上在同一个源上接着下(不限次数);
-//!   连续几次一点进展都没有才换下一个源。几百 MB 的文件在不稳定的网络上断几次很正常,不该每次都让用户点重试。
-//!   `.part` 不以 `.bin` 结尾,所以下到一半的文件永远不会被当成模型载入。
-//! - **校验**:长度与服务器给的一致,且文件头是 ggml 魔数 `lmgg`(防止把出错页面当模型存下来),
-//!   通过后才改名成正式文件名。
-//! - **代理**:环境变量(`HTTPS_PROXY` 等)优先,没有时在 macOS 上读系统代理(`scutil --proxy`)——
-//!   从 Finder 启动的 App 没有 shell 的环境变量,而 huggingface 在国内多半要走代理。
-//!   本机地址永远直连。
+//! - **Two download sources tried in order**: huggingface.co, then the China mirror hf-mirror.com if it can't connect (files are byte-identical on both).
+//! - **Resumable**: writes `<file name>.part` first; after an interruption, resumes from the existing length (HTTP Range), even after switching sources.
+//! - **Auto-reconnect**: if the transfer drops midway and this connection downloaded something, reconnect to the same source right away and continue (unlimited times);
+//!   only switch to the next source after several attempts in a row with no progress at all. A file of hundreds of MB dropping a few times on a flaky network is normal; users shouldn't have to click retry each time.
+//!   `.part` doesn't end in `.bin`, so a half-downloaded file is never loaded as a model.
+//! - **Verification**: the length must match what the server reported, and the header must be the ggml magic `lmgg` (so an error page isn't saved as a model);
+//!   only then is it renamed to the final file name.
+//! - **Proxy**: environment variables (`HTTPS_PROXY` etc.) take precedence; otherwise on macOS the system proxy is read (`scutil --proxy`) --
+//!   an App launched from Finder has no shell environment variables, and huggingface usually needs a proxy in China.
+//!   Local addresses always connect directly.
 //!
-//! 下载在后台线程里跑,界面每帧读 [`Download::phase`] 显示进度。
+//! The download runs on a background thread; the UI reads [`Download::phase`] every frame to show progress.
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -22,18 +22,18 @@ use std::time::{Duration, Instant};
 
 use crate::i18n::{t, Bilingual};
 
-/// 一个可下载的模型
+/// A downloadable model
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelSpec {
-    /// 文件名,也是下载地址的最后一段
+    /// File name, also the last segment of the download URL
     pub file: &'static str,
     pub title: Bilingual,
-    /// 字节数(2026-11 在两个下载源上实测),下载前显示用;进度以服务器给的长度为准
+    /// Size in bytes (measured on both sources in 2026-11), shown before downloading; progress uses the length the server reports
     pub bytes: u64,
     pub note: Bilingual,
 }
 
-/// 可选模型,第一个是推荐项
+/// Available models; the first is the recommended one
 pub const MODELS: &[ModelSpec] = &[
     ModelSpec {
         file: "ggml-large-v3-turbo-q5_0.bin",
@@ -64,33 +64,33 @@ pub const MODELS: &[ModelSpec] = &[
     },
 ];
 
-/// 下载源,按顺序尝试
+/// Download sources, tried in order
 pub const SOURCES: &[&str] = &[
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/",
     "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/",
 ];
 
-/// 同一个源连续这么多次没下到任何东西,就换下一个源
+/// After this many attempts in a row on one source without downloading anything, switch to the next source
 const MAX_STALLED_ATTEMPTS: u32 = 3;
-/// 两次重连之间等多久(没有进展时才等;有进展立即重连)
+/// How long to wait between reconnects (only when there was no progress; reconnect immediately after progress)
 const RETRY_DELAY: Duration = if cfg!(test) { Duration::from_millis(50) } else { Duration::from_secs(3) };
 
-/// ggml 模型文件头:uint32 0x67676d6c 按小端写出
+/// ggml model file header: uint32 0x67676d6c written little-endian
 const GGML_MAGIC: &[u8; 4] = b"lmgg";
 
-/// 下载进行到哪一步
+/// Which stage the download is at
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
-    /// 正在连接某个下载源(主机名)
+    /// Connecting to a download source (host name)
     Connecting(String),
-    /// 传输中断,马上重连同一个源接着下
+    /// Transfer interrupted; reconnecting to the same source right away to continue
     Retrying { host: String, reason: String },
     Downloading {
         host: String,
         done: u64,
-        /// 服务器没给长度时为 None
+        /// None when the server gave no length
         total: Option<u64>,
-        /// 这一次连接以来的平均速度,字节/秒
+        /// Average speed since this connection started, bytes/second
         speed: f64,
     },
     Verifying,
@@ -105,7 +105,7 @@ impl Phase {
     }
 }
 
-/// 一次后台下载。drop 不会停止它;要停用 [`Download::cancel`]
+/// One background download. Dropping it doesn't stop it; use [`Download::cancel`] to stop
 pub struct Download {
     pub spec: ModelSpec,
     phase: Arc<Mutex<Phase>>,
@@ -113,12 +113,12 @@ pub struct Download {
 }
 
 impl Download {
-    /// 开始把 `spec` 下载到 `dir`。`notify` 在进度变化时被调用(界面用它请求重绘),最多每 100 ms 一次
+    /// Starts downloading `spec` into `dir`. `notify` is called when progress changes (the UI uses it to request a repaint), at most once per 100 ms
     pub fn start(spec: ModelSpec, dir: PathBuf, notify: impl Fn() + Send + 'static) -> Download {
         Download::start_from(spec, dir, SOURCES.iter().map(|s| s.to_string()).collect(), notify)
     }
 
-    /// 同 [`Download::start`],但指定下载源(测试用本机服务器)
+    /// Same as [`Download::start`], but with explicit download sources (tests use a local server)
     pub fn start_from(spec: ModelSpec, dir: PathBuf, sources: Vec<String>, notify: impl Fn() + Send + 'static) -> Download {
         let phase = Arc::new(Mutex::new(Phase::Connecting(String::new())));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -134,7 +134,7 @@ impl Download {
         self.phase.lock().unwrap().clone()
     }
 
-    /// 停止下载。已下载的部分留在 `.part` 里,下次接着下
+    /// Stops the download. What's been downloaded stays in `.part` and resumes next time
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -149,12 +149,12 @@ struct Job {
     notify: Box<dyn Fn() + Send>,
 }
 
-/// 一个下载源失败的原因
+/// Why a download source failed
 enum Failure {
     Cancelled,
-    /// 这个源不行,换下一个
+    /// This source doesn't work; try the next one
     Source(String),
-    /// 本地出错(磁盘满、没权限),换源也没用
+    /// Local error (disk full, no permission); switching sources won't help
     Local(String),
 }
 
@@ -177,7 +177,7 @@ impl Job {
     fn download(&self) -> Result<PathBuf, Failure> {
         let target = self.dir.join(self.file);
         if is_ggml_model(&target) {
-            return Ok(target); // 已经下过了
+            return Ok(target); // Already downloaded
         }
         std::fs::create_dir_all(&self.dir).map_err(|e| Failure::Local(crate::tr!("建不了模型目录 {}:{e}", "Couldn't create the model folder {}: {e}", self.dir.display())))?;
         let part = self.dir.join(format!("{}.part", self.file));
@@ -199,7 +199,7 @@ impl Job {
                     Err(Failure::Source(e)) => {
                         log::warn!("model download: {url}: {e}");
                         if part_len(&part) > before {
-                            stalled = 0; // 有进展:立即接着下
+                            stalled = 0; // Progress made: continue right away
                         } else {
                             stalled += 1;
                             if stalled >= MAX_STALLED_ATTEMPTS {
@@ -239,7 +239,7 @@ impl Job {
         Ok(target)
     }
 
-    /// 等一会儿,期间随时响应取消
+    /// Waits a while, responding to cancellation at any time
     fn pause(&self, d: Duration) -> Result<(), Failure> {
         let until = Instant::now() + d;
         while Instant::now() < until {
@@ -251,7 +251,7 @@ impl Job {
         Ok(())
     }
 
-    /// 从一个下载源把文件接着下到 `part`
+    /// Continues downloading the file from one source into `part`
     fn fetch(&self, client: &reqwest::blocking::Client, url: &str, part: &Path) -> Result<(), Failure> {
         let host = host_of(url);
         if !matches!(*self.phase.lock().unwrap(), Phase::Retrying { .. }) {
@@ -265,11 +265,11 @@ impl Job {
         let mut resp = req.send().map_err(|e| Failure::Source(describe(&e)))?;
         let status = resp.status();
         let (mut file, start) = match status.as_u16() {
-            // 接着下
+            // Resume
             206 => (OpenOptions::new().append(true).open(part).map_err(local)?, have),
-            // 服务器不支持续传,或者本来就是从头下
+            // The server doesn't support resuming, or we started from scratch anyway
             200 => (File::create(part).map_err(local)?, 0),
-            // 请求的起点已经在文件末尾:上次其实下完了,只是没来得及校验改名
+            // Requested start is already at end of file: the last run actually finished but didn't get to verify and rename
             416 if have > 0 => return Ok(()),
             _ => return Err(Failure::Source(format!("HTTP {status}"))),
         };
@@ -317,7 +317,7 @@ fn local(e: std::io::Error) -> Failure {
     Failure::Local(crate::tr!("写入模型文件失败:{e}", "Couldn't write the model file: {e}"))
 }
 
-/// 文件存在且以 ggml 魔数开头
+/// The file exists and starts with the ggml magic
 pub fn is_ggml_model(path: &Path) -> bool {
     let mut head = [0u8; 4];
     File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == GGML_MAGIC
@@ -327,7 +327,7 @@ fn host_of(url: &str) -> String {
     reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| url.to_string())
 }
 
-/// 把 reqwest 的错误说成人话
+/// Turns a reqwest error into plain language
 fn describe(e: &reqwest::Error) -> String {
     if e.is_timeout() {
         t("超时", "timed out").into()
@@ -338,7 +338,7 @@ fn describe(e: &reqwest::Error) -> String {
     }
 }
 
-/// 错误链最里层的那句(外层多是「request or response body error」这种没信息量的包装)
+/// The innermost message of the error chain (outer layers are mostly uninformative wrappers like "request or response body error")
 fn innermost(e: &(dyn std::error::Error + 'static)) -> String {
     let mut msg = e.to_string();
     let mut source = e.source();
@@ -352,7 +352,7 @@ fn innermost(e: &(dyn std::error::Error + 'static)) -> String {
 fn client() -> Result<reqwest::blocking::Client, String> {
     let mut builder = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
-        // 阻塞版 reqwest 的 timeout 作用于每一次读,不是整个下载:30 秒没收到一个字节才算卡住
+        // Blocking reqwest's timeout applies to each read, not the whole download: it only counts as stuck after 30 seconds without a single byte
         .timeout(Duration::from_secs(30))
         .no_proxy();
     if let Some(proxy) = proxy_url() {
@@ -366,7 +366,7 @@ fn client() -> Result<reqwest::blocking::Client, String> {
     builder.build().map_err(|e| crate::tr!("初始化网络失败:{e}", "Couldn't initialize networking: {e}"))
 }
 
-/// 要用的代理:环境变量优先,其次 macOS 系统代理
+/// Proxy to use: environment variables first, then the macOS system proxy
 fn proxy_url() -> Option<String> {
     for key in ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"] {
         if let Ok(v) = std::env::var(key) {
@@ -382,7 +382,7 @@ fn proxy_url() -> Option<String> {
     None
 }
 
-/// 从 `scutil --proxy` 的输出里取 HTTPS 代理(没开就取 HTTP 代理)
+/// Gets the HTTPS proxy from `scutil --proxy` output (the HTTP proxy if HTTPS isn't on)
 fn parse_scutil_proxy(text: &str) -> Option<String> {
     let field = |key: &str| {
         text.lines().find_map(|l| {
@@ -400,7 +400,7 @@ fn parse_scutil_proxy(text: &str) -> Option<String> {
     None
 }
 
-/// 「35 KB」「123 MB」「1.6 GB」(下载速度也用它,慢网下不能显示成 0 MB)
+/// "35 KB", "123 MB", "1.6 GB" (also used for download speed, which mustn't show as 0 MB on slow networks)
 pub fn human_bytes(n: u64) -> String {
     let mb = n as f64 / 1_000_000.0;
     if mb >= 1000.0 {
@@ -434,8 +434,8 @@ mod tests {
         assert_eq!(human_bytes(31_258), "31 KB");
     }
 
-    /// 本机 HTTP 服务器:提供 `body`,支持 Range;`cut` 为 Some(n) 时第一次请求只发 n 字节就断开。
-    /// 返回地址和「每次请求的起始字节」记录
+    /// Local HTTP server: serves `body`, supports Range; when `cut` is Some(n), the first request sends only n bytes then disconnects.
+    /// Returns the address and a record of "the start byte of each request"
     fn serve(body: Vec<u8>, cut: Option<usize>) -> (String, Arc<Mutex<Vec<usize>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -502,8 +502,8 @@ mod tests {
     #[test]
     fn falls_back_to_second_source_and_resumes_after_a_drop() {
         let body = fake_model(300_000);
-        // 第一个源:端口上没人听,每次都立即「连不上」→ 重试几次后换源;
-        // 第二个源第一次只发 100 KB 就断 → 有进展,马上在同一个源上从断点接着下
+        // First source: nothing listening on the port, so every attempt immediately "can't connect" -> switch sources after a few retries;
+        // the second source sends only 100 KB the first time then disconnects -> progress made, so resume from the break point on the same source right away
         let dead = {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let a = l.local_addr().unwrap();

@@ -1,12 +1,12 @@
-//! 全局热键(`voice-global-hotkey`):窗口在后台也能按住说话,识别结果照样落到活动窗格。
+//! Global hotkey (`voice-global-hotkey`): hold to talk even with the window in the background; the result still lands in the active pane.
 //!
-//! macOS 用 Carbon 的 `RegisterEventHotKey`:系统级独占这个组合键(别的 App 收不到),不需要辅助功能权限,
-//! 按下 / 松开各有事件。回调在主线程的 run loop 上触发,eframe 的事件循环就是这个 run loop,所以回调里
-//! 直接把事件塞进通道并请求重绘即可。其他平台暂不支持:对应的 crate 这次没拉下来,而且 X11 / Wayland /
-//! Windows 三套 API 各不相同,留到以后。
+//! macOS uses Carbon's `RegisterEventHotKey`: it takes the combo system-wide exclusively (other apps don't receive it), needs no Accessibility permission,
+//! and has separate press / release events. The callback fires on the main thread's run loop, which is eframe's event loop, so the callback
+//! can just push the event into a channel and request a repaint. Other platforms aren't supported yet: the relevant crate couldn't be fetched this time, and X11 / Wayland /
+//! Windows each have different APIs; left for later.
 //!
-//! 组合键写法:`ctrl+alt+space`、`cmd+shift+f13`、`f19`,修饰键 ctrl / alt(option)/ cmd / shift,
-//! 主键是字母、数字、space、f1–f20、方向键等(见 [`key_code`])。
+//! Combo syntax: `ctrl+alt+space`, `cmd+shift+f13`, `f19`; modifiers are ctrl / alt (option) / cmd / shift,
+//! the main key is a letter, digit, space, f1-f20, arrow key, etc. (see [`key_code`]).
 
 use std::sync::mpsc::{self, Receiver};
 
@@ -21,7 +21,7 @@ pub const SHIFT: u32 = 0x200;
 pub const ALT: u32 = 0x800;
 pub const CTRL: u32 = 0x1000;
 
-/// 解析 `ctrl+alt+space` 这样的写法。空串返回 None(未设置);写错了返回 Err 给状态栏显示
+/// Parse syntax like `ctrl+alt+space`. An empty string returns None (unset); a mistake returns Err for the status bar to show
 pub fn parse(spec: &str) -> Result<Option<(u32, u32)>, String> {
     let spec = spec.trim();
     if spec.is_empty() {
@@ -44,7 +44,7 @@ pub fn parse(spec: &str) -> Result<Option<(u32, u32)>, String> {
         }
     }
     let Some(code) = key else { return Err(vg_core::tr!("热键「{spec}」缺主键(如 space、f13)", "Hotkey \"{spec}\" is missing a main key (e.g. space, f13)")) };
-    // 单独一个字母 / 数字做全局热键会把它从所有 App 里抢走,必须带修饰键;功能键可以单独用
+    // A lone letter / digit as a global hotkey would steal it from every app, so a modifier is required; function keys may be used alone
     if modifiers == 0 && !is_function_key(code) {
         return Err(vg_core::tr!(
             "热键「{spec}」需要至少一个修饰键(ctrl / alt / cmd / shift),除非用 F 键",
@@ -58,7 +58,7 @@ fn is_function_key(code: u32) -> bool {
     matches!(code, 122 | 120 | 99 | 118 | 96 | 97 | 98 | 100 | 101 | 109 | 103 | 111 | 105 | 107 | 113 | 106 | 64 | 79 | 80 | 90)
 }
 
-/// 美式键盘布局下的 Carbon 虚拟键码(字母 / 数字按物理位置,与当前输入法无关)
+/// Carbon virtual key codes for the US keyboard layout (letters / digits by physical position, independent of the current input method)
 pub fn key_code(name: &str) -> Option<u32> {
     Some(match name {
         "a" => 0, "s" => 1, "d" => 2, "f" => 3, "h" => 4, "g" => 5, "z" => 6, "x" => 7, "c" => 8, "v" => 9,
@@ -77,7 +77,7 @@ pub fn key_code(name: &str) -> Option<u32> {
     })
 }
 
-/// 把配置里的写法整理成 macOS 菜单风格的标签(`⌃⌥Space`)
+/// Normalize the config syntax into a macOS-menu-style label (`⌃⌥Space`)
 pub fn pretty(spec: &str) -> String {
     let mut mods = String::new();
     let mut key = String::new();
@@ -210,7 +210,7 @@ mod platform {
             ];
             let mut handler_ref: EventHandlerRef = std::ptr::null_mut();
             let mut hotkey_ref: EventHotKeyRef = std::ptr::null_mut();
-            // SAFETY:Carbon 的 C 接口;shared 在 RemoveEventHandler 之后才释放
+            // SAFETY: Carbon's C interface; shared is freed only after RemoveEventHandler
             unsafe {
                 let target = GetApplicationEventTarget();
                 let st = InstallEventHandler(target, handler, types.len() as u32, types.as_ptr(), shared as *mut c_void, &mut handler_ref);
@@ -223,7 +223,7 @@ mod platform {
                 if st != 0 {
                     RemoveEventHandler(handler_ref);
                     drop(Box::from_raw(shared));
-                    // -9878 = eventHotKeyExistsErr:被别的 App 占了
+                    // -9878 = eventHotKeyExistsErr: taken by another app
                     let why = if st == -9878 {
                         vg_core::i18n::t("已被其他程序占用", "already in use by another app")
                     } else {
@@ -238,7 +238,7 @@ mod platform {
 
     impl Drop for Registration {
         fn drop(&mut self) {
-            // SAFETY:与 new 配对;先注销再释放回调数据
+            // SAFETY: paired with new; unregister first, then free the callback data
             unsafe {
                 UnregisterEventHotKey(self.hotkey);
                 RemoveEventHandler(self.handler);
@@ -248,7 +248,7 @@ mod platform {
     }
 }
 
-/// 一个已注册的全局热键;drop 即注销
+/// A registered global hotkey; dropping it unregisters
 pub struct GlobalHotkey {
     pub spec: String,
     pub rx: Receiver<HotkeyEvent>,
@@ -257,10 +257,10 @@ pub struct GlobalHotkey {
 }
 
 impl GlobalHotkey {
-    /// 按配置注册。空配置返回 Ok(None)
+    /// Register per the config. An empty config returns Ok(None)
     pub fn register(spec: &str, ctx: &egui::Context) -> Result<Option<GlobalHotkey>, String> {
         let Some((code, mods)) = parse(spec)? else { return Ok(None) };
-        // 显式标类型:非 macOS 分支里 tx / rx 都没被用到,推断不出元素类型
+        // Explicit type: in the non-macOS branch tx / rx are unused, so the element type can't be inferred
         let (tx, rx) = mpsc::channel::<HotkeyEvent>();
         #[cfg(target_os = "macos")]
         {
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(parse("ctrl+alt+space"), Ok(Some((49, CTRL | ALT))));
         assert_eq!(parse("Cmd + Shift + F13"), Ok(Some((105, CMD | SHIFT))));
         assert_eq!(parse("f19"), Ok(Some((80, 0))));
-        assert!(parse("space").is_err()); // 裸空格会抢走所有 App 的空格
+        assert!(parse("space").is_err()); // a bare space would steal space from every app
         assert!(parse("ctrl+banana").is_err());
         assert!(parse("ctrl+a+b").is_err());
         assert!(parse("ctrl").is_err());

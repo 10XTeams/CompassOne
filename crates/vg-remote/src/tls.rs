@@ -1,10 +1,10 @@
-//! HTTPS:本机生成的自签证书(ECDSA P-256),存在配置目录里反复用。
+//! HTTPS: a locally generated self-signed certificate (ECDSA P-256), stored in the config directory and reused.
 //!
-//! 局域网里拿不到受信任的证书,自签证书挡不住主动的中间人(手机上照样会点「继续访问」),
-//! 但能挡住同一网络里的被动嗅探:token、验证码、屏幕内容、发出去的命令都不再明文过网。
+//! A trusted certificate isn't obtainable on a LAN, and a self-signed one doesn't stop an active MITM (the phone will still tap "continue"),
+//! but it does stop passive sniffing on the same network: tokens, codes, screen contents, and sent commands no longer cross the network in plaintext.
 //!
-//! 证书里的 IP(SAN)要覆盖二维码上的地址,iOS 还要求有效期不超过 825 天、带 serverAuth 用途;
-//! 地址变了或快过期就换一张(手机上会重新提示一次证书不受信任)。证书 DER 是手写的,不引入 rcgen。
+//! The certificate's IPs (SAN) must cover the address in the QR code; iOS also requires validity of at most 825 days and the serverAuth usage;
+//! a new one is issued when the address changes or expiry is near (the phone will warn once more that the certificate is untrusted). The certificate DER is hand-written, without pulling in rcgen.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -17,26 +17,26 @@ use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_ASN1_SIGNING};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde::{Deserialize, Serialize};
 
-/// 证书有效期
+/// Certificate validity period
 const VALIDITY: Duration = Duration::from_secs(365 * 24 * 3600);
-/// 剩这么久就提前换
+/// Renew early when this much time is left
 const RENEW_BEFORE: Duration = Duration::from_secs(30 * 24 * 3600);
-/// 往前留一点,免得手机时钟比电脑慢时显示「尚未生效」
+/// Backdate a little so a phone whose clock lags the computer doesn't show "not yet valid"
 const BACKDATE: Duration = Duration::from_secs(24 * 3600);
 
-/// 一张证书和它的私钥(都是 DER)
+/// A certificate and its private key (both DER)
 pub struct Identity {
     pub cert: Vec<u8>,
     /// PKCS#8
     pub key: Vec<u8>,
-    /// 证书覆盖的 IP
+    /// IPs covered by the certificate
     pub ips: Vec<Ipv4Addr>,
-    /// 到期时间(Unix 秒)
+    /// Expiry time (Unix seconds)
     pub not_after: u64,
 }
 
 impl Identity {
-    /// 能给 `ip` 用,且不会很快过期
+    /// Usable for `ip` and not expiring soon
     pub fn covers(&self, ip: Ipv4Addr) -> bool {
         self.ips.contains(&ip) && now_secs() + RENEW_BEFORE.as_secs() < self.not_after
     }
@@ -56,7 +56,7 @@ impl Identity {
     }
 }
 
-/// 存盘格式:`<dir>/remote-tls.json`,只有本人可读
+/// On-disk format: `<dir>/remote-tls.json`, readable only by the owner
 #[derive(Serialize, Deserialize)]
 struct Stored {
     cert: String,
@@ -67,7 +67,7 @@ struct Stored {
 
 const FILE: &str = "remote-tls.json";
 
-/// 读出存好的证书;不覆盖 `ips` 里的地址或快过期了,就为 `ips` 新生成一张并存下
+/// Reads the stored certificate; if it doesn't cover the addresses in `ips` or is about to expire, generates and saves a new one for `ips`
 pub fn load_or_create(dir: &Path, ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let path = dir.join(FILE);
     let stored = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).and_then(|s| {
@@ -91,7 +91,7 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    // 文件早就存在时 mode 不生效,补一刀
+    // mode has no effect if the file already existed, so set it explicitly
     f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     f.write_all(data)
 }
@@ -101,7 +101,7 @@ fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     std::fs::write(path, data)
 }
 
-/// 新生成一张覆盖 `ips`(外加 127.0.0.1)的自签证书
+/// Generates a new self-signed certificate covering `ips` (plus 127.0.0.1)
 pub fn generate(ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let rng = SystemRandom::new();
     fn fail(e: impl std::fmt::Display) -> io::Error {
@@ -119,7 +119,7 @@ pub fn generate(ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let not_after = now + VALIDITY.as_secs();
     let mut serial = [0u8; 16];
     rng.fill(&mut serial).map_err(fail)?;
-    serial[0] = (serial[0] & 0x7f) | 0x40; // 正数,且没有前导零
+    serial[0] = (serial[0] & 0x7f) | 0x40; // Positive, with no leading zero
 
     let tbs = tbs_certificate(&serial, &ips, not_before, not_after, pair.public_key().as_ref());
     let sig = pair.sign(&rng, &tbs).map_err(fail)?;
@@ -133,7 +133,7 @@ fn now_secs() -> u64 {
 
 // ---- DER ----
 
-/// AlgorithmIdentifier ecdsa-with-SHA256(1.2.840.10045.4.3.2),不带参数
+/// AlgorithmIdentifier ecdsa-with-SHA256 (1.2.840.10045.4.3.2), no parameters
 const ECDSA_SHA256: [u8; 12] = [0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
 
 fn tbs_certificate(serial: &[u8], ips: &[Ipv4Addr], not_before: u64, not_after: u64, public_point: &[u8]) -> Vec<u8> {
@@ -151,7 +151,7 @@ fn tbs_certificate(serial: &[u8], ips: &[Ipv4Addr], not_before: u64, not_after: 
     let extensions = tlv(
         0xa3,
         &seq(&[
-            // basicConstraints:不是 CA(关键扩展)
+            // basicConstraints: not a CA (critical extension)
             &seq(&[&oid(&[0x55, 0x1d, 0x13]), &tlv(0x01, &[0xff]), &tlv(0x04, &seq(&[]))]),
             // extKeyUsage:serverAuth
             &seq(&[&oid(&[0x55, 0x1d, 0x25]), &tlv(0x04, &seq(&[&oid(&[0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01])]))]),
@@ -188,7 +188,7 @@ fn bit_string(bits: &[u8]) -> Vec<u8> {
     tlv(0x03, &[&[0u8][..], bits].concat())
 }
 
-/// 2050 年前用 UTCTime,之后 GeneralizedTime(RFC 5280 的要求)
+/// UTCTime before 2050, GeneralizedTime after (required by RFC 5280)
 fn time(secs: u64) -> Vec<u8> {
     let (y, mo, d) = civil_from_days((secs / 86400) as i64);
     let rest = secs % 86400;
@@ -200,7 +200,7 @@ fn time(secs: u64) -> Vec<u8> {
     }
 }
 
-/// 1970-01-01 起的天数 → 公历年月日(Howard Hinnant 的算法)
+/// Days since 1970-01-01 -> Gregorian year/month/day (Howard Hinnant's algorithm)
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -251,7 +251,7 @@ mod tests {
         let id = generate(&[ip]).unwrap();
         assert!(id.covers(ip) && id.covers(Ipv4Addr::LOCALHOST));
         assert!(!id.covers(Ipv4Addr::new(10, 0, 0, 1)));
-        // webpki 解析严格:结构不对这里就会报错
+        // webpki parses strictly: a wrong structure errors here
         let der = CertificateDer::from(id.cert.clone());
         let ee = webpki::EndEntityCert::try_from(&der).expect("证书 DER 能被 webpki 解析");
         assert!(ee.verify_is_valid_for_subject_name(&rustls::pki_types::ServerName::IpAddress(ip.into())).is_ok());

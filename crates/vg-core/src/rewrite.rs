@@ -1,29 +1,29 @@
-//! 转写结果的文本改写:个人词典替换,以及听写模式下把口述的符号名换成符号。
+//! Text rewriting of transcription results: personal dictionary replacement, and in dictation mode turning spoken symbol names into symbols.
 //!
-//! - **个人词典**(`voice-replace = 听成的词 => 想要的词`,两种模式都生效):Whisper 老把项目名、工具名听成
-//!   同音别字,一张用户自己维护的表最直接。长模式优先,原样匹配(不做大小写折叠,避免误伤)。
-//! - **口述符号**(`voice-spoken-symbols`,只在听写模式):口述 shell 命令时「cargo 点 toml」「横杠 v」
-//!   「src 斜杠 main」应该得到 `cargo.toml` `-v` `src/main`。但「点」「杠」这类字在中文句子里太常见
-//!   (「帮我点一下」),所以只有符号词**紧挨着**(忽略空格)ASCII 字母数字、另一个符号、或另一个符号词时
-//!   才转换;两边都是汉字就原样保留。每种符号自带粘合规则:`.` `_` `/` 两边都不留空格,`-` `~` 只吃掉
-//!   后面的空格(`ls -l`),`,` `;` 只吃掉前面的,`|` `>` 两边都保留。
+//! - **Personal dictionary** (`voice-replace = misheard => wanted`, active in both modes): Whisper keeps mishearing project and tool names as
+//!   homophones; a user-maintained table is the most direct fix. Longer patterns first, matched verbatim (no case folding, to avoid collateral hits).
+//! - **Spoken symbols** (`voice-spoken-symbols`, dictation mode only): when dictating shell commands, 「cargo 点 toml」 「横杠 v」
+//!   「src 斜杠 main」 should become `cargo.toml` `-v` `src/main`. But words like 「点」 「杠」 are too common in Chinese sentences
+//!   (「帮我点一下」), so a symbol word is converted only when it's **directly adjacent** (ignoring spaces) to an ASCII letter/digit, another symbol, or another symbol word;
+//!   with Chinese characters on both sides it's left as is. Each symbol has its own joining rule: `.` `_` `/` keep no spaces on either side, `-` `~` only eat
+//!   the following space (`ls -l`), `,` `;` only eat the preceding one, `|` `>` keep both.
 
-/// 符号两侧空格怎么处理
+/// How spaces around a symbol are handled
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Glue {
-    /// 两边空格都去掉:`.` `_` `/` `:` `=`
+    /// Remove spaces on both sides: `.` `_` `/` `:` `=`
     Both,
-    /// 只去掉后面的:`-` `~` `$` `#` `*` `(`
+    /// Remove only the following space: `-` `~` `$` `#` `*` `(`
     After,
-    /// 只去掉前面的:`,` `;` `?` `!` `)`
+    /// Remove only the preceding space: `,` `;` `?` `!` `)`
     Before,
-    /// 两边都保留:`|` `>` `<` `&`
+    /// Keep both: `|` `>` `<` `&`
     Keep,
 }
 
-/// (口述词, 符号, 粘合规则)。同一符号的多种说法分开列;匹配时长词优先,所以「双横杠」先于「横杠」
+/// (spoken word, symbol, joining rule). Different phrasings of the same symbol are listed separately; longer words match first, so 「双横杠」 comes before 「横杠」
 const SPOKEN_SYMBOLS: &[(&str, &str, Glue)] = &[
-    // 中文
+    // Chinese
     ("双横杠", "--", Glue::After),
     ("双横线", "--", Glue::After),
     ("双减号", "--", Glue::After),
@@ -82,7 +82,7 @@ const SPOKEN_SYMBOLS: &[(&str, &str, Glue)] = &[
     ("右花括号", "}", Glue::Before),
     ("左大括号", "{", Glue::After),
     ("右大括号", "}", Glue::Before),
-    // 英文(按词匹配:前后不能是字母数字,所以 dotfiles 不会被碰)
+    // English (matched by word: no letters/digits allowed before or after, so dotfiles isn't touched)
     ("double dash", "--", Glue::After),
     ("dash dash", "--", Glue::After),
     ("dash", "-", Glue::After),
@@ -124,7 +124,7 @@ const SPOKEN_SYMBOLS: &[(&str, &str, Glue)] = &[
     ("close brace", "}", Glue::Before),
 ];
 
-/// 个人词典:`(听成的, 想要的)`。长的先匹配,原样替换;空模式忽略
+/// Personal dictionary: `(misheard, wanted)`. Longer ones match first, replaced verbatim; empty patterns are ignored
 pub fn apply_dictionary(text: &str, rules: &[(String, String)]) -> String {
     let mut rules: Vec<&(String, String)> = rules.iter().filter(|(from, _)| !from.trim().is_empty()).collect();
     rules.sort_by_key(|(from, _)| std::cmp::Reverse(from.chars().count()));
@@ -135,7 +135,7 @@ pub fn apply_dictionary(text: &str, rules: &[(String, String)]) -> String {
     out
 }
 
-/// 一行配置 `听成的 => 想要的`(也接受 `->`、`=`);没有分隔符返回 None
+/// One config line `misheard => wanted` (also accepts `->`, `=`); returns None without a separator
 pub fn parse_rule(line: &str) -> Option<(String, String)> {
     for sep in ["=>", "->", "="] {
         if let Some((from, to)) = line.split_once(sep) {
@@ -149,7 +149,7 @@ pub fn parse_rule(line: &str) -> Option<(String, String)> {
     None
 }
 
-/// 听写模式:把口述的符号名换成符号(见模块说明里的相邻规则与粘合规则)
+/// Dictation mode: turn spoken symbol names into symbols (see the adjacency and joining rules in the module docs)
 pub fn spoken_symbols(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -178,7 +178,7 @@ pub fn spoken_symbols(text: &str) -> String {
     out
 }
 
-/// 在 `at` 处是否以某个符号词开头;返回 (词长, 符号, 粘合)。英文词要求前后都不是字母数字
+/// Whether a symbol word starts at `at`; returns (word length, symbol, joining). English words must have no letter/digit before or after
 fn match_symbol(chars: &[char], at: usize) -> Option<(usize, &'static str, Glue)> {
     let mut best: Option<(usize, &'static str, Glue)> = None;
     for (word, symbol, glue) in SPOKEN_SYMBOLS {
@@ -208,8 +208,8 @@ fn match_symbol(chars: &[char], at: usize) -> Option<(usize, &'static str, Glue)
     best
 }
 
-/// 相邻规则:符号词左边(已输出部分的最后一个非空格字符)或右边(跳过空格后)得是 ASCII 字母数字、
-/// 一个符号字符、或另一个符号词
+/// Adjacency rule: to the left of the symbol word (the last non-space char already output) or to the right (after skipping spaces) must be an ASCII letter/digit,
+/// a symbol character, or another symbol word
 fn should_convert(out: &str, chars: &[char], at: usize, len: usize) -> bool {
     let left = out.trim_end().chars().last();
     let left_ok = left.is_some_and(|c| c.is_ascii_alphanumeric() || is_symbol_char(c));

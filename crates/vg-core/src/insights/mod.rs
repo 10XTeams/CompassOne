@@ -1,8 +1,8 @@
-//! 用量洞察:把 Claude Code(之后还有 Codex)的本地会话记录整理成一份只有数字的台账,
-//! 面板和省钱建议都读台账。设计见 `backlog/usage-insights.md`。
+//! Usage insights: turns Claude Code's (and later Codex's) local session logs into a numbers-only ledger;
+//! the panel and cost-saving tips both read the ledger. Design in `backlog/usage-insights.md`.
 //!
-//! 数据流:适配器(`claude`)解析 JSONL → 扫描(`scan`,游标 + 去重)→ 台账(`ledger`)
-//! → 汇总(这里的 `Filter` / `Totals`)→ 规则(`rules`)。现有的状态栏用量条不经过这里。
+//! Data flow: adapter (`claude`) parses JSONL -> scan (`scan`, cursor + dedup) -> ledger (`ledger`)
+//! -> aggregation (`Filter` / `Totals` here) -> rules (`rules`). The existing status-bar usage bar doesn't go through here.
 
 pub mod claude;
 pub mod ledger;
@@ -41,42 +41,42 @@ impl Agent {
     }
 }
 
-/// 台账里的一行:一轮对话(从用户发出一句话到 agent 停下等下一句)。
-/// 子代理的对话单独成行,`session` 填父会话,`subagent_id` 非空。只存数字,不存对话内容
+/// One ledger row: one turn (from the user sending a message until the agent stops and waits for the next).
+/// Subagent conversations get their own rows, with `session` set to the parent session and `subagent_id` non-empty. Stores only numbers, never conversation content
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnRecord {
-    /// 这一轮开始的时刻(Unix 毫秒,UTC)
+    /// When this turn started (Unix ms, UTC)
     pub at_ms: i64,
     pub agent: Agent,
-    /// 工作目录
+    /// Working directory
     pub project: String,
     pub session: String,
-    /// 同一会话(同一子代理)内的序号,从 0 开始;与 `session`、`subagent_id` 一起做去重键
+    /// Index within the same session (same subagent), starting at 0; together with `session` and `subagent_id` forms the dedup key
     pub turn: u32,
     pub model: String,
-    /// 未命中缓存的输入
+    /// Input not served from cache
     pub input: u64,
     pub cache_write_5m: u64,
     pub cache_write_1h: u64,
     pub cache_read: u64,
     pub output: u64,
-    /// 这一轮发了几次 API 请求
+    /// How many API requests this turn made
     pub requests: u32,
     pub duration_ms: u64,
     pub thinking_ms: u64,
     pub tool_calls: u32,
     pub max_tool_output: u64,
-    /// 等确认时长(橙灯),只有在 CompassOne 窗格里跑才知道;None 显示"—"
+    /// Time waiting for confirmation (orange light), only known when running in a CompassOne pane; None shows "—"
     pub wait_ms: Option<u64>,
-    /// 这一轮第一次请求带的上下文(输入 + 缓存写 + 缓存读)
+    /// Context sent with this turn's first request (input + cache write + cache read)
     pub first_context: u64,
-    /// 这一轮里最大的一次请求(上下文 + 输出)
+    /// The largest request in this turn (context + output)
     pub peak_context: u64,
-    /// 隔了超过缓存 TTL 才发的请求重写进缓存的 token 数
+    /// Tokens rewritten into the cache by requests sent after more than the cache TTL had passed
     pub cache_rebuild: u64,
     pub subagent_type: String,
     pub subagent_id: String,
-    /// 这一轮触发的技能,逗号分隔
+    /// Skills triggered in this turn, comma-separated
     pub skills: String,
     pub skill_bytes: u64,
 }
@@ -86,12 +86,12 @@ impl TurnRecord {
         self.cache_write_5m + self.cache_write_1h
     }
 
-    /// Token 总量:四项原始数量直接相加(Claude 的 `input_tokens` 不含缓存读写,可以直接加)
+    /// Total tokens: the four raw counts added directly (Claude's `input_tokens` excludes cache reads/writes, so they can be summed)
     pub fn tokens(&self) -> u64 {
         self.input + self.cache_write() + self.cache_read + self.output
     }
 
-    /// 折合费用(美元);表里没有这个模型时为 None
+    /// Equivalent cost (USD); None when the model isn't in the price table
     pub fn cost(&self, prices: &pricing::PriceTable) -> Option<f64> {
         prices.get(&self.model).map(|p| cost_of(&p, self))
     }
@@ -100,19 +100,19 @@ impl TurnRecord {
         !self.subagent_id.is_empty()
     }
 
-    /// 去重键
+    /// Dedup key
     pub fn key(&self) -> (Agent, String, String, u32) {
         (self.agent, self.session.clone(), self.subagent_id.clone(), self.turn)
     }
 }
 
-/// 面板的筛选条件,对所有页签同时生效
+/// Panel filter, applied to all tabs at once
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Filter {
-    /// 只看这段时间(含)之后开始的轮次
+    /// Only turns starting at or after this time
     pub since_ms: i64,
     pub agent: Option<Agent>,
-    /// 空 = 全部模型
+    /// Empty = all models
     pub models: BTreeSet<String>,
     pub project: Option<String>,
 }
@@ -126,7 +126,7 @@ impl Filter {
     }
 }
 
-/// 一组轮次的合计
+/// Totals for a set of turns
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Totals {
     pub turns: u64,
@@ -134,9 +134,9 @@ pub struct Totals {
     pub cache_write: u64,
     pub cache_read: u64,
     pub output: u64,
-    /// 有单价的那部分的费用
+    /// Cost of the part that has prices
     pub cost: f64,
-    /// 有没有算不出费用的轮次(模型不在单价表里)
+    /// Whether any turns have no computable cost (model not in the price table)
     pub unpriced_turns: u64,
     pub duration_ms: u64,
 }
@@ -159,19 +159,19 @@ impl Totals {
         self.input + self.cache_write + self.cache_read + self.output
     }
 
-    /// 缓存命中率:缓存读 / 全部输入侧
+    /// Cache hit rate: cache reads / all input-side tokens
     pub fn cache_hit(&self) -> Option<f64> {
         let all = self.input + self.cache_write + self.cache_read;
         (all > 0).then(|| self.cache_read as f64 / all as f64)
     }
 
-    /// 全部都没有单价时显示"—"
+    /// Shows "—" when nothing has a price
     pub fn cost_known(&self) -> bool {
         self.unpriced_turns < self.turns
     }
 }
 
-/// 金额:小于 1 美元保留两位小数之外再多一位,方便看出差别
+/// Amount: under $1, show one more decimal beyond two so differences are visible
 pub fn money(v: f64) -> String {
     if v >= 100.0 {
         format!("${v:.0}")
@@ -182,7 +182,7 @@ pub fn money(v: f64) -> String {
     }
 }
 
-/// 毫秒 → "1:05:03" / "4:12" / "12s"
+/// Milliseconds -> "1:05:03" / "4:12" / "12s"
 pub fn duration_label(ms: u64) -> String {
     let s = ms / 1000;
     if s < 60 {

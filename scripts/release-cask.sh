@@ -1,11 +1,11 @@
 #!/bin/bash
-# 发布后同步 Homebrew cask:从 GitHub Release 拉下 zip、算 sha256、更新 cask 定义,
-# 并(可选)推送到 tap 仓库 10XTeams/homebrew-tap。
+# Sync the Homebrew cask after a release: download the zip from the GitHub Release, compute sha256, update the cask definition,
+# and (optionally) push to the tap repo 10XTeams/homebrew-tap.
 #
-#   ./scripts/release-cask.sh v1.0.0           # 只更新本仓库里的 cask 定义
-#   ./scripts/release-cask.sh v1.0.0 --push    # 顺带推到 tap 仓库
+#   ./scripts/release-cask.sh v1.0.0           # only update the cask definition in this repo
+#   ./scripts/release-cask.sh v1.0.0 --push    # also push to the tap repo
 #
-# 前置:release 已经建好且 zip 资产已上传(打 tag 后 CI 会做),本机 gh 已登录。
+# Prerequisites: the release exists and the zip asset is uploaded (CI does this after tagging), and gh is logged in locally.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,7 +30,7 @@ ZIP=$(find "$WORK" -name '*.zip' -maxdepth 1 | head -1)
 
 EXPECTED="CompassOne-${TAG}.zip"
 if [[ "$(basename "$ZIP")" != "$EXPECTED" ]]; then
-    # cask 的 url 是按这个名字拼的,对不上就装不下来
+    # The cask's url is built from this name; if it doesn't match, the install fails
     echo "✗ 资产名 $(basename "$ZIP") 与 cask 期望的 $EXPECTED 不符" >&2
     echo "  改 release.yml 的 ZIP 变量,或改 cask 里的 url" >&2
     exit 1
@@ -39,7 +39,7 @@ fi
 SHA=$(shasum -a 256 "$ZIP" | awk '{print $1}')
 echo "▶ version $VERSION / sha256 $SHA"
 
-# 只动这两行,其余(caveats/zap/postflight)保持人工维护
+# Only touch these two lines; the rest (caveats/zap/postflight) stays hand-maintained
 /usr/bin/sed -i '' \
     -e "s|^  version \".*\"|  version \"${VERSION}\"|" \
     -e "s|^  sha256 \".*\"|  sha256 \"${SHA}\"|" \

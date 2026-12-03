@@ -1,4 +1,4 @@
-//! 设置窗口。GUI 设置存 settings.json,覆盖配置文件里的同名项;其余选项仍写在配置文件里。
+//! Settings window. GUI settings are stored in settings.json, overriding same-named entries in the config file; other options are still written in the config file.
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -16,10 +16,10 @@ use crate::widgets;
 use vg_core::i18n::t;
 use vg_core::tr;
 
-/// 设置窗的宽度上限;窗口窄时跟着变窄,不会被裁掉
+/// Maximum width of the settings window; it narrows with a narrow window instead of being clipped
 const WIDTH: f32 = 470.0;
 
-/// 设置窗口的页签。新用户最先要调的是语音,所以它排第一、也是默认页
+/// Settings window tabs. Voice is what new users tune first, so it comes first and is the default tab
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(crate) enum Tab {
     #[default]
@@ -48,7 +48,7 @@ impl Tab {
 
 const TAB_ID: &str = "settings-tab";
 
-/// 直接切到某个页签(状态栏快捷按钮「编辑」、语音胶囊「去设置」、加载器空状态、截图测试)
+/// Switches directly to a tab (status-bar quick button "编辑" (Edit), voice capsule "去设置" (Go to settings), loader empty state, screenshot tests)
 pub(crate) fn select_tab(ctx: &egui::Context, tab: Tab) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(TAB_ID), tab));
 }
@@ -60,13 +60,13 @@ impl CompassOneApp {
         let mut close = false;
         let screen = ctx.content_rect();
         let width = WIDTH.min(screen.width() - 48.0).max(280.0);
-        // 矮窗口里页脚(配置文件说明、版本号)挪进滚动区,别一直占着地方
+        // In a short window the footer (config file note, version) moves into the scroll area instead of always taking space
         let roomy = screen.height() >= 560.0;
         kit::window("设置").anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.set_width(width);
             close = kit::window_header(ui, t("设置", "Settings"), Some(t("改动立即生效", "Changes apply immediately")));
 
-            // 当前页签记在 egui 的临时存储里:关掉再开还在原来那页,重启回到第一页
+            // The current tab is kept in egui's temp storage: closing and reopening stays on the same tab, restarting goes back to the first
             let tab_id = egui::Id::new(TAB_ID);
             let mut tab = ui.data(|d| d.get_temp::<Tab>(tab_id)).unwrap_or_default();
             let labels = Tab::ALL.map(Tab::label);
@@ -79,7 +79,7 @@ impl CompassOneApp {
             });
             ui.add_space(8.0);
 
-            // 各页用同一个高度,切换时窗口不跳;每页各记各的滚动位置
+            // All tabs share one height so the window doesn't jump on switching; each tab keeps its own scroll position
             let reserve = if roomy { 230.0 } else { 150.0 };
             let height = (screen.height() - reserve).clamp(120.0, 520.0);
             egui::ScrollArea::vertical().id_salt(format!("{tab:?}")).max_height(height).auto_shrink([false, false]).show(ui, |ui| {
@@ -112,7 +112,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 「终端」页:提示音、通知、会话记录、目录、历史行数,以及快捷按钮
+    /// "Terminal" tab: alert sound, notifications, session logs, directory, scrollback lines, and quick buttons
     fn terminal_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut changed = false;
@@ -218,13 +218,13 @@ impl CompassOneApp {
         changed
     }
 
-    /// 「加载器」页:加载器从哪些文件夹识别技能、Agent、插件、MCP
+    /// "Loader" tab: which folders the loader detects skills, Agents, plugins, and MCP from
     fn loader_tab(&mut self, ui: &mut egui::Ui) -> bool {
         kit::section(ui, t("加载文件夹", "Load folders"));
         self.library_section(ui)
     }
 
-    /// 「数据」页:运行数据存在哪、多久写一次,以及用量洞察
+    /// "Data" tab: where runtime data is stored, how often it's written, and usage insights
     fn data_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         kit::section(ui, t("定时保存", "Auto-save"));
@@ -268,7 +268,7 @@ impl CompassOneApp {
         changed
     }
 
-    /// 后台整理 Claude Code 用量记录:开关、周期、恢复「不再提示」、清除台账
+    /// Background processing of Claude Code usage records: toggle, interval, reset "don't show again", clear the ledger
     fn insights_section(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         kit::card(ui, |ui| {
@@ -311,11 +311,11 @@ impl CompassOneApp {
         changed
     }
 
-    /// 「外观」页:界面语言、主题、字体、字号和命令输入颜色
+    /// "Appearance" tab: UI language, theme, font, font size, and command input color
     fn appearance_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         kit::card(ui, |ui| {
-            // 标题中英并列:看不懂当前语言的人也认得出这一行
+            // Title in both Chinese and English: someone who can't read the current language still recognizes this row
             kit::setting_row(ui, "界面语言 · Language", Some(t("只影响界面文字;识别语言在「语音」页", "Interface text only; speech recognition language is on the Voice tab")), |ui| {
                 let current = match self.settings.ui_language.as_deref() {
                     Some("zh") => "zh",
@@ -342,7 +342,7 @@ impl CompassOneApp {
             kit::setting_row(ui, t("主题", "Theme"), None, |ui| {
                 let theme_id = self.config.theme_name.clone();
                 ui.spacing_mut().item_spacing.x = 6.0;
-                // right_to_left:倒着放,屏幕上从左到右是 ALL 的顺序
+                // right_to_left: placed in reverse, so left to right on screen matches the order of ALL
                 for t in Theme::ALL.iter().rev() {
                     if theme_swatch(ui, t, t.id == theme_id).clicked() {
                         self.settings.theme = Some(t.id.into());
@@ -351,7 +351,7 @@ impl CompassOneApp {
                 }
             });
             kit::hairline(ui);
-            // 字体名在文件系统里找,开销不小:只在名字变了时查一次,结果记在临时存储里
+            // Font names are looked up on the filesystem, which isn't cheap: only look up when the name changes, and keep the result in temp storage
             let family = self.config.font_family.clone();
             let found_id = egui::Id::new(("font-found", family.clone()));
             let found = ui.data(|d| d.get_temp::<bool>(found_id)).unwrap_or_else(|| {
@@ -398,7 +398,7 @@ impl CompassOneApp {
         changed
     }
 
-    /// 「语音」页:引擎、模型、说话键等,以及语音词典
+    /// "Voice" tab: engine, model, talk key, etc., plus the voice dictionary
     fn voice_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut changed = false;
@@ -506,7 +506,7 @@ impl CompassOneApp {
                 let shown = if current.is_empty() { t("系统默认", "System default").to_string() } else { current.clone() };
                 let devices_id = egui::Id::new("settings-input-devices");
                 let combo = egui::ComboBox::from_id_salt("voice-device").width(150.0).truncate().selected_text(shown).show_ui(ui, |ui| {
-                    // 设备列表读一次要几十毫秒:只在下拉框打开时读,存进临时存储
+                    // Reading the device list takes tens of ms: only read it while the dropdown is open, and keep it in temp storage
                     let devices = ui.data_mut(|d| d.get_temp::<Vec<String>>(devices_id)).unwrap_or_else(|| {
                         let list = vg_voice::input_devices();
                         ui.data_mut(|d| d.insert_temp(devices_id, list.clone()));
@@ -527,7 +527,7 @@ impl CompassOneApp {
                     }
                 });
                 if combo.inner.is_none() {
-                    // 下拉框关着:下次打开重新读,插拔的设备才会出现
+                    // Dropdown closed: reread on next open so plugged-in devices show up
                     ui.data_mut(|d| d.remove::<Vec<String>>(devices_id));
                 }
             });
@@ -574,7 +574,7 @@ impl CompassOneApp {
         changed
     }
 
-    /// 「自然语言」页:说人话转命令用哪个模型
+    /// "Natural language" tab: which model turns plain speech into commands
     fn llm_tab(&mut self, ui: &mut egui::Ui) -> bool {
         let mut changed = false;
         let c = self.config.clone();
@@ -646,11 +646,11 @@ impl CompassOneApp {
         changed
     }
 
-    /// 状态栏快捷按钮:名称 + 输入的内容 + 是否回车执行。整个应用一套
+    /// Status-bar quick buttons: name + text to input + whether to press Enter. One set for the whole app
     fn quick_buttons_section(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut changed = false;
-        let mut action: Option<(usize, bool)> = None; // (下标, true=删除 / false=上移)
+        let mut action: Option<(usize, bool)> = None; // (index, true = delete / false = move up)
         kit::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(
@@ -678,7 +678,7 @@ impl CompassOneApp {
                             action = Some((i, false));
                         }
                     } else {
-                        // 占住「上移」的位置(含间距),删除按钮才和下面几行对齐
+                        // Reserve the "move up" slot (including spacing) so the delete button lines up with the rows below
                         ui.add_space(24.0 + ui.spacing().item_spacing.x);
                     }
                     if kit::icon_button_sized(ui, Icon::Trash, false, 24.0, 13.0).on_hover_text(t("移除", "Remove")).clicked() {
@@ -705,7 +705,7 @@ impl CompassOneApp {
         changed
     }
 
-    /// 设置页的个人词典:每行「听成的 → 想要的」,两种语音模式都先按它替换
+    /// Personal dictionary in settings: one "heard as -> wanted" per line; both voice modes apply it first
     fn replacements_section(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut rules = self.config.voice.replacements.clone();
@@ -750,12 +750,12 @@ impl CompassOneApp {
         changed
     }
 
-    /// 设置页的"加载文件夹"列表:顺序决定重名时谁优先
+    /// The "load folders" list in settings: order decides precedence on name clashes
     fn library_section(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
         let mut dirs = self.config.skill_library_dirs.clone();
         let mut changed = false;
-        let mut action: Option<(usize, bool)> = None; // (下标, true=删除 / false=上移)
+        let mut action: Option<(usize, bool)> = None; // (index, true = delete / false = move up)
         kit::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(
@@ -829,7 +829,7 @@ impl CompassOneApp {
         match action {
             Some((i, true)) => {
                 dirs.remove(i);
-                self.library_notice = None; // 列表变了,之前的提示未必还成立
+                self.library_notice = None; // The list changed; the earlier hint may no longer hold
                 changed = true;
             }
             Some((i, false)) => {
@@ -865,10 +865,10 @@ fn engine_hint(kind: VoiceEngineKind) -> &'static str {
     }
 }
 
-/// 设置页可选的说话键(egui 按键名)。都是不会产生字符的键,点按补发时不会和文字输入打架
+/// Talk keys selectable in settings (egui key names). All keys that don't produce characters, so re-sending a tap won't clash with text input
 const PTT_KEYS: &[&str] = &["Space", "Insert", "F13", "F14", "F15", "F16", "F17", "F18", "F19"];
 
-/// iOS 风格的开关
+/// iOS-style toggle switch
 fn provider_label(p: LlmProvider) -> &'static str {
     match p {
         LlmProvider::Auto => t("自动", "Auto"),
@@ -885,8 +885,8 @@ fn provider_hint(p: LlmProvider) -> &'static str {
     }
 }
 
-/// 单行文本设置:编辑中的内容放在临时存储里,失焦(或回车)时才提交,
-/// 免得每敲一个字就重读配置、存一次文件。返回 Some(新值) 表示要提交;空串表示「回到配置文件 / 默认值」
+/// Single-line text setting: the text being edited lives in temp storage and is only committed on blur (or Enter),
+/// so the config isn't reloaded and the file saved on every keystroke. Returns Some(new value) to commit; an empty string means "back to config file / default"
 fn text_field(ui: &mut egui::Ui, key: &str, value: &str, placeholder: &str, password: bool, width: f32) -> Option<String> {
     let id = egui::Id::new(("settings-text", key));
     let mut buf = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| value.to_string());
@@ -903,12 +903,12 @@ fn text_field(ui: &mut egui::Ui, key: &str, value: &str, placeholder: &str, pass
     None
 }
 
-/// 文本框清空 = 不在界面里设,回到配置文件 / 默认值
+/// Cleared text field = not set in the UI, back to config file / default
 fn non_empty(v: String) -> Option<String> {
     (!v.is_empty()).then_some(v)
 }
 
-/// 设置窗页脚:其余选项写在哪个配置文件,以及版本号
+/// Settings window footer: which config file holds the other options, and the version
 fn settings_footer(ui: &mut egui::Ui, p: &style::Palette) {
     ui.add_space(8.0);
     let path = vg_core::paths::config_file();
@@ -924,7 +924,7 @@ fn settings_footer(ui: &mut egui::Ui, p: &style::Palette) {
             }
         }
     });
-    // 版本 + 提交号:一眼确认跑的是哪个构建(市场版本跨构建不变,单看它分不出新旧)
+    // Version + commit: confirm at a glance which build is running (the marketing version doesn't change between builds, so it alone can't tell old from new)
     ui.add_space(6.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.label(RichText::new(format!("CompassOne {}", crate::version::label())).font(style::small()).color(p.text3))
@@ -932,7 +932,7 @@ fn settings_footer(ui: &mut egui::Ui, p: &style::Palette) {
     });
 }
 
-/// 一行「名称 + 路径 + 打开文件夹」
+/// One row of "name + path + open folder"
 fn path_row(ui: &mut egui::Ui, title: &str, hint: &str, dir: &std::path::Path) {
     let p = palette(ui.ctx());
     kit::setting_row(ui, title, Some(hint), |ui| {
@@ -963,7 +963,7 @@ pub(crate) fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 主题色块:终端底色 + 前景色的一道,选中描强调色
+/// Theme swatch: terminal background + a stripe of the foreground color, outlined with the accent when selected
 fn theme_swatch(ui: &mut egui::Ui, theme: &Theme, selected: bool) -> egui::Response {
     let p = palette(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::click());

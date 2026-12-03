@@ -1,4 +1,4 @@
-//! 小部件与辅助函数:状态灯圆点、claude 用量表、目录名、在文件管理器里打开……
+//! Small widgets and helpers: status light dots, claude usage meter, directory names, reveal in file manager...
 
 use std::path::{Path, PathBuf};
 
@@ -31,28 +31,28 @@ pub fn status_color_of(p: &Palette, status: SessionStatus) -> Color32 {
     match status {
         SessionStatus::Normal => p.done,
         SessionStatus::Busy => p.busy,
-        // 做完未看和等你输入都要你过去一趟:静态处(文字、汇总)都用黄;灯本身是双色交替,见 `status_light`
+        // Done-but-unseen and waiting-for-input both need you to go over: static spots (text, summaries) use yellow; the light itself alternates two colors, see `status_light`
         SessionStatus::Done | SessionStatus::Waiting => p.waiting,
     }
 }
 
-/// 黄绿交替(做完了、你还没看)的频率
+/// Frequency of the yellow/green alternation (done, not yet seen)
 const DONE_BLINK_HZ: f64 = 0.8;
-/// 黄红交替(等你输入)的频率
+/// Frequency of the yellow/red alternation (waiting for input)
 const WAITING_BLINK_HZ: f64 = 2.0;
-/// 红风扇每秒转几圈
+/// Revolutions per second of the red fan
 const FAN_RPS: f64 = 1.0;
 
-/// 画一盏状态灯,`r` 是圆点半径。返回这盏灯是否在动(调用方据此请求重绘):
-/// - 执行中:红色三叶小风扇在转 —— 形状和圆点不同,红绿色弱也分得出它和常亮的绿灯;
-/// - 做完了、还没看:黄绿交替慢闪,带光晕;
-/// - 看过了 / 空闲:绿灯常亮;
-/// - 等你输入:黄红交替快闪,带光晕(圆点,和执行中的红风扇形状不同)。
+/// Draw a status light; `r` is the dot radius. Returns whether the light is animating (the caller requests a repaint based on it):
+/// - Running: a small red three-blade fan spinning -- a different shape from the dot, so red-green colorblind users can still tell it from steady green;
+/// - Done, not yet seen: slow yellow/green alternation, with a glow;
+/// - Seen / idle: steady green;
+/// - Waiting for input: fast yellow/red alternation, with a glow (a dot, different in shape from the running red fan).
 pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, status: SessionStatus) -> bool {
     use std::f64::consts::TAU;
     let t = ui.input(|i| i.time);
     let color = status_color_of(p, status);
-    // 两色交替:余弦相位压陡一点,大部分时间停在纯色上,切换处才过渡,读起来是「黄、绿、黄、绿」而不是一团中间色
+    // Two-color alternation: sharpen the cosine phase so it sits on solid colors most of the time and only blends at the switch; it reads as "yellow, green, yellow, green" rather than a muddy in-between color
     let alternate = |hz: f64, a: egui::Color32, b: egui::Color32| {
         let phase = (0.5 + 0.5 * (t * TAU * hz).cos()) as f32;
         style::mix(b, a, ((phase - 0.5) * 3.0 + 0.5).clamp(0.0, 1.0))
@@ -63,7 +63,7 @@ pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, stat
             let spin = (t * TAU * FAN_RPS).rem_euclid(TAU) as f32;
             let painter = ui.painter();
             for k in 0..3 {
-                // 每片扇叶是一个约 65° 的扇形
+                // Each blade is a sector of about 65°
                 let a0 = spin + k as f32 * std::f32::consts::TAU / 3.0;
                 let mut pts = vec![center];
                 pts.extend((0..=6).map(|j| {
@@ -90,15 +90,15 @@ pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, stat
     }
 }
 
-/// 状态灯在动时多久重绘一次:窗口在前台约 30 帧,后台降到 5 帧省电
+/// How often to repaint while a status light animates: about 30 fps with the window in front, down to 5 fps in the background to save power
 pub fn status_light_repaint(ui: &egui::Ui) -> std::time::Duration {
     let focused = ui.input(|i| i.focused);
     std::time::Duration::from_millis(if focused { 33 } else { 200 })
 }
 
-/// 当前窗格里 Claude Code 的上下文占用:进度条 + 数字。70% 起橙、90% 起红(压缩大约在 90% 发生)。
-/// `idle`:窗格已转绿、claude 在等你回复,这时右侧显示缓存倒计时(剩 1 分钟内变橙,过期后显示"已过期")。
-/// 整块可点,点了打开用量洞察的会话页
+/// Context usage of Claude Code in the current pane: progress bar + number. Orange from 70%, red from 90% (compaction happens around 90%).
+/// `idle`: the pane has turned green and claude is waiting for your reply; the right side then shows the cache countdown (orange within the last minute, "expired" afterwards).
+/// The whole block is clickable and opens the sessions page of usage insights
 pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms: i64) -> egui::Response {
     let p = style::palette(ui.ctx());
     let fraction = usage.fraction() as f32;
@@ -136,10 +136,10 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     }
     tip.push_str(t("\n\n点击查看这个项目的用量", "\n\nClick to see this project's usage"));
 
-    // 外层状态栏按钮之间只留 2px,这里的标签、进度条、数字要拉开,不然挤成一团
+    // The outer status bar buttons have only 2px between them; the label, progress bar and number here need spacing or they bunch up
     ui.spacing_mut().item_spacing.x = 6.0;
 
-    // right_to_left 布局:先加的在右边。最右一个小箭头:暗示这里点得开
+    // right_to_left layout: added first goes on the right. A small arrow at the far right hints that this opens something
     let (chev, _) = ui.allocate_exact_size(egui::vec2(8.0, 14.0), egui::Sense::hover());
     crate::icons::paint(ui.painter(), chev, 10.0, crate::icons::Icon::ChevronRight, style::alpha(p.text3, 0.8));
     let chev = ui.interact(chev, ui.id().with("claude-meter-chev"), egui::Sense::hover());
@@ -153,7 +153,7 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
                 let text = if s >= 3600 { format!("⏱ {}:{:02}:{:02}", s / 3600, s % 3600 / 60, s % 60) } else { format!("⏱ {}:{:02}", s / 60, s % 60) };
                 (text, if left <= 60_000 { p.warn } else { p.text3 })
             };
-            // 倒计时每秒走一次
+            // The countdown ticks every second
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(1000 - (now_ms.rem_euclid(1000)) as u64));
             let t = ui.label(RichText::new(text).font(egui::FontId::monospace(11.0)).color(c));
             ui.add_space(6.0);
@@ -174,7 +174,7 @@ pub fn claude_meter(ui: &mut egui::Ui, usage: &ContextUsage, idle: bool, now_ms:
     let whole = r.union(bar).union(label);
     let resp = ui.interact(whole.rect, ui.id().with("claude-meter"), egui::Sense::click());
     if resp.hovered() {
-        // 画在文字上面会盖住字,只描个底线提示可点
+        // Drawing over the text would cover it; just underline it to hint it's clickable
         let y = whole.rect.max.y + 2.0;
         ui.painter().hline(whole.rect.x_range(), y, egui::Stroke::new(1.0, style::alpha(p.text3, 0.6)));
     }
@@ -185,7 +185,7 @@ pub fn dir_name(dir: &Path) -> String {
     dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dir.display().to_string())
 }
 
-/// 新加的文件夹里有多少项与上面的文件夹重名、无法从这里加载——添加的当下就说,别等用户去面板里发现
+/// How many items in a newly added folder clash by name with folders above and can't be loaded from here -- say so at the moment of adding instead of letting the user find out in the panel
 pub fn duplicate_notice(added: &[PathBuf], dirs: &[PathBuf]) -> Option<String> {
     let counts = vg_core::loader::duplicate_counts(dirs);
     let offenders: Vec<&PathBuf> = added.iter().filter(|d| counts.get(*d).copied().unwrap_or(0) > 0).collect();

@@ -1,5 +1,5 @@
-//! 标签页 + 分屏 + 焦点。对窗格类型泛型,所以全部操作都能用假窗格单测。
-//! 即时模式 UI 没有"视图被两个父级同时持有"的问题,所以在标签页之间移动窗格就是改树,不需要 Swift 版的握手。
+//! Tabs + splits + focus. Generic over the pane type, so every operation can be unit tested with fake panes.
+//! Immediate-mode UI has no "view held by two parents at once" problem, so moving a pane between tabs is just a tree edit; no handshake like the Swift version.
 
 use std::collections::HashMap;
 
@@ -12,9 +12,9 @@ pub type PaneId = u64;
 pub struct Tab {
     pub root: Node<PaneId>,
     pub active: PaneId,
-    /// 手动改的标签名;空则用各窗格的目录名
+    /// Manually set tab name; when empty, use the panes' directory names
     pub custom_title: Option<String>,
-    /// 当前窗格放大占满整个标签页(其余分屏暂时隐藏,shell 照跑)。焦点或布局一变就自动还原
+    /// The current pane is zoomed to fill the whole tab (other splits temporarily hidden, shells keep running). Restored automatically when focus or layout changes
     pub zoomed: bool,
 }
 
@@ -23,17 +23,17 @@ impl Tab {
         Tab { root: Node::Leaf(pane), active: pane, custom_title: None, zoomed: false }
     }
 
-    /// 放大时只有当前窗格,占满整个区域
+    /// When zoomed, only the current pane, filling the whole area
     pub fn is_zoomed(&self) -> bool {
         self.zoomed && self.is_split()
     }
 
-    /// 这一帧要画的窗格及位置
+    /// Panes to draw this frame and their positions
     pub fn visible_frames(&self, rect: Rect, gap: f32) -> Vec<(PaneId, Rect)> {
         if self.is_zoomed() { vec![(self.active, rect)] } else { self.root.frames(rect, gap) }
     }
 
-    /// 改布局或换焦点前调用:放大状态只属于「这个窗格、这个布局」
+    /// Call before changing layout or focus: the zoom state belongs only to "this pane, this layout"
     fn unzoom(&mut self) {
         self.zoomed = false;
     }
@@ -61,7 +61,7 @@ impl<P> Default for Workspace<P> {
 }
 
 impl<P> Workspace<P> {
-    /// 预留下一个窗格编号(创建会话时要用它区分状态文件)
+    /// Reserve the next pane id (used to tell state files apart when creating a session)
     pub fn next_pane_id(&self) -> PaneId {
         self.next_id
     }
@@ -90,7 +90,7 @@ impl<P> Workspace<P> {
         self.panes.get_mut(&id)
     }
 
-    /// 新标签页放在最后并切过去
+    /// New tab goes at the end and becomes current
     pub fn add_tab(&mut self, pane: P) -> PaneId {
         let id = self.insert(pane);
         self.tabs.push(Tab::new(id));
@@ -98,7 +98,7 @@ impl<P> Workspace<P> {
         id
     }
 
-    /// ⌘D / ⌘⇧D:把当前窗格沿 `axis` 分开,焦点给新窗格
+    /// ⌘D / ⌘⇧D: split the current pane along `axis`, focus goes to the new pane
     pub fn split_active(&mut self, pane: P, axis: Axis) -> Option<PaneId> {
         let target = self.active_pane_id()?;
         let id = self.insert(pane);
@@ -109,7 +109,7 @@ impl<P> Workspace<P> {
         Some(id)
     }
 
-    /// ⌘W:分屏时先关当前窗格(焦点给视觉上的前一个),否则关整个标签页。返回被关掉的窗格
+    /// ⌘W: with splits, close the current pane first (focus goes to the visually previous one), otherwise close the whole tab. Returns the closed panes
     pub fn close_active(&mut self) -> Vec<P> {
         let Some(tab) = self.tabs.get_mut(self.active_tab) else { return vec![] };
         let list = tab.panes();
@@ -137,7 +137,7 @@ impl<P> Workspace<P> {
         tab.panes().into_iter().filter_map(|id| self.panes.remove(&id)).collect()
     }
 
-    /// 去掉不满足 `keep` 的窗格(比如 shell 已退出),空了的标签页一并关掉
+    /// Remove panes that fail `keep` (e.g. the shell exited); tabs left empty are closed too
     pub fn retain(&mut self, mut keep: impl FnMut(&P) -> bool) -> Vec<P> {
         let gone: Vec<PaneId> = self.panes.iter().filter(|(_, p)| !keep(p)).map(|(id, _)| *id).collect();
         let mut removed = vec![];
@@ -165,9 +165,9 @@ impl<P> Workspace<P> {
         removed
     }
 
-    // MARK: 焦点
+    // MARK: Focus
 
-    /// 点击某个窗格:它所在的标签页和它自己成为当前
+    /// Clicked a pane: its tab and the pane itself become current
     pub fn focus_pane(&mut self, id: PaneId) {
         if let Some(ti) = self.tabs.iter().position(|t| t.root.contains(id)) {
             self.active_tab = ti;
@@ -179,7 +179,7 @@ impl<P> Workspace<P> {
         }
     }
 
-    /// ⌘⌥⇧方向键:当前窗格与那个方向上相邻的窗格互换位置(shell 不中断),焦点跟着走
+    /// ⌘⌥⇧ arrow: swap the current pane with its neighbor in that direction (shells uninterrupted); focus follows
     pub fn swap_active(&mut self, dir: Dir) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if let Some(other) = tab.root.neighbor(tab.active, dir) {
@@ -189,7 +189,7 @@ impl<P> Workspace<P> {
         }
     }
 
-    /// ⌘⌥方向键:按分屏树找相邻窗格;那一侧没有窗格就不动
+    /// ⌘⌥ arrow: find the neighboring pane via the split tree; do nothing if there's no pane on that side
     pub fn focus_dir(&mut self, dir: Dir) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             if let Some(next) = tab.root.neighbor(tab.active, dir) {
@@ -199,16 +199,16 @@ impl<P> Workspace<P> {
         }
     }
 
-    // MARK: 尺寸
+    // MARK: Sizing
 
-    /// ⌘⇧↩:当前窗格放大占满标签页 / 还原。没分屏时无事可做
+    /// ⌘⇧↩: zoom the current pane to fill the tab / restore. Nothing to do without splits
     pub fn toggle_zoom(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.zoomed = !tab.zoomed && tab.is_split();
         }
     }
 
-    /// ⌘⌃=:当前标签页所有分屏恢复等分(放大也一并还原)
+    /// ⌘⌃=: reset all splits in the current tab to equal sizes (also un-zooms)
     pub fn equalize_active(&mut self) {
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             tab.unzoom();
@@ -222,7 +222,7 @@ impl<P> Workspace<P> {
         }
     }
 
-    /// 下一个 / 上一个标签页,首尾循环
+    /// Next / previous tab, wrapping around
     pub fn cycle_tab(&mut self, delta: isize) {
         let n = self.tabs.len() as isize;
         if n > 0 {
@@ -230,9 +230,9 @@ impl<P> Workspace<P> {
         }
     }
 
-    // MARK: 在标签页之间移动窗格(shell 与滚动历史跟着走)
+    // MARK: Moving panes between tabs (shell and scrollback go along)
 
-    /// 从当前标签页摘下当前窗格;它是唯一窗格时整个标签页随之消失。返回 (窗格, 原标签页是否还在)
+    /// Detach the current pane from the current tab; if it's the only pane the whole tab goes away. Returns (pane, whether the original tab still exists)
     fn detach_active(&mut self) -> Option<(PaneId, bool)> {
         let tab = self.tabs.get_mut(self.active_tab)?;
         let id = tab.active;
@@ -250,14 +250,14 @@ impl<P> Workspace<P> {
         }
     }
 
-    /// ⌘⌃1…8:把当前窗格移到第 N 个标签页,落在那边当前窗格的右侧(那边按 ⌘D 会放的位置)
+    /// ⌘⌃1…8: move the current pane to tab N, placed to the right of that tab's current pane (where ⌘D there would put it)
     pub fn move_active_to_tab(&mut self, index: usize) {
         if index >= self.tabs.len() || index == self.active_tab {
             return;
         }
         let target_tab_was_after = index > self.active_tab;
         let Some((id, source_kept)) = self.detach_active() else { return };
-        // 原标签页消失时,目标下标要跟着前移
+        // If the original tab disappears, the target index shifts down by one
         let index = if !source_kept && target_tab_was_after { index - 1 } else { index };
         let tab = &mut self.tabs[index];
         tab.unzoom();
@@ -266,7 +266,7 @@ impl<P> Workspace<P> {
         self.active_tab = index;
     }
 
-    /// ⌘⌃← / ⌘⌃→:移到上一个 / 下一个标签页,首尾循环
+    /// ⌘⌃← / ⌘⌃→: move to the previous / next tab, wrapping around
     pub fn move_active_adjacent(&mut self, delta: isize) {
         let n = self.tabs.len() as isize;
         if n < 2 {
@@ -276,7 +276,7 @@ impl<P> Workspace<P> {
         self.move_active_to_tab(target);
     }
 
-    /// ⌘⌃T:把当前分屏移出成紧挨着的新标签页。没分屏时无事可做——它本来就是一个标签页
+    /// ⌘⌃T: move the current split out into a new tab right next to it. Nothing to do without splits -- it's already a tab of its own
     pub fn move_active_to_new_tab(&mut self) {
         if !self.active_tab().is_some_and(Tab::is_split) {
             return;
@@ -321,7 +321,7 @@ mod tests {
         w.focus_dir(Dir::Left);
         assert_eq!(active(&w), "a");
         assert_eq!(w.close_active(), ["a"]);
-        assert_eq!(active(&w), "b"); // 关掉最左边的:焦点给右边那个
+        assert_eq!(active(&w), "b"); // closed the leftmost: focus goes to the one on its right
         assert_eq!(w.close_active(), ["b"]);
         assert!(w.tabs.is_empty());
     }
@@ -335,11 +335,11 @@ mod tests {
         assert_eq!(names(&w, 1), ["c", "b"]);
         assert_eq!((w.active_tab, active(&w)), (1, "b"));
 
-        // 唯一窗格被移走:原标签页消失,下标修正
+        // Only pane moved away: the original tab disappears, index adjusted
         w.select_tab(0);
         w.move_active_to_tab(1);
         assert_eq!(w.tabs.len(), 1);
-        assert_eq!(names(&w, 0), ["c", "b", "a"]); // 落在目标标签页当前窗格(b)的右侧
+        assert_eq!(names(&w, 0), ["c", "b", "a"]); // lands to the right of the target tab's current pane (b)
         assert_eq!(active(&w), "a");
     }
 
@@ -351,9 +351,9 @@ mod tests {
         assert_eq!(w.tabs.len(), 3);
         assert_eq!((names(&w, 0), names(&w, 1)), (vec!["a"], vec!["b"]));
         assert_eq!(w.active_tab, 1);
-        w.move_active_to_new_tab(); // 没分屏:不动
+        w.move_active_to_new_tab(); // no splits: no-op
         assert_eq!(w.tabs.len(), 3);
-        w.move_active_adjacent(-1); // b 回到第一个标签页
+        w.move_active_adjacent(-1); // b returns to the first tab
         assert_eq!(names(&w, 0), ["a", "b"]);
         assert_eq!(w.tabs.len(), 2);
     }
@@ -377,16 +377,16 @@ mod tests {
         let tab = &w.tabs[0];
         assert!(tab.is_zoomed());
         assert_eq!(tab.visible_frames(r, 1.0), vec![(tab.active, r)]);
-        w.focus_pane(tab.active); // 点的还是它自己:不还原
+        w.focus_pane(tab.active); // clicked the same pane: not restored
         assert!(w.tabs[0].is_zoomed());
-        w.focus_dir(Dir::Left); // 换焦点:还原
+        w.focus_dir(Dir::Left); // focus change: restored
         assert!(!w.tabs[0].is_zoomed());
         assert_eq!(w.tabs[0].visible_frames(r, 1.0).len(), 2);
         w.toggle_zoom();
-        w.split_active("c", Axis::Vertical); // 改布局:还原
+        w.split_active("c", Axis::Vertical); // layout change: restored
         assert!(!w.tabs[0].is_zoomed());
         let mut single = ws(&[&["x"]]);
-        single.toggle_zoom(); // 没分屏:不放大
+        single.toggle_zoom(); // no splits: no zoom
         assert!(!single.tabs[0].zoomed);
     }
 

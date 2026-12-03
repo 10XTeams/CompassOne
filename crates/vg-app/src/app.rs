@@ -1,5 +1,5 @@
-//! 主窗口:标签栏 + 分屏终端 + 搜索栏 + 状态栏(语音模式、引擎、录音电平、结果说明、claude 用量)
-//! 以及设置 / 🧩 加载器 / 快捷键帮助 / 退出确认这几个浮窗。
+//! Main window: tab bar + split terminals + search bar + status bar (voice mode, engine, recording level, result message, claude usage)
+//! plus the settings / 🧩 loader / shortcut help / quit confirmation popups.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -41,23 +41,23 @@ pub(crate) struct Status {
     at: Option<Instant>,
 }
 
-/// 分屏之间的间隙(露出底下的分隔线颜色)
+/// Gap between splits (shows the divider color underneath)
 const SPLIT_GAP: f32 = 1.0;
-/// 分隔线两侧各外扩这么多点作为拖动判定区。要小于终端内边距(TERM_PAD),免得和窗格自己的点击、拖选抢鼠标
+/// How far the drag hit area extends on each side of a divider. Must be smaller than the terminal padding (TERM_PAD) so it doesn't fight the pane's own clicks and drag-selection
 const DIVIDER_HIT: f32 = 4.0;
-/// 自然语言模式带给 LLM 的屏幕行数
+/// Number of screen lines natural language mode sends to the LLM
 const SCREEN_CONTEXT_LINES: usize = 40;
 const FONT_MIN: f32 = *vg_core::settings::FONT_SIZE_RANGE.start();
 const FONT_MAX: f32 = *vg_core::settings::FONT_SIZE_RANGE.end();
 
-/// 语音结果往哪里落:终端光标处,或者开始录音时持有焦点的那个文本框(搜索、改名、设置里的输入框)
+/// Where voice results land: the terminal cursor, or the text box that had focus when recording started (search, rename, settings inputs)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum VoiceTarget {
     Terminal,
     Field(egui::Id),
 }
 
-/// 一次语音上屏的记录(撤销用)
+/// Record of one voice input typed (for undo)
 #[derive(Clone, Copy, Debug)]
 struct VoiceInsert {
     pane: PaneId,
@@ -65,16 +65,16 @@ struct VoiceInsert {
     typed_seq: u64,
 }
 
-/// 状态栏语音胶囊的几种样子
+/// The looks of the status bar voice capsule
 #[derive(Clone, Debug)]
 pub(crate) enum VoiceUi {
-    /// 可以说话;带引擎名
+    /// Ready to talk; carries the engine name
     Idle(String),
-    /// 没有可用的引擎;带原因
+    /// No usable engine; carries the reason
     Unconfigured(String),
     Off,
     Recording { secs: f32, levels: Vec<f32> },
-    /// 识别 / 纠错 / 生成命令中;带阶段名
+    /// Recognizing / correcting / generating a command; carries the stage name
     Working(String),
 }
 
@@ -87,59 +87,59 @@ pub struct CompassOneApp {
     status: Status,
     pub(crate) font_size: f32,
     pub(crate) show_settings: bool,
-    /// 「下载语音模型」浮窗;首次启动没有可用引擎时自动打开
+    /// "Download voice model" popup; opens automatically at first launch when no engine is usable
     pub(crate) show_model_dialog: bool,
-    /// 浮窗里选中的模型(`vg_core::model_download::MODELS` 的下标)
+    /// Model selected in the popup (index into `vg_core::model_download::MODELS`)
     pub(crate) model_choice: usize,
-    /// 正在进行(或刚失败 / 取消)的模型下载
+    /// Model download in progress (or just failed / cancelled)
     pub(crate) model_download: Option<vg_core::model_download::Download>,
     pub(crate) monitor: Monitor,
     loader: LoaderPanel,
     show_loader: bool,
-    /// 用量洞察:后台整理台账的线程 + 面板
+    /// Usage insights: background ledger thread + panel
     pub(crate) insights: Insights,
     pub(crate) insights_panel: InsightsPanel,
     pub(crate) show_insights: bool,
-    /// 手机输入:局域网服务与「手机输入」浮窗
+    /// Phone input: LAN server and the "Phone input" popup
     pub(crate) remote: crate::remote::Remote,
     pub(crate) show_remote: bool,
-    /// 文件预览(目录树 + 文件列表),按标签页各开各的
+    /// File preview (directory tree + file list), one per tab
     pub(crate) files: files::Files,
-    /// 延时依次打进终端的命令。claude 执行第一条斜杠命令时第二条若到达,会停在输入框里不提交,所以要间隔开
+    /// Commands typed into the terminal one by one with a delay. If the second arrives while claude is running the first slash command, it sits in the input box unsubmitted, so they must be spaced out
     pending_commands: VecDeque<(Instant, String)>,
-    /// 设置页添加文件夹后的重名提示
+    /// Name clash notice after adding a folder in settings
     pub(crate) library_notice: Option<String>,
     search_open: bool,
     search_focus: bool,
     search_note: Option<String>,
-    /// 正在改名的标签页(下标, 草稿)
+    /// Tab being renamed (index, draft)
     renaming: Option<(usize, String)>,
-    /// 常用项目「新建项目」浮窗里的名字草稿;None 表示没开
+    /// Name draft in the favorite projects "New project" popup; None means it's not open
     new_project: Option<String>,
-    /// 下一帧把焦点交给「新建项目」的输入框(刚打开时)
+    /// Give focus to the "New project" input box next frame (when just opened)
     new_project_focus: bool,
     show_help: bool,
     confirm_quit: bool,
     quit_confirmed: bool,
-    /// macOS:菜单「退出」(⌘Q)是否已改成走关闭窗口的确认流程;菜单可能晚于首帧建好,没改到就下一帧再试
+    /// macOS: whether the "Quit" menu item (⌘Q) has been rerouted through the close-window confirmation; the menu may be built after the first frame, so retry next frame if not done
     quit_menu_patched: bool,
-    /// 录音开始的时刻与最近的电平(状态栏波形,最新的在最后)
+    /// Recording start time and recent levels (status bar waveform, newest last)
     rec_started: Option<Instant>,
     levels: VecDeque<f32>,
     level_sampled: Option<Instant>,
-    /// 实时字幕:录音期间到目前为止识别出的内容,松开后保留到最终结果出来
+    /// Live caption: what's been recognized so far during recording, kept after release until the final result arrives
     pub(crate) caption: Option<String>,
-    /// 上一次语音上屏:落在哪个窗格、多少个字符、当时该窗格的敲键计数。撤销要三者都对得上
+    /// Last voice input typed: which pane, how many characters, and that pane's keystroke count at the time. Undo requires all three to match
     last_voice_insert: Option<VoiceInsert>,
-    /// 这一帧终端控件是否持有键盘焦点,以及 egui 里当前持有焦点的控件(每帧开头采样)
+    /// Whether the terminal widget has keyboard focus this frame, and which egui widget currently holds focus (sampled at the start of each frame)
     terminal_focused: bool,
     focused_widget: Option<egui::Id>,
-    /// 这次录音开始时定下的落点
+    /// Landing target decided when this recording started
     voice_target: VoiceTarget,
-    /// 全局热键(配置了且注册成功时)与它按下的时刻:松开时按住够久就停止,否则当作开关
+    /// Global hotkey (when configured and registered successfully) and when it was pressed: on release, stop if held long enough, otherwise treat as a toggle
     global_hotkey: Option<GlobalHotkey>,
     global_hotkey_pressed: Option<Instant>,
-    /// 注册失败的原因,设置页显示
+    /// Reason registration failed, shown in settings
     pub(crate) global_hotkey_error: Option<String>,
     #[cfg(test)]
     preview_voice: Option<VoiceUi>,
@@ -151,7 +151,7 @@ pub fn effective_config(settings: &Settings) -> Config {
     config
 }
 
-/// 说话键名(egui 的 `Key::name()`,也是设置里存的值)给人看的写法
+/// Human-readable form of the talk key name (egui's `Key::name()`, also the value stored in settings)
 pub(crate) fn ptt_key_display(name: &str) -> &str {
     if name == "Space" { t("空格", "Space") } else { name }
 }
@@ -163,7 +163,7 @@ impl CompassOneApp {
         }
         crate::monitor::clean_stale_state_files();
         let settings = Settings::load();
-        // 测试里不碰全局语言(保持默认中文),断言和截图不随运行环境的系统语言变
+        // Tests don't touch the global language (keep the default Chinese), so assertions and screenshots don't vary with the system language of the environment
         if !cfg!(test) {
             vg_core::i18n::apply(settings.ui_language.as_deref());
         }
@@ -172,13 +172,13 @@ impl CompassOneApp {
         style::apply(&cc.egui_ctx, &config.theme());
 
         vg_voice::preload(&config.voice);
-        // 把 Ollama 冷加载挪到用户开口之前;服务没开会立即失败,无副作用
+        // Move Ollama's cold load to before the user starts talking; if the service isn't running it fails immediately, no side effects
         if config.correction_enabled {
             let (model, url) = (config.llm_local_model.clone(), config.llm_local_url.clone());
             std::thread::spawn(move || vg_core::ollama::warm_up(&model, &url));
         }
 
-        // 测试(截图)里不在后台扫描真实记录,数据由测试注入
+        // Tests (screenshots) don't scan real records in the background; the data is injected by the test
         let insights = Insights::start(cc.egui_ctx.clone(), settings.insights_scan_minutes, settings.insights_enabled && !cfg!(test));
         let mut app = CompassOneApp {
             insights,
@@ -228,11 +228,11 @@ impl CompassOneApp {
             preview_voice: None,
         };
         app.sync_global_hotkey(&cc.egui_ctx);
-        // 测试(截图)里不开端口
+        // Tests (screenshots) don't open a port
         if !cfg!(test) {
             app.sync_remote();
         }
-        // 首次启动:编进了 whisper 却没有模型、也没有别的引擎可用,直接问要不要下载
+        // First launch: whisper is compiled in but there's no model and no other usable engine, so ask right away whether to download
         app.show_model_dialog = vg_voice::needs_model(&app.config.voice) && !app.settings.model_prompt_dismissed;
         let first_cwd = app.settings.default_dir.clone();
         if let Some(pane) = app.spawn_pane(&cc.egui_ctx, first_cwd) {
@@ -241,11 +241,11 @@ impl CompassOneApp {
         app
     }
 
-    // MARK: 窗格
+    // MARK: Panes
 
-    /// `cwd`:新 shell 的起始目录,None 为家目录
+    /// `cwd`: starting directory of the new shell, None = home directory
     fn spawn_pane(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>) -> Option<Pane> {
-        // 初始尺寸随便给,首帧布局时会按实际区域 resize
+        // Any initial size will do; the first frame's layout resizes to the actual area
         let size = GridSize { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
         match TerminalSession::spawn(ctx, size, self.config.scrollback, &self.settings, self.ws.next_pane_id(), cwd) {
             Ok(session) => {
@@ -259,15 +259,15 @@ impl CompassOneApp {
         }
     }
 
-    /// 新标签页从设置里的默认文件夹开始(没设就是家目录)
+    /// New tabs start in the default folder from settings (home directory if unset)
     fn new_tab(&mut self, ctx: &egui::Context) {
         if let Some(pane) = self.spawn_pane(ctx, self.settings.default_dir.clone()) {
             self.ws.add_tab(pane);
         }
     }
 
-    /// 分屏出来的新格接着在原窗格的目录里开 shell。直接问操作系统拿最新的目录,
-    /// 比轮询缓存的 cwd 新鲜(刚 cd 完立刻 ⌘D 也对)。
+    /// A split's new pane opens its shell in the original pane's directory. Asking the OS for the latest directory directly
+    /// is fresher than the polled, cached cwd (right after a cd, ⌘D is still correct).
     fn split(&mut self, ctx: &egui::Context, axis: Axis) {
         if self.block_if_files(self.ws.active_tab) {
             return;
@@ -278,7 +278,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 关掉的窗格在 drop 时写完记录、挂断 shell。最后一个也关了就退出(这是明确的操作,不再确认)
+    /// Closed panes finish writing their log and hang up the shell on drop. If the last one is closed too, quit (it's an explicit action, no further confirmation)
     fn close_active(&mut self, ctx: &egui::Context) {
         drop(self.ws.close_active());
         if self.ws.tabs.is_empty() {
@@ -299,7 +299,7 @@ impl CompassOneApp {
         self.status = Status { text: text.into(), is_error, at: Some(Instant::now()) };
     }
 
-    /// 切换语音模式。切到自然语言时先看模型配好没有:缺什么当场说,别等说完话才报错
+    /// Switch voice mode. When switching to natural language, first check the model is configured: say what's missing right away, not after you've finished talking
     pub(crate) fn set_mode(&mut self, mode: VoiceMode) {
         let switched = self.mode != mode;
         self.mode = mode;
@@ -340,13 +340,13 @@ impl CompassOneApp {
         }
     }
 
-    /// 让已注册的全局热键跟配置一致:配置变了就注销重注册,清空就注销
+    /// Keep the registered global hotkey in sync with the config: unregister and re-register when it changes, unregister when cleared
     fn sync_global_hotkey(&mut self, ctx: &egui::Context) {
         let want = self.config.voice.global_hotkey.trim().to_string();
         if self.global_hotkey.as_ref().map(|h| h.spec.as_str()) == Some(want.as_str()) {
             return;
         }
-        self.global_hotkey = None; // 先注销旧的
+        self.global_hotkey = None; // unregister the old one first
         self.global_hotkey_error = None;
         if want.is_empty() {
             return;
@@ -360,22 +360,22 @@ impl CompassOneApp {
         }
     }
 
-    /// 说话键(配置里的按键名,认不出来就回到空格)
+    /// Talk key (key name from the config; falls back to Space if unrecognized)
     pub(crate) fn ptt_key(&self) -> egui::Key {
         egui::Key::from_name(&self.config.voice.ptt_key).unwrap_or(egui::Key::Space)
     }
 
-    /// 已注册的全局热键的标签(`⌃⌥Space`),没配或注册失败则 None
+    /// Label of the registered global hotkey (`⌃⌥Space`); None if not configured or registration failed
     pub(crate) fn global_hotkey_label(&self) -> Option<String> {
         self.global_hotkey.as_ref().map(|h| crate::hotkey::pretty(&h.spec))
     }
 
-    /// 说话键给人看的名字
+    /// Human-readable name of the talk key
     pub(crate) fn ptt_key_label(&self) -> String {
         ptt_key_display(self.ptt_key().name()).to_string()
     }
 
-    /// 标签名:手动改的优先;否则各分屏的目录名用 - 连起来
+    /// Tab name: a manual name wins; otherwise the splits' directory names joined with -
     fn tab_title(&self, index: usize) -> String {
         let tab = &self.ws.tabs[index];
         if let Some(t) = tab.custom_title.as_ref().filter(|t| !t.is_empty()) {
@@ -386,7 +386,7 @@ impl CompassOneApp {
         if names.is_empty() { "shell".into() } else { names.join("-") }
     }
 
-    // MARK: 快捷键
+    // MARK: Shortcuts
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         use Action::*;
@@ -502,7 +502,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 把当前窗格移到别的标签页;那边开着文件预览就不移
+    /// Move the current pane to another tab; don't if that tab has the file preview open
     fn move_to_tab(&mut self, index: usize) {
         if index != self.ws.active_tab && !self.block_if_files(index) {
             self.ws.move_active_to_tab(index);
@@ -516,7 +516,7 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 每帧的后台事件
+    // MARK: Per-frame background events
 
     fn pump(&mut self, ctx: &egui::Context) {
         let theme = self.config.theme();
@@ -530,7 +530,7 @@ impl CompassOneApp {
         while self.pending_commands.front().is_some_and(|(at, _)| *at <= Instant::now()) {
             let (_, cmd) = self.pending_commands.pop_front().unwrap();
             if let Some(s) = self.active_session() {
-                // 用 \r(回车键)而不是 \n:claude 这类 TUI 在 raw 模式下认的是 \r
+                // Use \r (Return) rather than \n: TUIs like claude in raw mode recognize \r
                 s.write(format!("{cmd}\r").into_bytes());
             }
         }
@@ -538,13 +538,13 @@ impl CompassOneApp {
             ctx.request_repaint_after(at.saturating_duration_since(Instant::now()));
         }
 
-        // shell 退出的窗格自动关闭;全部关完就退出
+        // Panes whose shell exited close automatically; quit when all are closed
         if !self.ws.retain(|p| !p.session.exited).is_empty() && self.ws.tabs.is_empty() {
             self.quit_confirmed = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
-        // 录音电平:约每 40ms 取一次,推进状态栏波形
+        // Recording level: sample about every 40ms to advance the status bar waveform
         if self.pipeline.is_recording() {
             let due = self.level_sampled.is_none_or(|t| t.elapsed() >= Duration::from_millis(40));
             if due {
@@ -556,7 +556,7 @@ impl CompassOneApp {
             }
         }
 
-        // 全局热键:按下开始录音;松开时按住够久就停止,点一下则保持录音、再按一下停止
+        // Global hotkey: press to start recording; on release, stop if held long enough, or if just tapped, keep recording until pressed again
         let mut hotkey_events = Vec::new();
         if let Some(h) = &self.global_hotkey {
             while let Ok(ev) = h.rx.try_recv() {
@@ -589,7 +589,7 @@ impl CompassOneApp {
             match event {
                 PipelineEvent::Stage(s) => self.set_status(s, false),
                 PipelineEvent::Partial(text) => {
-                    // 松开之后字幕线程可能还会送来最后一轮,只在录音 / 识别期间接受
+                    // After release the caption thread may still send one last round; accept it only during recording / recognition
                     if self.pipeline.is_recording() || self.pipeline.is_busy() {
                         self.caption = Some(text);
                     }
@@ -598,9 +598,9 @@ impl CompassOneApp {
                     self.pipeline.finished();
                     self.caption = None;
                     match self.voice_target {
-                        // 开始录音时焦点在某个文本框里:把文字作为键盘输入事件交给它。
-                        // pump 在控件绘制之前跑,这一帧的输入事件它正好能收到;先把焦点还给它
-                        // (点状态栏胶囊停止录音会让输入框失焦)
+                        // Focus was in a text box when recording started: hand the text to it as keyboard input events.
+                        // pump runs before widgets are drawn, so it receives this frame's input events just in time; give focus back to it first
+                        // (clicking the status bar capsule to stop recording makes the input box lose focus)
                         VoiceTarget::Field(id) => {
                             ctx.memory_mut(|m| m.request_focus(id));
                             ctx.input_mut(|i| i.events.push(egui::Event::Text(text.clone())));
@@ -643,7 +643,7 @@ impl CompassOneApp {
         match action {
             PttAction::StartRecording => match self.pipeline.start(&self.config, self.hotwords()) {
                 Ok(()) => {
-                    // 焦点不在终端而在某个文本框里(搜索、改名、设置):这次说的话归它
+                    // Focus is not in the terminal but in some text box (search, rename, settings): this utterance goes there
                     self.voice_target = match self.focused_widget {
                         Some(id) if !self.terminal_focused => VoiceTarget::Field(id),
                         _ => VoiceTarget::Terminal,
@@ -663,7 +663,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 执行一条语音动作命令(与对应快捷键走同一套方法)
+    /// Execute a voice action command (through the same methods as the corresponding shortcut)
     fn run_voice_command(&mut self, ctx: &egui::Context, cmd: VoiceCommand) {
         match cmd {
             VoiceCommand::ClearScreen => {
@@ -706,8 +706,8 @@ impl CompassOneApp {
         self.set_status(tr!("已执行:{}", "Done: {}", cmd.label()), false);
     }
 
-    /// 撤销上一次语音上屏:往那个窗格发同样多个退格。只在该窗格此后没再敲过键、且它仍然存在时才做,
-    /// 否则退格会吃掉你自己打的字。一次上屏只能撤一次
+    /// Undo the last voice input: send the same number of backspaces to that pane. Only when that pane hasn't had keystrokes since and still exists,
+    /// otherwise the backspaces would eat what you typed yourself. Each input can be undone only once
     fn undo_voice(&mut self) -> bool {
         let Some(rec) = self.last_voice_insert else { return false };
         let Some(pane) = self.ws.panes.get(&rec.pane) else {
@@ -718,19 +718,19 @@ impl CompassOneApp {
             self.last_voice_insert = None;
             return false;
         }
-        // 语音文本不含换行,逐字符退格即可;宽字符在 zsh / readline 里也是一个退格一个字
+        // Voice text has no newlines, so one backspace per character works; wide characters also take one backspace each in zsh / readline
         pane.session.write(vec![0x7f; rec.chars]);
         self.last_voice_insert = None;
         true
     }
 
-    /// 这次录音的热词:手动列表 + 活动窗格目录里的文件名与分支名
+    /// Hot words for this recording: the manual list + file names and branch name in the active pane's directory
     fn hotwords(&self) -> Vec<String> {
         let cwd = self.active_session().and_then(|s| s.current_directory()).or_else(|| self.active_cwd());
         vg_core::hotwords::collect(cwd.as_deref(), &self.config.voice.hotwords, self.config.voice.hotwords_auto)
     }
 
-    /// 活动窗格的终端现场:工作目录,以及(开着 `llm-screen-context` 时)屏幕尾部与上一条命令
+    /// The active pane's terminal context: working directory, and (with `llm-screen-context` on) the tail of the screen and the last command
     fn terminal_context(&self) -> TerminalContext {
         let Some(session) = self.active_session() else { return TerminalContext::default() };
         let mut ctx = TerminalContext::cwd(session.current_directory().map(|p| p.to_string_lossy().into_owned()));
@@ -746,9 +746,9 @@ impl CompassOneApp {
         let _ = self.settings.save();
     }
 
-    // MARK: 🧩 与常用项目
+    // MARK: 🧩 and favorite projects
 
-    /// 切了界面语言:事先拼好、存起来的提示不会自己变,清掉或重新生成
+    /// UI language switched: prebuilt, stored notices won't change by themselves, so clear or regenerate them
     pub(crate) fn relocalize(&mut self) {
         self.status = Status::default();
         self.library_notice = None;
@@ -765,7 +765,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 打开 / 关闭用量洞察。打开时总是先扫一次;`this_project` 为 true 时按当前窗格的项目筛选
+    /// Open / close usage insights. Always scans once on open; when `this_project` is true, filter by the current pane's project
     pub(crate) fn toggle_insights(&mut self, tab: InsightsTab, this_project: bool) {
         if self.show_insights && !this_project {
             self.show_insights = false;
@@ -783,7 +783,7 @@ impl CompassOneApp {
         self.insights.scan_now();
     }
 
-    /// 用量条对应的项目:台账里记的是 claude 的工作目录,和 transcript 所在文件夹对得上的那个
+    /// The project for the usage meter: the ledger records claude's working directory, the one matching the transcript's folder
     fn claude_project(&self, usage: &vg_core::claude_usage::ContextUsage) -> Option<String> {
         let folder = usage.transcript.parent()?.file_name()?.to_string_lossy().into_owned();
         let snap = self.insights.snapshot();
@@ -801,7 +801,7 @@ impl CompassOneApp {
         let muted = self.settings.insights_muted_rules.clone();
         let now = vg_core::insights::time::now_ms();
         let tz = crate::insights_panel::tz_offset_ms();
-        // 应用窗口比面板窄时跟着收窄
+        // Narrow along with the app window when it's narrower than the panel
         let width = crate::insights_panel::PANEL_W.min(ctx.content_rect().width() - 48.0).max(360.0);
         let mut output = None;
         crate::kit::window("用量洞察").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -831,7 +831,7 @@ impl CompassOneApp {
             let _ = self.settings.save();
         }
         if let Some(cmd) = out.type_command {
-            // 只敲进去不回车,由你决定要不要执行
+            // Only type it in without Enter; you decide whether to run it
             if let Some(s) = self.active_session() {
                 s.type_text(cmd);
             }
@@ -890,11 +890,11 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 终端区
+    // MARK: Terminal area
 
     fn terminals(&mut self, ui: &mut egui::Ui) {
         let mut area = ui.available_rect_before_wrap();
-        // 开着文件预览:左边两栏归它,终端挪到最右
+        // File preview open: the two left columns belong to it, the terminal moves to the far right
         if let Some(pane) = self.files_pane() {
             area = self.files_layout(ui, area, pane);
         }
@@ -905,7 +905,7 @@ impl CompassOneApp {
         self.monitor.window_focused.store(window_focused, Ordering::Relaxed);
         let theme = self.config.theme();
         let p = style::palette(ui.ctx());
-        // 键盘焦点归终端,除非搜索框、改名框或「新建项目」浮窗在用
+        // Keyboard focus goes to the terminal unless the search box, rename box or "New project" popup is in use
         let terminal_owns_keyboard = !self.search_open && self.renaming.is_none() && self.new_project.is_none();
 
         let ptt_key = self.ptt_key();
@@ -923,7 +923,7 @@ impl CompassOneApp {
                 ptt_key,
                 grab_focus: is_active && terminal_owns_keyboard,
             };
-            // 底色铺满整个窗格,文字往里缩一点:贴边的字不好读
+            // Background fills the whole pane, text is inset a bit: text right against the edge is hard to read
             ui.painter().rect_filled(rect, 0.0, p.term);
             let inner = rect.shrink2(style::TERM_PAD);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("pane", id)));
@@ -936,12 +936,12 @@ impl CompassOneApp {
             }
             any_focused |= out.focused;
             actions.extend(out.actions);
-            // 分屏时其余窗格压暗一层,看得出语音和输入会去哪
+            // With splits, dim the other panes one notch so you can see where voice and input will go
             if split && !is_active {
                 ui.painter().rect_filled(rect, 0.0, style::alpha(p.chrome, 0.42));
             }
-            // 你正盯着的那个窗格(分屏时是持有焦点的那一格):盯满一秒算看过,黄绿交替闪变常亮绿,之后只转红风扇、不闪。
-            // 窗口到后台后它恰恰是最值得报告的那个,于是照常推进
+            // The pane you're looking at (with splits, the one holding focus): a full second of looking counts as seen; the yellow/green blink turns steady green, after that only the red fan spins, no blinking.
+            // Once the window goes to the background it's exactly the one most worth reporting, so it advances as usual
             pane.session.shared.neutral.store(window_focused && is_active, Ordering::Relaxed);
         }
         if zoomed {
@@ -961,8 +961,8 @@ impl CompassOneApp {
 }
 
 impl CompassOneApp {
-    /// 分隔线:悬停变调整大小的光标并高亮,拖动改两侧比例,双击把这一排恢复等分。
-    /// 在窗格之后注册,判定区又只落在窗格内边距里,所以不会和终端的点击 / 拖选冲突
+    /// Divider: on hover, show the resize cursor and highlight; drag to change the ratio of the two sides; double-click to reset this row to equal sizes.
+    /// Registered after the panes, and the hit area falls only within the panes' padding, so it doesn't conflict with terminal clicks / drag-selection
     fn split_dividers(&mut self, ui: &mut egui::Ui, area: egui::Rect, p: &style::Palette) {
         use crate::split::Axis;
         let ti = self.ws.active_tab;
@@ -997,7 +997,7 @@ impl CompassOneApp {
     }
 }
 
-/// 放大中:右下角一枚小标签,提醒其余分屏只是藏起来了、怎么还原
+/// Zoomed: a small badge at the bottom right, reminding you the other splits are only hidden and how to restore
 fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
     let text = tr!("已放大 · {} 还原", "Zoomed · {} to restore", Action::ToggleZoom.label());
     let galley = ui.painter().layout_no_wrap(text, style::small(), p.text2);
@@ -1008,7 +1008,7 @@ fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
 }
 
 impl eframe::App for CompassOneApp {
-    /// 退出时把各窗格屏幕上剩下的行写进记录(窗格 drop 时完成),并挂断 shell;再释放 whisper 模型
+    /// On quit, write the lines remaining on each pane's screen into the log (done when the pane drops) and hang up the shells; then release the whisper model
     fn on_exit(&mut self) {
         self.remote.server = None;
         self.ws.panes.clear();
@@ -1023,19 +1023,19 @@ impl eframe::App for CompassOneApp {
             self.quit_menu_patched = crate::macos::redirect_quit_to_close();
         }
 
-        // 关窗口先确认:会挂断所有 shell(macOS 上 ⌘Q 也走这里,见 macos.rs)
+        // Confirm before closing the window: it hangs up all shells (on macOS ⌘Q comes through here too, see macos.rs)
         if ctx.input(|i| i.viewport().close_requested()) && !self.quit_confirmed {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.confirm_quit = true;
         }
 
-        // 在任何控件改动焦点之前记下谁持有焦点:开始录音时据此决定结果落到终端还是文本框
+        // Record who holds focus before any widget changes it: decides at recording start whether the result goes to the terminal or a text box
         self.focused_widget = ctx.memory(|m| m.focused());
         self.handle_shortcuts(&ctx);
         self.pump(&ctx);
         self.pump_remote();
         self.prune_files();
-        // 当前标签页之外的窗格:不是你正看着的,照常推进状态灯
+        // Panes outside the current tab: not what you're looking at, so advance their status lights as usual
         let visible: Vec<_> = self.ws.active_tab().map(|t| t.panes()).unwrap_or_default();
         for (id, pane) in &self.ws.panes {
             if !visible.contains(id) {
@@ -1048,7 +1048,7 @@ impl eframe::App for CompassOneApp {
         }
 
         let p = style::palette(&ctx);
-        // 标签栏和窗格列表二选一:列表里已经有每个标签页(还带分屏),再留着顶上那排就是同一件事说两遍
+        // Tab bar and pane list are mutually exclusive: the list already has every tab (plus splits), so keeping the top row would say the same thing twice
         if !self.settings.show_sidebar {
             egui::Panel::top("tabs")
                 .exact_size(style::BAR_H)
@@ -1066,7 +1066,7 @@ impl eframe::App for CompassOneApp {
                 .show(ui, |ui| self.sidebar(ui));
         }
 
-        // 底色是分隔线的颜色:分屏的缝隙露出来就是一条细线
+        // Background is the divider color: gaps between splits show through as a thin line
         let central = egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(p.border))
             .show(ui, |ui| self.terminals(ui));

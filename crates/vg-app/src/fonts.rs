@@ -1,10 +1,10 @@
-//! 字体:egui 自带字体没有中日韩字形,也没有 ⌘⇧ 这类符号。启动时从系统字体里组一套:
-//! - 终端(Monospace):用户配置的 font-family → macOS 上的 SF Mono → egui 自带的 Hack
-//! - 界面(Proportional):macOS 上的 SF Pro → egui 自带的 Ubuntu;另有 Medium / Semibold 两个字重
-//! - 之后依次是 CJK 字体、符号字体、egui 自带的 emoji 字体作后备
+//! Fonts: egui's bundled fonts have no CJK glyphs, and no symbols like ⌘⇧. At startup, assemble a set from system fonts:
+//! - Terminal (Monospace): user-configured font-family -> SF Mono on macOS -> egui's bundled Hack
+//! - UI (Proportional): SF Pro on macOS -> egui's bundled Ubuntu; plus Medium / Semibold weights
+//! - Then, as fallbacks in order: CJK fonts, symbol fonts, egui's bundled emoji fonts
 //!
-//! 字体文件有几十 MB,读进来后 leak 成 'static,同一个文件的多个字重/字体族共享同一块字节。
-//! 只在启动时调一次,泄漏有界。
+//! Font files are tens of MB; after loading they are leaked as 'static, and multiple weights/families from the same file share the same bytes.
+//! Only called once at startup, so the leak is bounded.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 use egui::epaint::text::{Fonts, TextOptions, VariationCoords};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, FontTweak};
 
-/// 界面用的两个加粗字重(FontFamily::Name)
+/// The two bold weights used by the UI (FontFamily::Name)
 pub const MEDIUM: &str = "ui-medium";
 pub const SEMIBOLD: &str = "ui-semibold";
 
@@ -24,15 +24,15 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(SEMIBOLD.into()))
 }
 
-/// 各平台常见的 CJK 字体位置(按优先级)。`.1` 是加粗字重在 ttc 里的下标(没有就 None)
+/// Common CJK font locations per platform (by priority). `.1` is the index of the bold weight inside the ttc (None if there isn't one)
 const CJK_CANDIDATES: &[(&str, Option<u32>)] = &[
     // macOS
     ("/System/Library/Fonts/PingFang.ttc", None),
-    ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some(2)), // 0 = W3,2 = W6(1、3 是界面专用变体)
+    ("/System/Library/Fonts/Hiragino Sans GB.ttc", Some(2)), // 0 = W3, 2 = W6 (1 and 3 are UI-only variants)
     ("/System/Library/Fonts/STHeiti Medium.ttc", None),
     ("/Library/Fonts/Arial Unicode.ttf", None),
     // Windows
-    ("C:\\Windows\\Fonts\\msyh.ttc", None), // 粗体在单独的 msyhbd.ttc 里
+    ("C:\\Windows\\Fonts\\msyh.ttc", None), // bold lives in a separate msyhbd.ttc
     ("C:\\Windows\\Fonts\\simhei.ttf", None),
     // Linux
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", None),
@@ -42,18 +42,18 @@ const CJK_CANDIDATES: &[(&str, Option<u32>)] = &[
     ("/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", None),
 ];
 
-/// 界面主字体(可变字体,字重靠 wght 轴)
+/// Main UI font (variable font; weights come from the wght axis)
 const UI_CANDIDATES: &[&str] = &["/System/Library/Fonts/SFNS.ttf"];
-/// 终端主字体(没配置 font-family 时)
+/// Main terminal font (when font-family isn't configured)
 const MONO_CANDIDATES: &[&str] = &["/System/Library/Fonts/SFNSMono.ttf"];
-/// ⌘⇧⌥⏎✕ 这类符号
+/// Symbols like ⌘⇧⌥⏎✕
 const SYMBOL_CANDIDATES: &[&str] = &[
     "/System/Library/Fonts/Apple Symbols.ttf",
     "C:\\Windows\\Fonts\\seguisym.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 ];
 
-/// 等宽主字体的搜索目录
+/// Directories searched for the main monospace font
 fn font_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![];
     if cfg!(target_os = "macos") {
@@ -92,7 +92,7 @@ fn definitions(font_family: &str) -> FontDefinitions {
         defs.font_data.insert(name.into(), Arc::new(data));
     };
 
-    // 终端主字体
+    // Main terminal font
     let user_mono = (!font_family.is_empty())
         .then(|| {
             let found = find_font_file(font_family).and_then(|p| read_static(&p));
@@ -107,7 +107,7 @@ fn definitions(font_family: &str) -> FontDefinitions {
         defs.families.entry(FontFamily::Monospace).or_default().insert(0, "mono".into());
     }
 
-    // 界面主字体 + 两个字重。没有系统字体时,两个字重退回 egui 自带的比例字体
+    // Main UI font + two weights. Without system fonts, both weights fall back to egui's bundled proportional font
     let base_proportional = defs.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let ui = first_static(UI_CANDIDATES).map(FontData::from_static);
     for (family, wght) in [
@@ -124,8 +124,8 @@ fn definitions(font_family: &str) -> FontDefinitions {
         defs.families.insert(family, chain);
     }
 
-    // 后备:CJK(加粗字重给 Semibold 用)→ 符号。插在 egui 自带 emoji 字体之前,
-    // 否则 ⌘、✕ 之类会先被 emoji-icon-font 里风格不搭的同名字形截走
+    // Fallbacks: CJK (bold weight used for Semibold) -> symbols. Inserted before egui's bundled emoji fonts,
+    // otherwise ⌘, ✕ and the like would be grabbed first by mismatched same-codepoint glyphs in emoji-icon-font
     let families: Vec<FontFamily> = defs.families.keys().cloned().collect();
     let cjk = CJK_CANDIDATES.iter().find_map(|(p, bold)| read_static(Path::new(p)).map(|b| (b, *bold)));
     let symbols = first_static(SYMBOL_CANDIDATES);
@@ -139,7 +139,7 @@ fn definitions(font_family: &str) -> FontDefinitions {
                     data.index = index;
                 }
             }
-            // 每个字体族一份,因为基线偏移要对着各自的主字体量(见 cjk_baseline_shift)
+            // One per font family, because the baseline offset has to be measured against each family's main font (see cjk_baseline_shift)
             let name = format!("cjk-{}", family_key(family));
             add(&mut defs, &name, data);
             cjk_names.push((family.clone(), name.clone()));
@@ -174,9 +174,9 @@ fn family_key(family: &FontFamily) -> String {
     }
 }
 
-/// egui 按后备字体自己的度量摆放字形。CJK 字体的行高比拉丁字体大得多,结果中文的基线
-/// 比同一行的英文高出一截(冬青黑体配 Hack 约 0.21em,看上去差了半行)。
-/// 在大字号下量出两者基线之差(按字号的比例),交给 `FontTweak::y_offset_factor` 拉回来
+/// egui positions glyphs using the fallback font's own metrics. CJK fonts have much larger line heights than Latin fonts, so the Chinese baseline
+/// ends up noticeably higher than the English on the same line (Hiragino Sans GB with Hack is about 0.21em, which looks like half a line off).
+/// Measure the baseline difference at a large size (as a fraction of the font size) and hand it to `FontTweak::y_offset_factor` to pull it back
 fn cjk_baseline_shift(defs: &FontDefinitions, family: FontFamily) -> f32 {
     const SIZE: f32 = 100.0;
     let mut fonts = Fonts::new(TextOptions::default(), defs.clone());
@@ -192,12 +192,12 @@ fn cjk_baseline_shift(defs: &FontDefinitions, family: FontFamily) -> f32 {
     }
 }
 
-/// 设置界面用:这个字体名能不能找到(空 = 默认等宽字体,总能找到)
+/// For the settings UI: whether this font name can be found (empty = default monospace font, always found)
 pub fn font_available(family: &str) -> bool {
     family.trim().is_empty() || find_font_file(family.trim()).is_some()
 }
 
-/// 在字体目录里找文件名包含 family(忽略大小写和空格)的 ttf/otf
+/// Find a ttf/otf in the font directories whose file name contains family (ignoring case and spaces)
 fn find_font_file(family: &str) -> Option<PathBuf> {
     let needle = family.to_lowercase().replace(' ', "");
     font_dirs().iter().find_map(|dir| search(dir, &needle, 3))
@@ -214,7 +214,7 @@ fn search(dir: &Path, needle: &str, depth: u8) -> Option<PathBuf> {
         }
         let name = path.file_name()?.to_string_lossy().to_lowercase().replace([' ', '-', '_'], "");
         let ext_ok = matches!(path.extension().and_then(|e| e.to_str()), Some("ttf" | "otf" | "TTF" | "OTF"));
-        // 优先 Regular:名字里带 bold/italic 的跳过
+        // Prefer Regular: skip names containing bold/italic
         if ext_ok && name.contains(needle) && !name.contains("bold") && !name.contains("italic") {
             return Some(path);
         }
@@ -229,7 +229,7 @@ fn search(dir: &Path, needle: &str, depth: u8) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// 中文和英文在同一行要坐在同一条基线上(之前中文高出约 0.2em)
+    /// Chinese and English on the same line must sit on the same baseline (previously Chinese sat about 0.2em higher)
     #[test]
     fn cjk_sits_on_the_latin_baseline() {
         let ctx = egui::Context::default();
@@ -243,21 +243,21 @@ mod tests {
                     });
                     let g = &galley.rows[0].glyphs;
                     if g[0].chr != '中' || g[1].chr != 'M' {
-                        return; // 没找到 CJK 字体的机器上不适用
+                        return; // not applicable on machines without a CJK font
                     }
-                    // FontTweak 只挪画出来的字形(uv_rect),不改 pos,所以比墨迹:中心对齐、不出行
+                    // FontTweak only moves the drawn glyph (uv_rect), not pos, so compare the ink: centers aligned, nothing outside the line
                     let ink = |g: &egui::epaint::text::Glyph| {
                         let top = g.pos.y + g.uv_rect.offset.y;
                         (top, top + g.uv_rect.size.y)
                     };
                     let ((ct, cb), (lt, lb)) = (ink(&g[0]), ink(&g[1]));
                     let off = ((ct + cb) - (lt + lb)).abs() / 2.0;
-                    // 修之前约 0.21em
+                    // About 0.21em before the fix
                     assert!(off <= 0.1 * size, "{family:?} {size}pt: CJK ink center off by {off}px");
                     assert!(ct >= -1.0 && cb <= galley.rows[0].height() + 1.0, "{family:?} {size}pt: CJK ink outside the row");
                 }
             }
         });
-        out.textures_delta.clear(); // headless:没有渲染器消费纹理更新
+        out.textures_delta.clear(); // headless: no renderer consumes texture updates
     }
 }

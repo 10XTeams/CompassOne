@@ -16,11 +16,11 @@ reqwest.workspace = true
 cpal = "0.15"
 hound = "3.5"
 tempfile = "3"
-# 进程内 whisper.cpp(需要 cmake + C++ 编译器),默认关闭
+# In-process whisper.cpp (needs cmake + a C++ compiler), off by default
 whisper-rs = { version = "0.16", optional = true }
 
 [features]
-# 进程内 whisper.cpp 引擎(voice-engine = whisper)
+# In-process whisper.cpp engine (voice-engine = whisper)
 whisper = ["dep:whisper-rs"]
-# 再加上 GPU 加速:macOS 用 Metal
+# Plus GPU acceleration: Metal on macOS
 whisper-metal = ["whisper", "whisper-rs/metal"]

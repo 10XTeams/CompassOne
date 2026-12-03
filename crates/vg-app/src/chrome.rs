@@ -1,5 +1,5 @@
-//! 主窗口外框:标签栏、浮动搜索框、状态栏(语音胶囊)、快捷键与退出确认浮窗。
-//! 只管画和收集点击;真正的动作仍由 app.rs 里的方法完成。
+//! Main window chrome: tab bar, floating search box, status bar (voice capsule), shortcuts and quit-confirmation popups.
+//! Only draws and collects clicks; the actual actions are still done by methods in app.rs.
 
 use std::time::Duration;
 
@@ -18,19 +18,19 @@ use crate::style::{self, alpha, mix, palette, Palette};
 use crate::terminal::search::SearchResult;
 use crate::widgets;
 
-/// 状态文字显示多久;最后一秒淡出。错误一直留到下一条
+/// How long status text stays; fades out over the last second. Errors stay until the next message
 const STATUS_TTL: f32 = 15.0;
 const STATUS_FADE: f32 = 1.2;
-/// 录音波形的柱子数
+/// Number of bars in the recording waveform
 pub(crate) const WAVE_BARS: usize = 28;
 
 impl CompassOneApp {
-    // MARK: 标签栏
+    // MARK: Tab bar
 
     pub(crate) fn tab_bar(&mut self, ui: &mut Ui) {
         let p = palette(ui.ctx());
         let full = ui.max_rect();
-        // 标签本体 28 高(BAR_H 40 - 上边距 6 - 顶部留白 6),与 macOS 标题栏同高
+        // The tab itself is 28 high (BAR_H 40 - top margin 6 - top padding 6), same height as the macOS title bar
         let tab_h = full.height() - 6.0;
         let mut active_span = None;
         let mut select = None;
@@ -47,7 +47,7 @@ impl CompassOneApp {
                     .filter_map(|id| self.ws.panes.get(id))
                     .map(|p| p.session.shared.status())
                     .collect();
-                // 每个窗格一盏灯,空闲也画(绿常亮)
+                // One light per pane, drawn even when idle (steady green)
                 let lit = statuses;
                 let title = widgets::truncate(&self.tab_title(i), 26);
 
@@ -67,13 +67,13 @@ impl CompassOneApp {
                     ui.painter().rect_filled(rect.shrink2(vec2(0.0, 4.0)).translate(vec2(0.0, -2.0)), 7.0, alpha(p.hover, 0.55));
                 }
 
-                // 序号 · 状态灯 · 标题 · 关闭
+                // Index · status light · title · close
                 let mut x = rect.min.x + 12.0;
                 let cy = rect.center().y - 1.0;
                 let num_color = if active { p.text3 } else { alpha(p.text3, 0.8) };
                 ui.painter().text(pos2(x, cy), Align2::LEFT_CENTER, format!("{}", i + 1), crate::fonts::medium(12.0), num_color);
                 x += 16.0;
-                // 超过 4 格时按优先级挑:黄红交替闪 > 黄绿交替闪 > 红风扇 > 绿常亮,同级保持视觉顺序
+                // With more than 4 panes, pick by priority: yellow/red blink > yellow/green blink > red fan > steady green; same priority keeps visual order
                 let mut shown: Vec<(usize, SessionStatus)> = lit.iter().copied().enumerate().collect();
                 if shown.len() > 4 {
                     shown.sort_by_key(|(i, s)| (std::cmp::Reverse(s.priority()), *i));
@@ -115,7 +115,7 @@ impl CompassOneApp {
                     ui.painter().with_clip_rect(clip).text(pos2(x, cy), Align2::LEFT_CENTER, &title, title_font, color);
                 }
 
-                // 关闭按钮:当前标签页常驻,其他标签页悬停才出现
+                // Close button: always shown on the current tab, on other tabs only on hover
                 if (active || hovered) && !renaming {
                     let close_rect = Rect::from_center_size(pos2(rect.max.x - 15.0, cy), vec2(18.0, 18.0));
                     let c = ui.interact(close_rect, ui.id().with(("tab-close", i)), Sense::click());
@@ -155,7 +155,7 @@ impl CompassOneApp {
                 });
             }
             ui.add_space(4.0);
-            // 和标签文字同一条中线
+            // Same center line as the tab text
             let (slot, _) = ui.allocate_exact_size(vec2(28.0, tab_h), Sense::hover());
             let at = Rect::from_center_size(pos2(slot.center().x, full.bottom() - tab_h / 2.0 - 1.0), vec2(28.0, 28.0));
             let tip = tr!("新标签页  {}", "New tab  {}", Action::NewTab.label());
@@ -164,7 +164,7 @@ impl CompassOneApp {
             }
         });
 
-        // 底边一条细线,在当前标签页下面断开:标签页和终端连成一片
+        // A thin line along the bottom, broken under the current tab: the tab and the terminal read as one piece
         let y = full.bottom() - 0.5;
         let line = Stroke::new(1.0, p.border);
         match active_span {
@@ -188,7 +188,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 关掉第 `index` 个标签页;关的是最后一个就退出
+    /// Close tab number `index`; if it's the last one, quit
     fn close_tab_at(&mut self, ctx: &egui::Context, index: usize) {
         drop(self.ws.close_tab(index));
         if self.ws.tabs.is_empty() {
@@ -197,7 +197,7 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 搜索(浮在终端右上角)
+    // MARK: Search (floating at the terminal's top right)
 
     pub(crate) fn search_box(&mut self, ctx: &egui::Context, anchor: Rect) {
         let p = palette(ctx);
@@ -239,7 +239,7 @@ impl CompassOneApp {
                                 step = Some(false);
                             }
                             if enter && edit.lost_focus() {
-                                // 回车会让单行输入框失焦:找完把焦点还给输入框,方便连按
+                                // Enter makes a single-line text box lose focus: give focus back after searching so you can press it repeatedly
                                 step = Some(shift);
                                 edit.request_focus();
                             }
@@ -277,15 +277,15 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 状态栏
+    // MARK: Status bar
 
     pub(crate) fn status_bar(&mut self, ui: &mut Ui) {
         let p = palette(ui.ctx());
         let full = ui.max_rect();
         ui.painter().hline(full.min.x - 8.0..=full.max.x + 8.0, full.min.y - 0.5, Stroke::new(1.0, p.border));
 
-        // 先画右边一组(图标、快捷按钮、用量条)并量出它占了多宽,左边(模式、语音胶囊、字幕、状态文字)
-        // 只在剩下的地方里画、放不下就截断 —— 以前两边各画各的,长报错会叠在按钮上
+        // Draw the right-hand group (icons, quick buttons, usage meter) first and measure its width; the left side (mode, voice capsule, caption, status text)
+        // draws only in the remaining space and truncates if it doesn't fit -- previously each side drew independently and long errors overlapped the buttons
         let right = ui
             .scope_builder(egui::UiBuilder::new().max_rect(full).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
                 self.status_right(ui, &p);
@@ -294,7 +294,7 @@ impl CompassOneApp {
             .inner;
         let left_max = (right.min.x - 12.0).max(full.min.x);
         let left = Rect::from_min_max(full.min, pos2(left_max, full.max.y));
-        // 左边窄时语音胶囊只留要紧的字(按住 空格 说话),引擎名之类不显示
+        // When the left side is narrow, the voice capsule keeps only the essential words (hold Space to talk); the engine name etc. are hidden
         let compact = left.width() < 520.0;
         ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.set_clip_rect(left.intersect(ui.clip_rect()));
@@ -317,7 +317,7 @@ impl CompassOneApp {
         });
     }
 
-    /// 状态栏右边一组,在 right_to_left 布局里从右往左放
+    /// Right-hand group of the status bar, placed right to left in a right_to_left layout
     fn status_right(&mut self, ui: &mut Ui, p: &Palette) {
         let usage = self.active_session().and_then(|s| s.shared.usage());
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -392,7 +392,7 @@ impl CompassOneApp {
         };
         let phone = kit::icon_button(ui, Icon::Phone, self.show_remote, tip);
         if remote_on {
-            // 开着时右上角一个小绿点,提醒局域网里有个口子开着
+            // When on, a small green dot at the top right, a reminder that a door is open on the LAN
             let c = phone.rect.right_top() + egui::vec2(-7.0, 7.0);
             kit::dot(ui, c, 2.5, p.done, false);
         }
@@ -401,7 +401,7 @@ impl CompassOneApp {
         }
         self.projects_menu(ui);
 
-        // 快捷按钮放不下(给左边至少留 LEFT_MIN)就收进「⋯」菜单。用量条的宽度用上一帧量到的
+        // If the quick buttons don't fit (leaving at least LEFT_MIN for the left side), fold them into a "⋯" menu. Uses the usage meter width measured last frame
         let meter_id = ui.id().with("claude-meter-w");
         let meter_w = if usage.is_some() { ui.data(|d| d.get_temp::<f32>(meter_id)).unwrap_or(170.0) + 8.0 } else { 0.0 };
         let quick_w = self.quick_buttons_width(ui);
@@ -416,7 +416,7 @@ impl CompassOneApp {
         }
         if let Some(usage) = usage {
             ui.add_space(8.0);
-            // 做完未看(黄绿交替闪)或常亮绿 = claude 停下来等你回复,这时显示缓存倒计时
+            // Done-but-unseen (yellow/green blink) or steady green = claude has stopped and is waiting for your reply; show the cache countdown then
             let idle = self
                 .active_session()
                 .is_some_and(|s| matches!(s.shared.status(), vg_core::SessionStatus::Done | vg_core::SessionStatus::Normal));
@@ -432,11 +432,11 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 窗格列表侧边栏
+    // MARK: Pane list sidebar
 
-    /// 左侧一列:每个标签页一个分组,下面列出它的分屏,各带状态灯;点一行就跳过去。
-    /// 多标签多分屏时比扫标签栏上的小点快,尤其是找那个橙色「等你输入」的。
-    /// 它开着时顶部标签栏不显示,所以标签栏能做的这里都得能做:新建、关闭、双击改名
+    /// A column on the left: one group per tab, listing its splits below, each with a status light; click a row to jump there.
+    /// With many tabs and splits this is faster than scanning the dots on the tab bar, especially for finding the orange "waiting for input" one.
+    /// While it's open the top tab bar is hidden, so everything the tab bar does must be doable here: new, close, double-click to rename
     pub(crate) fn sidebar(&mut self, ui: &mut Ui) {
         let p = palette(ui.ctx());
         let full = ui.max_rect();
@@ -446,7 +446,7 @@ impl CompassOneApp {
         let mut close_tab: Option<usize> = None;
         let mut rename_done: Option<(usize, String)> = None;
         let mut new_tab = false;
-        // 拿出来用完再放回去:闭包里还要调 &self 的方法,不能同时可变借用这个字段
+        // Take it out and put it back afterwards: the closure calls &self methods, so this field can't be mutably borrowed at the same time
         let mut renaming = self.renaming.take();
         let active_pane = self.ws.active_pane_id();
         let mut any_busy = false;
@@ -493,7 +493,7 @@ impl CompassOneApp {
                         font,
                         color,
                     );
-                    // 关闭按钮悬停才出现,和标签栏上非当前标签页一样
+                    // Close button appears only on hover, like non-current tabs on the tab bar
                     if hovered {
                         let close_rect = Rect::from_center_size(pos2(row.max.x - 13.0, row.center().y), vec2(18.0, 18.0));
                         let c = ui.interact(close_rect, ui.id().with(("side-tab-close", i)), Sense::click());
@@ -552,7 +552,7 @@ impl CompassOneApp {
                 ui.add_space(4.0);
             }
 
-            // 新标签页:标签栏不在了,「+」搬到列表末尾
+            // New tab: the tab bar is gone, so "+" moves to the end of the list
             let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
             if resp.hovered() {
                 ui.painter().rect_filled(row, 6.0, alpha(p.hover, 0.6));
@@ -574,7 +574,7 @@ impl CompassOneApp {
             self.ws.tabs[i].custom_title = (!title.is_empty()).then_some(title);
         }
         if let Some(i) = close_tab {
-            self.renaming = None; // 下标要变了
+            self.renaming = None; // indices are about to change
             self.close_tab_at(ui.ctx(), i);
             return;
         }
@@ -589,7 +589,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 当前该显示的语音状态。测试截图时可以强制指定
+    /// The voice state to show right now. Screenshot tests can force it
     pub(crate) fn voice_ui(&self) -> VoiceUi {
         #[cfg(test)]
         if let Some(v) = &self.preview_voice {
@@ -610,7 +610,7 @@ impl CompassOneApp {
         }
     }
 
-    /// `compact`:左边地方不够,只留要紧的字
+    /// `compact`: not enough room on the left, keep only the essential words
     fn voice_capsule(&mut self, ui: &mut Ui, p: &Palette, compact: bool) {
         let voice = self.voice_ui();
         let h = 24.0;
@@ -638,7 +638,7 @@ impl CompassOneApp {
                 }
             }
             VoiceUi::Unconfigured(why) => {
-                // 下载模型就能解决的(编进了 whisper、只差模型):直接给下载入口,下载中显示进度
+                // Fixable by downloading a model (whisper is compiled in, only the model is missing): offer the download directly, show progress while downloading
                 let downloading = self.model_download_progress();
                 let fixable = vg_voice::needs_model(&self.config.voice);
                 let resp = capsule(ui, h, |ui| {
@@ -696,7 +696,7 @@ impl CompassOneApp {
                 painter.text(pos2(x, cy), Align2::LEFT_CENTER, t("正在听", "Listening"), crate::fonts::medium(12.5), label);
                 x += 50.0;
                 for (i, level) in levels.iter().enumerate().take(WAVE_BARS) {
-                    // 电平通常很小(说话 0.02~0.15),开方拉开层次
+                    // Levels are usually small (0.02~0.15 when speaking); take the square root to spread them out
                     let v = (level * 7.0).clamp(0.0, 1.0).sqrt();
                     let bh = 2.0 + v * (h - 10.0);
                     let bx = x + i as f32 * 4.0;
@@ -731,7 +731,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 实时字幕:录音 / 识别期间显示到目前为止听到的内容,紧跟在胶囊后面
+    /// Live caption: during recording / recognition, show what's been heard so far, right after the capsule
     fn live_caption(&mut self, ui: &mut Ui, p: &Palette) {
         if !(self.pipeline.is_recording() || self.pipeline.is_busy()) {
             return;
@@ -746,10 +746,10 @@ impl CompassOneApp {
         resp.on_hover_text(tr!("实时字幕(预览,松开后以最终识别为准)\n{text}", "Live caption (preview; the final transcription after release wins)\n{text}"));
     }
 
-    /// 上一次操作的结果(已上屏 / 出错),15 秒后淡出
+    /// Result of the last operation (typed / error), fades out after 15 seconds
     fn status_message(&mut self, ui: &mut Ui, p: &Palette) {
         if self.pipeline.is_busy() && !self.status.is_error {
-            return; // 阶段文字已经在胶囊里了
+            return; // the stage text is already in the capsule
         }
         let Some(at) = self.status.at else { return };
         let age = at.elapsed().as_secs_f32();
@@ -765,7 +765,7 @@ impl CompassOneApp {
         let (icon, color) = if self.status.is_error { (Icon::Alert, p.error) } else { (Icon::Check, p.done) };
         let (r, _) = ui.allocate_exact_size(vec2(14.0, 24.0), Sense::hover());
         icons::paint(ui.painter(), r, 13.0, icon, alpha(color, a));
-        // 超长截断,完整内容在悬停提示里
+        // Truncate if too long; the full text is in the hover tooltip
         let text_color = if self.status.is_error { p.error } else { p.text2 };
         let resp = ui.add(
             egui::Label::new(RichText::new(&self.status.text).color(alpha(text_color, a)))
@@ -774,7 +774,7 @@ impl CompassOneApp {
                 .sense(Sense::click()),
         );
         if self.status.is_error {
-            // 报错不会自己消失:点一下收起
+            // Errors don't go away on their own: click to dismiss
             let resp = resp.on_hover_text(tr!("{}\n\n点击收起", "{}\n\nClick to dismiss", self.status.text)).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 self.status = Default::default();
@@ -784,9 +784,9 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 快捷按钮
+    // MARK: Quick buttons
 
-    /// 快捷按钮整排要多宽(没有可显示的按钮时为 0)
+    /// Total width of the quick button row (0 when there are no buttons to show)
     fn quick_buttons_width(&self, ui: &Ui) -> f32 {
         let chips: Vec<f32> = self
             .settings
@@ -798,7 +798,7 @@ impl CompassOneApp {
         if chips.is_empty() { 0.0 } else { chips.iter().sum::<f32>() + 6.0 }
     }
 
-    /// 窗口窄、快捷按钮排不下时:收成一个「⋯」,点开是同样的按钮列表
+    /// When the window is narrow and the quick buttons don't fit: collapse into a "⋯" that opens the same list of buttons
     fn quick_buttons_overflow(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         let resp = kit::icon_button(ui, Icon::More, false, t("快捷按钮(窗口窄,收起来了)", "Quick buttons (collapsed: window is narrow)"));
@@ -839,17 +839,17 @@ impl CompassOneApp {
         }
     }
 
-    /// 状态栏上的快捷按钮(设置 → 终端 → 快捷按钮 里维护,整个应用一套)。
-    /// 点一下把内容输入到当前活动窗格;只有勾了「回车执行」的才会自动回车
+    /// Quick buttons on the status bar (maintained in Settings → Terminal → Quick buttons, one set for the whole app).
+    /// One click types the content into the current active pane; only those with "Press Enter" checked submit automatically
     fn quick_buttons_bar(&mut self, ui: &mut Ui, p: &Palette) {
-        // 还没填内容的(刚在设置里点了「添加」)先不显示
+        // Ones with no content yet (just added via "Add" in settings) aren't shown
         if self.settings.quick_buttons.iter().all(|b| b.payload().is_none()) {
             return;
         }
         ui.add_space(6.0);
         let mut fire = None;
         let mut edit = false;
-        // 右到左排:倒着放,屏幕上才是设置里的顺序
+        // Right-to-left: place them in reverse so the on-screen order matches settings
         for (i, b) in self.settings.quick_buttons.iter().enumerate().rev() {
             if b.payload().is_none() {
                 continue;
@@ -875,7 +875,7 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 常用项目
+    // MARK: Favorite projects
 
     pub(crate) fn projects_menu(&mut self, ui: &mut Ui) {
         let p = palette(ui.ctx());
@@ -968,14 +968,14 @@ impl CompassOneApp {
         }
     }
 
-    /// 在当前活动窗格里 `cd <dir> && claude`
+    /// Run `cd <dir> && claude` in the current active pane
     fn launch_claude_in(&self, dir: &std::path::Path) {
         if let Some(s) = self.active_session() {
             s.write(vg_core::shell::launch_claude_command(dir).into_bytes());
         }
     }
 
-    /// 「新建项目」浮窗:在项目目录下建文件夹 → 加入常用项目 → 当前窗格启动 Claude
+    /// "New project" popup: create a folder under the project directory → add it to favorite projects → start Claude in the current pane
     pub(crate) fn new_project_dialog(&mut self, ctx: &egui::Context) {
         let p = palette(ctx);
         let root = self.settings.projects_root();
@@ -1002,7 +1002,7 @@ impl CompassOneApp {
                 vec2(ui.available_width(), 28.0),
                 egui::TextEdit::singleline(draft).hint_text(t("项目名(文件夹名)", "Project name (folder name)")).margin(vec2(8.0, 4.0)),
             );
-            // 刚打开时把焦点从终端拿过来;之后不再抢,免得用户点别处又被拉回来
+            // Take focus from the terminal when just opened; don't grab it after that, or clicking elsewhere would get pulled back
             if self.new_project_focus || ui.ctx().memory(|m| m.focused().is_none()) {
                 edit.request_focus();
                 self.new_project_focus = false;
@@ -1053,14 +1053,14 @@ impl CompassOneApp {
         }
     }
 
-    // MARK: 浮窗
+    // MARK: Popups
 
     pub(crate) fn help_window(&mut self, ctx: &egui::Context) {
         let p = palette(ctx);
         let mut close = false;
         let screen = ctx.content_rect();
         let max_h = screen.height() - 120.0;
-        // 窗口窄时跟着变窄;再窄就改成单栏,不裁掉左右
+        // Narrows with a narrow window; narrower still switches to a single column rather than clipping the sides
         let width = 680.0_f32.min(screen.width() - 40.0).max(260.0);
         let two_cols = width >= 560.0;
         kit::window("快捷键").anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
@@ -1073,7 +1073,7 @@ impl CompassOneApp {
                 kit::card(col, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     for (keys, desc) in &section.rows {
-                        // 先放右边的按键,说明只用剩下的宽度,放不下就截断(悬停看全文),不再和按键叠在一起
+                        // Place the key on the right first; the description uses only the remaining width and truncates if needed (full text on hover), no longer overlapping the key
                         ui.allocate_ui_with_layout(vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             shortcut_keys(ui, &p, keys);
                             ui.add_space(8.0);
@@ -1089,7 +1089,7 @@ impl CompassOneApp {
                 status_icons_legend(ui, &p, two_cols);
                 ui.add_space(10.0);
                 if two_cols {
-                    // 两栏按行数大致对半分
+                    // Split the two columns roughly in half by row count
                     let (left, right): (Vec<_>, Vec<_>) = sections.iter().partition(|s| s.group.left_column());
                     ui.columns(2, |cols| {
                         for (col, list) in cols.iter_mut().zip([left, right]) {
@@ -1143,7 +1143,7 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
     w + 16.0 + if run { 14.0 } else { 0.0 }
 }
 
-/// 快捷键表最上面:状态栏右下角那排图标各是什么(它们没有文字,新用户只能挨个悬停去猜)
+/// Top of the shortcuts table: what each icon in the status bar's bottom-right row is (they have no labels; new users could only hover over each to guess)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
     let items: [(Icon, &str, &str); 9] = [
         (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
@@ -1188,7 +1188,7 @@ fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
     });
 }
 
-/// 状态栏快捷按钮:细边框圆角小块;会回车执行的带一个 ▶
+/// Status bar quick button: small rounded block with a thin border; ones that press Enter carry a ▶
 fn quick_chip(ui: &mut Ui, p: &Palette, title: &str, run: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(title.to_string(), style::small(), p.text2);
     let icon_w = if run { 14.0 } else { 0.0 };
@@ -1214,7 +1214,7 @@ fn quick_chip(ui: &mut Ui, p: &Palette, title: &str, run: bool) -> egui::Respons
     resp
 }
 
-/// 胶囊底(悬停时出底色),内容横排
+/// Capsule background (filled on hover), content laid out horizontally
 fn capsule(ui: &mut Ui, h: f32, content: impl FnOnce(&mut Ui)) -> egui::Response {
     let p = palette(ui.ctx());
     let id = ui.id().with("capsule");
@@ -1237,7 +1237,7 @@ fn capsule_filled(ui: &mut Ui, h: f32, fill: Color32, content: impl FnOnce(&mut 
         .response
 }
 
-/// 在 right_to_left 布局里倒着放,屏幕上是正序
+/// Placed in reverse in a right_to_left layout, so it reads in order on screen
 fn shortcut_keys(ui: &mut Ui, p: &Palette, keys: &[KeyToken]) {
     ui.spacing_mut().item_spacing.x = 3.0;
     for token in keys.iter().rev() {

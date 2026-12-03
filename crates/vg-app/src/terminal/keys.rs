@@ -1,16 +1,16 @@
-//! egui 按键 → 发给 PTY 的字节(xterm 风格)。可打印字符走 `Event::Text`,不在这里处理。
+//! egui keys -> bytes sent to the PTY (xterm style). Printable characters go through `Event::Text` and aren't handled here.
 
 use egui::{Key, Modifiers};
 
-/// xterm 修饰键参数:1 + shift(1) + alt(2) + ctrl(4)
+/// xterm modifier parameter: 1 + shift(1) + alt(2) + ctrl(4)
 fn modifier_param(m: Modifiers) -> u8 {
     1 + m.shift as u8 + (m.alt as u8) * 2 + (m.ctrl as u8) * 4
 }
 
-/// `app_cursor`:终端处于应用光标模式(DECCKM,vim/less 等会开)
+/// `app_cursor`: terminal is in application cursor mode (DECCKM, turned on by vim/less etc.)
 pub fn encode(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
-    // ⌘← / ⌘→:光标跳到本行开头 / 结尾。按 iTerm2 的惯例发 Ctrl-A / Ctrl-E,
-    // zsh(默认不绑 Home/End)、bash、readline、各类 TUI 都认
+    // ⌘← / ⌘→: jump to start / end of line. Following iTerm2's convention, send Ctrl-A / Ctrl-E,
+    // which zsh (Home/End unbound by default), bash, readline, and all kinds of TUIs understand
     if m.mac_cmd && !m.alt && !m.ctrl && !m.shift {
         match key {
             Key::ArrowLeft => return Some(vec![0x01]),
@@ -18,13 +18,13 @@ pub fn encode(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
             _ => {}
         }
     }
-    // macOS 上其余 ⌘ 组合键是应用快捷键,不发给终端
+    // On macOS other ⌘ combos are app shortcuts and aren't sent to the terminal
     if m.mac_cmd {
         return None;
     }
     let param = modifier_param(m);
 
-    // 方向键 / Home / End:无修饰时区分应用光标模式,有修饰时用 CSI 1;m X
+    // Arrows / Home / End: without modifiers, depends on application cursor mode; with modifiers, CSI 1;m X
     let cursor = |c: char| -> Vec<u8> {
         if param > 1 {
             format!("\x1b[1;{param}{c}").into_bytes()
@@ -34,7 +34,7 @@ pub fn encode(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
             format!("\x1b[{c}").into_bytes()
         }
     };
-    // PageUp/Delete 等:CSI n ~ 或 CSI n;m ~
+    // PageUp/Delete etc.: CSI n ~ or CSI n;m ~
     let tilde = |n: u8| -> Vec<u8> {
         if param > 1 {
             format!("\x1b[{n};{param}~").into_bytes()
@@ -85,7 +85,7 @@ pub fn encode(key: Key, m: Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
         Key::F12 => tilde(24),
         Key::Space if m.ctrl => vec![0x00],
         _ if m.ctrl => ctrl_byte(key)?,
-        // 非 macOS:Alt+字母 作为 Meta(ESC 前缀)。macOS 的 Option 组合交给系统产生字符
+        // Non-macOS: Alt+letter acts as Meta (ESC prefix). On macOS, Option combos are left to the system to produce characters
         _ if m.alt && !cfg!(target_os = "macos") => {
             let c = letter(key)?;
             vec![0x1b, if m.shift { c.to_ascii_uppercase() } else { c }]
@@ -101,7 +101,7 @@ fn letter(key: Key) -> Option<u8> {
         .then(|| name.as_bytes()[0].to_ascii_lowercase())
 }
 
-/// Ctrl+字母 → 0x01..0x1A;以及几个传统控制符
+/// Ctrl+letter -> 0x01..0x1A; plus a few traditional control characters
 fn ctrl_byte(key: Key) -> Option<Vec<u8>> {
     if let Some(c) = letter(key) {
         return Some(vec![c - b'a' + 1]);
@@ -150,7 +150,7 @@ mod tests {
     fn cmd_arrows_jump_to_line_edges() {
         assert_eq!(encode(Key::ArrowLeft, Modifiers::MAC_CMD, false).unwrap(), vec![0x01]);
         assert_eq!(encode(Key::ArrowRight, Modifiers::MAC_CMD, true).unwrap(), vec![0x05]);
-        // 带其他修饰键的 ⌘ 组合仍是应用快捷键
+        // ⌘ combos with other modifiers are still app shortcuts
         let cmd_alt = Modifiers { alt: true, ..Modifiers::MAC_CMD };
         assert_eq!(encode(Key::ArrowLeft, cmd_alt, false), None);
         assert_eq!(encode(Key::A, Modifiers::MAC_CMD, false), None);

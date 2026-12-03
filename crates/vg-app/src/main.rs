@@ -1,4 +1,4 @@
-//! CompassOne(Rust 版):跨平台语音终端。
+//! CompassOne (Rust version): a cross-platform voice terminal.
 
 mod app;
 mod fonts;
@@ -27,9 +27,9 @@ mod widgets;
 
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    // 产品更名:把 ~/.config/voiceghostty 搬到 ~/.config/compassone,必须在读任何配置之前
+    // Product rename: move ~/.config/voiceghostty to ~/.config/compassone; must happen before any config is read
     vg_core::paths::migrate_legacy_dir();
-    // 让 shell 继承正确的 locale 等环境变量(alacritty 的约定)
+    // Let the shell inherit the correct locale and other env vars (alacritty's convention)
     alacritty_terminal::tty::setup_env();
 
     let options = eframe::NativeOptions {
@@ -37,7 +37,7 @@ fn main() -> eframe::Result {
             .with_title("CompassOne")
             .with_inner_size([960.0, 600.0])
             .with_min_inner_size([520.0, 300.0])
-            // 不设的话 eframe 会在启动时用它自带的 egui 图标覆盖 Dock 图标(.icns 失效)
+            // Without this, eframe overrides the Dock icon with its bundled egui icon at startup (the .icns stops working)
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!(
                     "../../../packaging/macos/AppIcon.png"

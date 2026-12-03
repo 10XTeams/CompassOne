@@ -1,46 +1,46 @@
-//! 设计规范:颜色、字号、间距、圆角都从这里来。颜色全部从当前终端主题推导,
-//! 换主题(Dark / Light / Solarized / Dracula)时整套界面跟着换,不会出现"终端是紫的、外框是灰的"。
+//! Design system: colors, font sizes, spacing, and corner radii all come from here. All colors are derived from the current terminal theme,
+//! so switching themes (Dark / Light / Solarized / Dracula) changes the whole UI, never "purple terminal, gray frame".
 //!
-//! 层次(深色主题下从暗到亮):chrome(标签栏、状态栏)< 终端底色 < surface(浮窗)< hover。
-//! 终端是主角,所以外框比它暗半档。当前标签页比终端再亮一档(`tab_active`),一眼能找到;它和终端之间不画线,仍连成一片。
+//! Layers (dark to light in dark themes): chrome (tab bar, status bar) < terminal background < surface (popups) < hover.
+//! The terminal is the star, so the frame is half a step darker. The current tab is a step lighter than the terminal (`tab_active`) so it's easy to spot; no line is drawn between it and the terminal, so they still read as one.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Vec2};
 
 use vg_core::{Rgb, Theme};
 
-/// 一套主题推导出的全部颜色。存在 egui Context 里,任何控件用 `palette(ctx)` 取
+/// All colors derived from one theme. Stored in the egui Context; any widget gets them via `palette(ctx)`
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     pub dark: bool,
-    /// 终端底色
+    /// Terminal background
     pub term: Color32,
-    /// 标签栏、状态栏
+    /// Tab bar, status bar
     pub chrome: Color32,
-    /// 当前标签页底色:比终端浅一档,和暗下去的标签栏拉开对比
+    /// Current tab background: a step lighter than the terminal, contrasting with the darkened tab bar
     pub tab_active: Color32,
-    /// 浮窗、菜单、输入框外的卡片
+    /// Popups, menus, cards around input fields
     pub surface: Color32,
-    /// 按钮常态
+    /// Button at rest
     pub control: Color32,
-    /// 悬停
+    /// Hover
     pub hover: Color32,
-    /// 按下 / 选中的分段
+    /// Pressed / selected segment
     pub pressed: Color32,
-    /// 细分隔线、浮窗描边
+    /// Thin dividers, popup outlines
     pub border: Color32,
-    /// 输入框底
+    /// Input field background
     pub field: Color32,
     pub text: Color32,
     pub text2: Color32,
     pub text3: Color32,
     pub accent: Color32,
-    /// 录音
+    /// Recording
     pub rec: Color32,
-    /// 状态灯:执行中(红风扇)
+    /// Status light: running (red fan)
     pub busy: Color32,
-    /// 状态灯:看过了 / 空闲(绿)
+    /// Status light: seen / idle (green)
     pub done: Color32,
-    /// 状态灯:需要你(黄):等你输入快闪,做完未看慢闪
+    /// Status light: needs you (yellow): fast blink when awaiting input, slow blink when done but unseen
     pub waiting: Color32,
     pub warn: Color32,
     pub error: Color32,
@@ -50,13 +50,13 @@ fn c(rgb: Rgb) -> Color32 {
     Color32::from_rgb(rgb.0, rgb.1, rgb.2)
 }
 
-/// a → b 插值 t(0 = a,1 = b)
+/// Interpolates a -> b by t (0 = a, 1 = b)
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
-/// 不透明色加透明度(egui 用预乘 alpha,不能直接改 a 通道)
+/// Adds transparency to an opaque color (egui uses premultiplied alpha, so the a channel can't be changed directly)
 pub fn alpha(color: Color32, a: f32) -> Color32 {
     color.gamma_multiply(a)
 }
@@ -122,14 +122,14 @@ pub fn palette(ctx: &egui::Context) -> Palette {
     ctx.data(|d| d.get_temp::<Palette>(egui::Id::NULL)).unwrap_or_else(|| Palette::of(&Theme::DARK))
 }
 
-// MARK: 尺寸
+// MARK: Sizes
 
-/// 标签栏、状态栏的高度
+/// Height of the tab bar and status bar
 pub const BAR_H: f32 = 40.0;
 pub const STATUS_H: f32 = 34.0;
-/// 窗格列表侧边栏宽度
+/// Width of the pane list sidebar
 pub const SIDEBAR_W: f32 = 220.0;
-/// 终端文字离窗格边缘的距离
+/// Distance from terminal text to the pane edge
 pub const TERM_PAD: Vec2 = Vec2::new(10.0, 6.0);
 pub const RADIUS: u8 = 7;
 pub const RADIUS_LG: u8 = 12;
@@ -137,7 +137,7 @@ pub const RADIUS_LG: u8 = 12;
 pub const BODY: f32 = 13.0;
 pub const SMALL: f32 = 11.5;
 pub const TITLE: f32 = 15.0;
-/// 标签页标题,与窗口标题同字号;标签本体高 28,与 macOS 原生标题栏一致
+/// Tab title, same size as the window title; the tab itself is 28 high, matching the native macOS title bar
 pub const TAB: f32 = 15.0;
 
 pub fn body() -> FontId {
@@ -194,7 +194,7 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         state.corner_radius = radius;
         state.expansion = 0.0;
     }
-    // 复选框、单选框的框线要看得见
+    // Checkbox and radio button outlines must be visible
     w.inactive.bg_stroke = Stroke::new(1.0, p.border);
 
     ctx.set_visuals(visuals);

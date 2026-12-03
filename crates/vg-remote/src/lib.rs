@@ -1,17 +1,17 @@
-//! 手机输入:在局域网里开一个小型 HTTP 服务,手机扫码打开网页后,向 Mac 上的窗格发文字和按键、看窗格状态与屏幕。
+//! Phone input: runs a small HTTP server on the LAN. After scanning a QR code and opening the web page, the phone can send text and keys to panes on the Mac and see pane status and screens.
 //!
 //! ```text
-//! 手机浏览器 ──HTTPS(局域网,带 token)──> 服务线程 ──channel──> App 主循环 ──> session.write() ──> 窗格
-//!           <──── 窗格列表 / 状态灯 / 屏幕文本(App 每帧发布的快照)────
+//! Phone browser ──HTTPS (LAN, with token)──> server thread ──channel──> App main loop ──> session.write() ──> pane
+//!           <──── pane list / status lights / screen text (snapshot published by the App each frame) ────
 //! ```
 //!
-//! 只用标准库线程和阻塞 IO,不引入异步运行时。网页每秒轮询一次 `/api/state`。
-//! 读状态、写输入都在服务线程里经 [`Host`] 直接完成,不等 App 重绘:Mac 锁屏、窗口最小化时照样能用。
+//! Uses only std threads and blocking IO; no async runtime. The web page polls `/api/state` once a second.
+//! Reading state and writing input both happen directly in the server thread via [`Host`], without waiting for the App to repaint: works even when the Mac is locked or the window is minimized.
 //!
-//! 安全约束:没有 token 一律拒绝(没有免认证选项);token 由调用方持久化、可随时作废;
-//! 不经任何第三方服务器。只在调用方选的那个地址上监听,不开 0.0.0.0。
-//! 走 HTTPS(自签证书,见 [`tls`]):挡得住同网段的被动嗅探,挡不住主动中间人,界面上要写明。
-//! 同一端口上收到明文 HTTP 只回一个跳转到 https 的 301,不看 token、不碰窗格。
+//! Security constraints: no token means reject (there is no unauthenticated option); the token is persisted by the caller and can be revoked at any time;
+//! no third-party servers involved. Listens only on the address the caller picked, never on 0.0.0.0.
+//! Uses HTTPS (self-signed certificate, see [`tls`]): stops passive sniffing on the same subnet, but not an active man-in-the-middle; the UI must say so.
+//! Plain HTTP received on the same port only gets a 301 redirect to https; the token is not checked and panes are not touched.
 
 mod http;
 mod net;
@@ -29,46 +29,46 @@ use serde::{Deserialize, Serialize};
 use vg_core::i18n::t;
 
 pub use net::lan_addresses;
-/// HTTPS 配置(见 [`tls::Identity::server_config`])
+/// HTTPS configuration (see [`tls::Identity::server_config`])
 pub use rustls::ServerConfig as TlsConfig;
 
-/// 默认端口。避开 5000 / 7000(macOS 隔空播放接收占用)
+/// Default port. Avoids 5000 / 7000 (taken by the macOS AirPlay receiver)
 pub const DEFAULT_PORT: u16 = 8787;
-/// 最近这么久内轮询过的设备算「已连接」
+/// Devices that polled within this window count as "connected"
 const CLIENT_TTL: Duration = Duration::from_secs(6);
-/// 验证码连错这么多次就换一个,并暂停验证一阵:6 位数字靠猜在局域网里也猜不完
+/// After this many wrong codes, rotate the code and pause verification for a while: 6 digits can't be brute-forced even on a LAN
 const MAX_CODE_FAILURES: u32 = 5;
-/// 连错之后暂停验证多久
+/// How long to pause verification after too many wrong codes
 const CODE_LOCKOUT: Duration = Duration::from_secs(60);
 
-/// 窗格在网页上的样子
+/// How a pane looks on the web page
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PaneInfo {
     pub id: u64,
-    /// 第几个标签页(从 1 开始)
+    /// Which tab it is in (1-based)
     pub tab: usize,
     pub title: String,
     /// `normal` / `busy` / `done` / `waiting`
     pub status: &'static str,
-    /// 状态的中文说明
+    /// Description of the status (localized text)
     pub label: &'static str,
-    /// Mac 上当前持有焦点的窗格
+    /// The pane that currently holds focus on the Mac
     pub active: bool,
-    /// 窗格里正在跑 claude
+    /// claude is running in the pane
     pub claude: bool,
 }
 
-/// 发给网页的快照
+/// Snapshot sent to the web page
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Snapshot {
     pub panes: Vec<PaneInfo>,
-    /// `screen` 对应的窗格
+    /// The pane that `screen` belongs to
     pub screen_pane: Option<u64>,
-    /// 网页正看着的那个窗格屏幕上的文字(可见区域,去掉末尾空行)
+    /// Text on the screen of the pane the web page is viewing (visible area, trailing blank lines removed)
     pub screen: String,
 }
 
-/// 可以从手机发来的按键
+/// Keys that can be sent from the phone
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Key {
@@ -85,7 +85,7 @@ pub enum Key {
 }
 
 impl Key {
-    /// 写进 PTY 的字节。`app_cursor`:程序开着应用光标模式(方向键发 `ESC O x`)
+    /// Bytes written to the PTY. `app_cursor`: the program has application cursor mode on (arrow keys send `ESC O x`)
     pub fn bytes(self, app_cursor: bool) -> &'static [u8] {
         let arrow = |normal: &'static [u8], app: &'static [u8]| if app_cursor { app } else { normal };
         match self {
@@ -103,37 +103,37 @@ impl Key {
     }
 }
 
-/// 网页发来的指令
+/// Commands sent from the web page
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Command {
-    /// 把文字输入到窗格;`enter` 为 true 时随后回车
+    /// Type text into the pane; if `enter` is true, press Enter afterwards
     Text { pane: u64, text: String, enter: bool },
     Key { pane: u64, key: Key },
-    /// 在 Mac 上切到这个窗格
+    /// Switch to this pane on the Mac
     Focus { pane: u64 },
 }
 
-/// App 一侧:服务线程通过它读窗格、写输入。会在多个连接线程里同时调用
+/// App side: the server thread reads panes and writes input through this. Called concurrently from multiple connection threads
 pub trait Host: Send + Sync + 'static {
-    /// 当前的窗格列表,以及 `pane`(None 时为 Mac 上的活动窗格)的屏幕
+    /// The current pane list, plus the screen of `pane` (the active pane on the Mac when None)
     fn snapshot(&self, pane: Option<u64>) -> Snapshot;
-    /// 执行一条指令;窗格不存在时返回 false
+    /// Execute a command; returns false if the pane does not exist
     fn execute(&self, command: Command) -> bool;
 }
 
 struct Shared {
     token: String,
-    /// 服务已停(作废 token、关掉功能、换地址):还在路上的请求一律拒绝
+    /// Server has stopped (token revoked, feature turned off, address changed): reject any requests still in flight
     closed: AtomicBool,
-    /// 读写窗格时持读锁;停服务时拿写锁,等正在执行的那一条做完,之后的都会看到 `closed`
+    /// Hold the read lock while reading/writing panes; stopping takes the write lock, waits for the current command to finish, and everything after sees `closed`
     gate: RwLock<()>,
     clients: Mutex<HashMap<IpAddr, Instant>>,
     pairing: Mutex<Pairing>,
     host: Arc<dyn Host>,
 }
 
-/// 验证码配对:网页上输入电脑上显示的 6 位数字,换到 token。只在内存里,服务重启就换
+/// Pairing code: enter the 6 digits shown on the computer into the web page to get a token. In memory only; changes when the server restarts
 struct Pairing {
     code: String,
     failures: u32,
@@ -149,7 +149,7 @@ impl Pairing {
         self.locked_until.and_then(|t| t.checked_duration_since(Instant::now())).filter(|d| !d.is_zero())
     }
 
-    /// 核对验证码。对了就换一个新码(一码一用);错满次数就换码并暂停验证
+    /// Check the pairing code. On success, rotate to a new code (one use per code); after too many failures, rotate and pause verification
     fn check(&mut self, code: &str) -> PairResult {
         if let Some(left) = self.locked() {
             return PairResult::Locked(left);
@@ -170,20 +170,20 @@ impl Pairing {
 
 enum PairResult {
     Ok,
-    /// 还剩几次机会
+    /// Attempts left
     Wrong(u32),
     Locked(Duration),
 }
 
-/// 电脑上显示的验证码状态
+/// Pairing code state shown on the computer
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PairingCode {
     Code(String),
-    /// 连错太多次,暂停验证;还要等这么久
+    /// Too many wrong attempts, verification paused; still have to wait this long
     Locked(Duration),
 }
 
-/// 运行中的服务;drop 时停止监听,并等正在执行的指令做完(之后到的请求全部拒绝)
+/// The running server; on drop it stops listening and waits for in-flight commands to finish (all later requests are rejected)
 pub struct Server {
     shared: Arc<Shared>,
     addr: SocketAddr,
@@ -191,8 +191,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// 在 `ip:port` 上开始监听 HTTPS(`port` 为 0 时由系统挑一个)。
-    /// `ip` 就是二维码上的地址:别的网卡(VPN、虚拟机网桥)上的设备连不进来
+    /// Start listening for HTTPS on `ip:port` (when `port` is 0 the OS picks one).
+    /// `ip` is the address in the QR code: devices on other interfaces (VPN, VM bridges) can't connect
     pub fn start(ip: Ipv4Addr, port: u16, token: &str, host: Arc<dyn Host>, tls: Arc<rustls::ServerConfig>) -> io::Result<Server> {
         if token.len() < 16 {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, t("token 太短", "Token is too short")));
@@ -221,12 +221,12 @@ impl Server {
         self.addr.port()
     }
 
-    /// 正在监听的地址
+    /// The address being listened on
     pub fn ip(&self) -> IpAddr {
         self.addr.ip()
     }
 
-    /// 网页上要输入的验证码
+    /// The pairing code to enter on the web page
     pub fn pairing_code(&self) -> PairingCode {
         let p = self.shared.pairing.lock().unwrap();
         match p.locked() {
@@ -235,14 +235,14 @@ impl Server {
         }
     }
 
-    /// 换一个验证码(旧码立即失效)
+    /// Rotate the pairing code (the old code stops working immediately)
     pub fn renew_code(&self) {
         let mut p = self.shared.pairing.lock().unwrap();
         let locked_until = p.locked_until;
         *p = Pairing { locked_until, ..Pairing::new() };
     }
 
-    /// 最近轮询过的设备地址
+    /// Addresses of devices that polled recently
     pub fn clients(&self) -> Vec<IpAddr> {
         let mut clients = self.shared.clients.lock().unwrap();
         clients.retain(|_, at| at.elapsed() < CLIENT_TTL);
@@ -255,9 +255,9 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.shared.closed.store(true, Ordering::SeqCst);
-        // 等正在读写窗格的请求做完;拿到写锁之后,任何请求都不会再碰窗格
+        // Wait for requests that are reading/writing panes to finish; once we hold the write lock, no request will touch a pane again
         drop(self.shared.gate.write().unwrap_or_else(|e| e.into_inner()));
-        // accept 是阻塞的:连自己一下把它叫醒
+        // accept is blocking: connect to ourselves once to wake it up
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(300));
         if let Some(t) = self.thread.take() {
             let _ = t.join();
@@ -265,11 +265,11 @@ impl Drop for Server {
     }
 }
 
-/// 新 token:128 位随机数的十六进制
+/// New token: 128 random bits as hex
 pub fn new_token() -> String {
     let mut buf = [0u8; 16];
     if getrandom::fill(&mut buf).is_err() {
-        // 系统随机源不可用(几乎不会发生):退回时间 + 地址的散列,仍然不可预测到能用的程度
+        // System random source unavailable (almost never happens): fall back to a hash of time + address, still unpredictable enough
         use std::hash::{BuildHasher, Hasher};
         for chunk in buf.chunks_mut(8) {
             let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -280,7 +280,7 @@ pub fn new_token() -> String {
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 6 位数字验证码
+/// 6-digit pairing code
 fn new_code() -> String {
     let mut buf = [0u8; 4];
     let n = if getrandom::fill(&mut buf).is_ok() {
@@ -291,17 +291,17 @@ fn new_code() -> String {
     format!("{:06}", n % 1_000_000)
 }
 
-/// 不带 token 的地址:在浏览器里手动输入,再填验证码
+/// Address without the token: typed into a browser by hand, then the pairing code is entered
 pub fn base_url(ip: Ipv4Addr, port: u16) -> String {
     format!("https://{ip}:{port}/")
 }
 
-/// 手机扫码打开的地址。token 放在 `#` 后面:浏览器不会把它发给服务器,页面读到后立刻从地址栏抹掉
+/// Address the phone opens by scanning. The token goes after `#`: the browser never sends it to the server, and the page wipes it from the address bar as soon as it reads it
 pub fn pairing_url(ip: Ipv4Addr, port: u16, token: &str) -> String {
     format!("https://{ip}:{port}/#t={token}")
 }
 
-/// 二维码:边长(模块数)与按行展开的深色格子;内容太长编不出来时 None
+/// QR code: side length (in modules) and dark cells flattened row by row; None when the content is too long to encode
 pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
     let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::M).ok()?;
     let width = code.width();
@@ -309,8 +309,8 @@ pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
     Some((width, cells))
 }
 
-/// 同时处理的连接数上限:手机页面只有一两个请求在飞,多出来的直接断开,
-/// 免得局域网里有人开一堆空连接把线程耗光(token 校验在读完请求之后)
+/// Cap on concurrent connections: the phone page only has one or two requests in flight; extra ones are dropped,
+/// so nobody on the LAN can exhaust threads by opening lots of idle connections (the token is checked after the request is read)
 const MAX_CONNECTIONS: usize = 32;
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Arc<rustls::ServerConfig>) {
@@ -322,9 +322,9 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Arc<rustls::Serv
         let Ok(stream) = stream else { continue };
         if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
             active.fetch_sub(1, Ordering::AcqRel);
-            continue; // stream 在这里 drop,连接关闭
+            continue; // stream is dropped here, closing the connection
         }
-        // 线程结束或没起来(闭包被丢弃)时都会归还名额
+        // The slot is returned whether the thread finishes or never starts (closure dropped)
         let slot = Slot(active.clone());
         let (shared, tls) = (shared.clone(), tls.clone());
         let _ = std::thread::Builder::new().name("vg-remote-conn".into()).spawn(move || {
@@ -336,7 +336,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Arc<rustls::Serv
     }
 }
 
-/// 占着一个连接名额,drop 时归还
+/// Holds a connection slot; returns it on drop
 struct Slot(Arc<AtomicUsize>);
 
 impl Drop for Slot {
@@ -349,7 +349,7 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let peer = stream.peer_addr()?.ip();
-    // TLS 握手的第一个字节是 0x16(handshake 记录);别的当明文 HTTP,只给它一个跳转
+    // The first byte of a TLS handshake is 0x16 (handshake record); anything else is treated as plain HTTP and only gets a redirect
     let mut first = [0u8; 1];
     if stream.peek(&mut first)? == 0 {
         return Ok(());
@@ -366,7 +366,7 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
             return Err(e);
         }
     };
-    // token 只认请求头:地址里的会进浏览器历史、截图和复制出去的链接
+    // The token is only accepted from request headers: one in the URL ends up in browser history, screenshots, and copied links
     let authorized = req.header("x-vg-token").is_some_and(|t| constant_time_eq(t.as_bytes(), shared.token.as_bytes()));
     let (status, kind, body) = route(&req, authorized, peer, shared);
     http::respond(&mut tls, status, kind, &body)?;
@@ -374,8 +374,8 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     tls.flush()
 }
 
-/// 明文 HTTP 进来的(手输地址没写 https://,或旧版本的链接):跳到同一地址的 https 首页。
-/// 不读 token、不回任何数据;地址里的查询参数(旧链接里的 token)也不带过去
+/// Came in over plain HTTP (address typed without https://, or an old-version link): redirect to the https home page at the same address.
+/// Doesn't read the token or return any data; query parameters in the URL (the token in old links) are not carried over
 fn redirect_to_https(stream: &mut TcpStream) -> io::Result<()> {
     let req = http::read_request(stream)?;
     let host = req.header("host").filter(|h| {
@@ -395,7 +395,7 @@ const JSON: &str = "application/json; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 
 fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -> Reply {
-    // 页面本身不含任何机密:没有 token 时由页面显示验证码输入框
+    // The page itself contains no secrets: without a token, the page shows the pairing code input
     if req.path == "/" && req.method == "GET" {
         return (200, HTML, page().into_bytes());
     }
@@ -408,7 +408,7 @@ fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -
     if !authorized {
         return forbidden();
     }
-    // 持读锁直到读写完窗格:停服务时会等这一条做完,之后到的都会看到 closed
+    // Hold the read lock until done reading/writing panes: stopping waits for this one to finish, and everything after sees closed
     let _gate = shared.gate.read().unwrap_or_else(|e| e.into_inner());
     if shared.closed.load(Ordering::SeqCst) {
         return forbidden();
@@ -435,7 +435,7 @@ fn forbidden() -> Reply {
     (403, JSON, br#"{"error":"forbidden"}"#.to_vec())
 }
 
-/// 用验证码换 token
+/// Exchange a pairing code for a token
 fn pair(req: &http::Request, shared: &Shared) -> Reply {
     #[derive(Deserialize)]
     struct Body {
@@ -467,8 +467,8 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 
 const PAGE: &str = include_str!("page.html");
 
-/// 手机网页跟随电脑上的界面语言(不看手机浏览器的语言):只改写 `<html lang>`,
-/// 页面 JS 据此二选一显示文案。手机开着时电脑切了语言,刷新页面生效
+/// The phone page follows the computer's UI language (not the phone browser's language): only rewrites `<html lang>`,
+/// and the page JS picks one of two text sets from it. If the computer switches language while the phone is open, refresh the page to apply
 fn page() -> String {
     if !vg_core::i18n::is_en() {
         return PAGE.to_string();
@@ -476,8 +476,8 @@ fn page() -> String {
     PAGE.replacen(r#"<html lang="zh-CN">"#, r#"<html lang="en">"#, 1)
 }
 
-/// 测试用的 HTTPS 客户端:不校验证书是谁签的(自签),但仍校验握手签名和证书里的公钥对得上。
-/// 只在 `test-client` 特性下编进去,发布版里没有
+/// HTTPS client for tests: doesn't check who signed the certificate (self-signed), but still checks that the handshake signature matches the certificate's public key.
+/// Only compiled in with the `test-client` feature; not in release builds
 #[cfg(any(test, feature = "test-client"))]
 pub mod test_client {
     use std::io::{self, Read, Write};
@@ -516,14 +516,14 @@ pub mod test_client {
 
     pub type Stream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
-    /// 发一个原始 HTTP 请求(走 TLS),读完整个回复
+    /// Send a raw HTTP request (over TLS) and read the whole response
     pub fn request(addr: SocketAddr, raw: &str) -> io::Result<String> {
         let mut s = connect(addr)?;
         s.write_all(raw.as_bytes())?;
         read_all(&mut s)
     }
 
-    /// 连上(握手在第一次读写时进行)
+    /// Connect (the handshake happens on the first read/write)
     pub fn connect(addr: SocketAddr) -> io::Result<Stream> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider.clone())
@@ -541,7 +541,7 @@ pub mod test_client {
         let mut out = Vec::new();
         match s.read_to_end(&mut out) {
             Ok(_) => {}
-            // 对方关连接前没发 close_notify 也算读完
+            // Counts as fully read even if the peer closes without sending close_notify
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {}
             Err(e) => return Err(e),
         }
@@ -554,7 +554,7 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
 
-    /// 测试用的 App:记下收到的指令,只有 7 号窗格
+    /// App for tests: records received commands, has only pane 7
     #[derive(Default)]
     struct FakeHost {
         got: Mutex<Vec<Command>>,
@@ -606,7 +606,7 @@ mod tests {
     fn qr_encodes_pairing_url() {
         let token = new_token();
         let url = pairing_url(Ipv4Addr::new(192, 168, 1, 23), DEFAULT_PORT, &token);
-        // token 在 # 后面,不会随请求发给服务器
+        // The token is after #, so it isn't sent to the server with the request
         assert_eq!(url, format!("https://192.168.1.23:{DEFAULT_PORT}/#t={token}"));
         let (w, cells) = qr_matrix(&url).unwrap();
         assert_eq!(cells.len(), w * w);
@@ -647,7 +647,7 @@ mod tests {
         let server = start(&token, host.clone());
         let port = server.port();
 
-        // 页面本身可以打开(要输验证码),但不含 token
+        // The page itself can be opened (asks for the pairing code), but contains no token
         let page = request(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
         assert!(!page.contains(&token));
@@ -684,7 +684,7 @@ mod tests {
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
         assert!(ok.contains(&token));
 
-        // 一码一用:用过就换
+        // One use per code: rotated after use
         let PairingCode::Code(next) = server.pairing_code() else { panic!() };
         assert_ne!(next, code);
         let again = pair_with(server.port(), &code);
@@ -704,7 +704,7 @@ mod tests {
         let r = pair_with(server.port(), wrong);
         assert!(r.contains("locked"), "{r}");
         assert!(matches!(server.pairing_code(), PairingCode::Locked(_)));
-        // 锁住期间连旧的正确码也不认
+        // While locked, even the old correct code is rejected
         let r = pair_with(server.port(), &code);
         assert!(!r.contains(&token), "{r}");
     }
@@ -719,7 +719,7 @@ mod tests {
         let page = request(port, "GET / HTTP/1.1\r\n\r\n");
         assert!(page.starts_with("HTTP/1.1 200"));
         assert!(page.contains("<html"));
-        // 地址里的 token 不再认(只认请求头)
+        // A token in the URL is no longer accepted (request headers only)
         let in_query = request(port, &format!("GET /api/state?t={token} HTTP/1.1\r\n\r\n"));
         assert!(in_query.starts_with("HTTP/1.1 403"), "{in_query}");
 
@@ -751,7 +751,7 @@ mod tests {
         let host = Arc::new(FakeHost::default());
         let server = start(&token, host.clone());
         let port = server.port();
-        // 旧版本的链接:token 在地址里、走明文。只回跳转,不带 token,不碰窗格
+        // Old-version link: token in the URL, over plain HTTP. Only redirect, without the token, and don't touch panes
         let old = plain_request(port, &format!("GET /?t={token} HTTP/1.1\r\nHost: 192.168.1.23:{port}\r\n\r\n"));
         assert!(old.starts_with("HTTP/1.1 301"), "{old}");
         assert!(old.contains(&format!("Location: https://192.168.1.23:{port}/\r\n")) && !old.contains(&token), "{old}");
@@ -776,7 +776,7 @@ mod tests {
         assert!(Server::start(Ipv4Addr::UNSPECIFIED, 0, &new_token(), Arc::new(FakeHost::default()), tls).is_err());
     }
 
-    /// 停服务(作废链接)之前已经连上、请求还没发完的连接:发完也执行不了
+    /// Connections that were already open before the server stopped (link revoked) but hadn't finished sending the request: can't execute even after finishing
     #[test]
     fn requests_in_flight_are_refused_after_stop() {
         let token = new_token();
@@ -785,7 +785,7 @@ mod tests {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
         let body = r#"{"type":"text","pane":7,"text":"rm -rf ~","enter":true}"#;
         let raw = format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-        // 先握手并发出请求头,body 留到停服务之后再发
+        // Handshake and send the request headers first; send the body only after the server stops
         let (head, tail) = raw.split_at(raw.len() - body.len());
         let mut conn = test_client::connect(addr).unwrap();
         conn.write_all(head.as_bytes()).unwrap();

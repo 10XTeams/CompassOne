@@ -1,4 +1,4 @@
-//! 够用就好的 HTTP/1.1:一个连接一个请求,回完就关。只认 Content-Length,不支持分块上传。
+//! Just-enough HTTP/1.1: one request per connection, closed after replying. Only understands Content-Length; no chunked uploads.
 
 use std::io::{self, Read, Write};
 
@@ -18,7 +18,7 @@ impl Request {
         self.query.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
     }
 
-    /// 头名不分大小写
+    /// Header names are case-insensitive
     pub fn header(&self, key: &str) -> Option<&str> {
         self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v.as_str())
     }
@@ -97,7 +97,7 @@ pub fn respond(stream: &mut impl Write, status: u16, content_type: &str, body: &
         429 => "Too Many Requests",
         _ => "Service Unavailable",
     };
-    // no-referrer:扫码地址的 # 后面带着 token,不能顺着 Referer 带出去(浏览器本不该带 #,多一层保险)
+    // no-referrer: the scanned URL carries the token after #, which must not leak via Referer (browsers shouldn't send # anyway; this is an extra safeguard)
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n\
@@ -109,7 +109,7 @@ pub fn respond(stream: &mut impl Write, status: u16, content_type: &str, body: &
     stream.flush()
 }
 
-/// 301 跳转(明文 HTTP → https)
+/// 301 redirect (plain HTTP -> https)
 pub fn redirect(stream: &mut impl Write, location: &str) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\n\

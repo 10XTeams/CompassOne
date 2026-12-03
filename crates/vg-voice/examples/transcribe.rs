@@ -1,7 +1,7 @@
-//! 用内置 whisper 引擎识别一个 WAV 文件,并打印每次识别的耗时。量延迟用:
+//! Recognizes a WAV file with the built-in whisper engine and prints the time of each run. For measuring latency:
 //!
 //! ```sh
-//! cargo run --release -p vg-voice --features whisper-metal --example transcribe -- <model.bin> <audio.wav> [次数]
+//! cargo run --release -p vg-voice --features whisper-metal --example transcribe -- <model.bin> <audio.wav> [runs]
 //! ```
 
 #[cfg(feature = "whisper")]
@@ -26,7 +26,7 @@ fn main() -> anyhow::Result<()> {
 
     let t = Instant::now();
     vg_voice::whisper::preload(&model);
-    // preload 在后台线程;第一次 transcribe 会等它完成
+    // preload runs on a background thread; the first transcribe waits for it to finish
     for i in 1..=runs {
         let t = Instant::now();
         let text = vg_voice::transcribe(&engine, &clip, &opts)?;

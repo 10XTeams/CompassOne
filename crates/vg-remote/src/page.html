@@ -110,12 +110,12 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
 <script>
 (function () {
   "use strict";
-  // 界面语言跟随电脑上的 CompassOne:服务端返回页面时改写 <html lang>。文案中英成对写在调用处
+  // The UI language follows CompassOne on the computer: the server rewrites <html lang> when serving the page. Chinese/English text pairs are written at each call site
   var EN = document.documentElement.lang === "en";
   function t(zh, en) { return EN ? en : zh; }
   var $ = function (id) { return document.getElementById(id); };
 
-  // 静态文案
+  // Static text
   document.title = t("CompassOne · 手机输入", "CompassOne · Phone input");
   $("conn").querySelector("span").textContent = t("连接中…", "Connecting…");
   $("panes").setAttribute("aria-label", t("窗格", "Panes"));
@@ -133,8 +133,8 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「手机输入」,输入那里显示的 6 位验证码。", "Open Phone input in CompassOne on your computer and enter the 6-digit code shown there.");
   $("pair-go").textContent = t("连接", "Connect");
 
-  // token 来自扫码地址 # 后面的部分(不会发给服务器),或输验证码换来的。只存在本机 localStorage(刷新、加到主屏幕后还能用),
-  // 不留在地址栏:读到就立刻抹掉,复制地址、截图都带不走。作废后失效
+  // The token comes from the part after # in the scanned URL (never sent to the server), or is obtained by entering the pairing code. It's stored only in this device's localStorage (survives refresh and add-to-home-screen),
+  // and doesn't stay in the address bar: it's erased as soon as it's read, so copying the URL or taking a screenshot can't carry it away. Invalid once revoked
   var token = new URLSearchParams(location.hash.slice(1)).get("t") || localStorage.getItem("vg-token") || "";
   if (location.hash || location.search) history.replaceState(null, "", "/");
   function setToken(tok) {
@@ -142,7 +142,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     if (tok) localStorage.setItem("vg-token", tok); else localStorage.removeItem("vg-token");
   }
 
-  // 没有 token 或 token 已作废:显示验证码输入框
+  // No token, or the token has been revoked: show the pairing-code input
   function askCode(msg) {
     setToken("");
     clearTimeout(timer);
@@ -333,7 +333,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
       .catch(function () {})
       .then(function () { $("send").disabled = false; });
   });
-  // 桌面键盘:回车发送,Shift+回车换行。手机上输入法的回车照常换行,用「发送」按钮
+  // Desktop keyboard: Return sends, Shift+Return inserts a newline. On phones the IME's Return still inserts a newline; use the "发送" (Send) button
   ta.addEventListener("keydown", function (ev) {
     if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && matchMedia("(pointer:fine)").matches) {
       ev.preventDefault();

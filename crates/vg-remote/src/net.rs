@@ -1,8 +1,8 @@
-//! 本机的局域网地址:二维码里放哪个 IP。
+//! This machine's LAN addresses: which IP goes in the QR code.
 
 use std::net::Ipv4Addr;
 
-/// 可以给手机连的 IPv4 地址,最像家里 Wi-Fi 的排在最前。带网卡名(`en0`)
+/// IPv4 addresses a phone can connect to, the most home-Wi-Fi-like first. Includes the interface name (`en0`)
 pub fn lan_addresses() -> Vec<(String, Ipv4Addr)> {
     let mut list: Vec<(String, Ipv4Addr)> = interfaces().into_iter().filter(|(_, ip)| usable(*ip)).collect();
     list.sort_by_key(|(name, ip)| rank(name, *ip));
@@ -10,14 +10,14 @@ pub fn lan_addresses() -> Vec<(String, Ipv4Addr)> {
     list
 }
 
-/// 回环、链路本地、198.18/15(TUN 代理常用的假 IP 段)给手机没用
+/// Loopback, link-local, and 198.18/15 (fake-IP range common with TUN proxies) are useless to a phone
 fn usable(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     !(ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() || (o[0] == 198 && (o[1] & 0xfe) == 18))
 }
 
-/// 越小越靠前:有线 / Wi-Fi 网卡上的私有地址最优先,其次其他私有地址(如虚拟机网桥),
-/// 再其次 100.64/10(Tailscale 这类),最后其他
+/// Smaller sorts first: private addresses on wired / Wi-Fi interfaces first, then other private addresses (e.g. VM bridges),
+/// then 100.64/10 (Tailscale and the like), then everything else
 fn rank(name: &str, ip: Ipv4Addr) -> (u8, u8) {
     let physical = ["en", "eth", "wl"].iter().any(|p| name.starts_with(p));
     let o = ip.octets();
@@ -34,7 +34,7 @@ fn rank(name: &str, ip: Ipv4Addr) -> (u8, u8) {
 #[cfg(unix)]
 fn interfaces() -> Vec<(String, Ipv4Addr)> {
     let mut out = Vec::new();
-    // SAFETY:getifaddrs 返回的链表在 freeifaddrs 之前一直有效;只读不改
+    // SAFETY: the list returned by getifaddrs stays valid until freeifaddrs; read-only
     unsafe {
         let mut head: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut head) != 0 {
@@ -58,7 +58,7 @@ fn interfaces() -> Vec<(String, Ipv4Addr)> {
     out
 }
 
-/// 没有 getifaddrs 的平台:向外"连"一个 UDP 地址(不发包),看系统选了哪块网卡
+/// Platforms without getifaddrs: "connect" a UDP socket outward (no packets sent) and see which interface the system picked
 #[cfg(not(unix))]
 fn interfaces() -> Vec<(String, Ipv4Addr)> {
     let sock = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.168.1.1:9").map(|_| s));

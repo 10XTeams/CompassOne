@@ -1,6 +1,6 @@
-//! 后台监视线程:每 0.5 秒推进所有窗格的状态灯、写会话记录、读 claude 用量,该响就响提示音;
-//! 窗口在后台时还发一条系统通知(macOS 走 `osascript display notification`,不需要额外依赖和权限弹窗)。
-//! 放在 UI 线程之外,是因为最需要提示音的时候恰恰是窗口在后台、egui 不重绘的时候。
+//! Background monitor thread: every 0.5 s steps all panes' status lights, writes session records, reads claude usage, and plays the chime when due;
+//! with the window in the background it also posts a system notification (macOS via `osascript display notification`, no extra dependency or permission prompt).
+//! It lives outside the UI thread because the chime matters most exactly when the window is in the background and egui isn't repainting.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -8,16 +8,16 @@ use std::time::{Duration, Instant};
 
 use crate::terminal::session::PaneShared;
 
-/// 一个长任务可能 done→busy→done 来回闪(两段输出之间停顿),多个窗格也可能同一 tick 做完。
-/// 限制为每 5 秒最多响一次,听起来是一条通知而不是一阵嘎啦声
+/// A long task may flicker done->busy->done (pauses between bursts of output), and several panes may finish in the same tick.
+/// Limited to at most one chime every 5 seconds, so it sounds like one notification rather than a clatter
 const CHIME_MIN_INTERVAL: Duration = Duration::from_secs(5);
 
 pub struct Monitor {
     panes: Arc<Mutex<Vec<Weak<PaneShared>>>>,
     pub chime_enabled: Arc<AtomicBool>,
-    /// 窗口在后台时是否发系统通知(设置「后台通知」)
+    /// Whether to post system notifications when the window is in the background (the "后台通知" / Background notifications setting)
     pub notify_enabled: Arc<AtomicBool>,
-    /// UI 线程每帧写入:窗口当前是否在前台。失焦事件会触发一次重绘,所以窗口到后台后这个值是对的
+    /// Written by the UI thread every frame: whether the window is currently in front. A focus-loss event triggers a repaint, so the value is correct once the window goes to the background
     pub window_focused: Arc<AtomicBool>,
 }
 
@@ -58,7 +58,7 @@ impl Monitor {
                         last_chime = Some(Instant::now());
                         vg_voice::chime::play();
                     }
-                    // 你在别的窗口里:系统通知说清楚是哪个窗格、什么状态。几个同时变就合成一条
+                    // You're in another window: the system notification says which pane and what state. Several changing at once are merged into one
                     if !attention.is_empty() && notify.load(Ordering::Relaxed) && !focused.load(Ordering::Relaxed) {
                         notify_attention(&attention);
                     }
@@ -76,7 +76,7 @@ impl Monitor {
     }
 }
 
-/// 发一条系统通知:「<目录>:已完成 / 等你输入」。多个窗格同一 tick 变灯就合成一条
+/// Post a system notification: "<dir>: done / waiting for input". Several panes changing in the same tick are merged into one
 fn notify_attention(items: &[(vg_core::SessionStatus, String)]) {
     let body = items.iter().map(|(s, name)| vg_core::tr!("{name}:{}", "{name}: {}", s.label())).collect::<Vec<_>>().join("\n");
     let waiting = items.iter().any(|(s, _)| *s == vg_core::SessionStatus::Waiting);
@@ -88,7 +88,7 @@ fn notify_attention(items: &[(vg_core::SessionStatus, String)]) {
     crate::notify::send(title, &body);
 }
 
-/// 清理已退出的 App 实例留下的状态文件(被强杀时来不及删)。文件名以创建它的进程号开头
+/// Clean up status files left by App instances that have exited (no chance to delete when force-killed). File names start with the creating process's pid
 pub fn clean_stale_state_files() {
     let Ok(entries) = std::fs::read_dir(vg_core::paths::run_dir()) else { return };
     for entry in entries.flatten() {
@@ -102,12 +102,12 @@ pub fn clean_stale_state_files() {
 
 #[cfg(unix)]
 fn process_alive(pid: u32) -> bool {
-    // 信号 0 只检查进程是否存在;EPERM 表示存在但属于别人
+    // Signal 0 only checks whether the process exists; EPERM means it exists but belongs to someone else
     let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
     alive || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 #[cfg(not(unix))]
 fn process_alive(_pid: u32) -> bool {
-    true // 保守:不确定就不删
+    true // conservative: don't delete when unsure
 }

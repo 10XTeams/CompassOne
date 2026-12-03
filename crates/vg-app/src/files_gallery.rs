@@ -1,7 +1,7 @@
-//! 文件预览的「预览」视图:上面大图看选中的那一项,下面一排缩略图(像访达的画廊视图)。
+//! The "预览" (Preview) view of file preview: a large view of the selected item on top, a row of thumbnails below (like Finder's gallery view).
 //!
-//! 能看内容的:图片 jpg / jpeg / png / gif(gif 取第一帧),文本 txt / md;其余文件和文件夹显示系统图标。
-//! 解码图片、读文本都在后台线程做,界面先画占位,好了再重绘;滚出视野还没开始的活直接丢掉。
+//! Content can be shown for: images jpg / jpeg / png / gif (first frame for gif), text txt / md; other files and folders show the system icon.
+//! Image decoding and text reading happen on a background thread; the UI draws a placeholder first and repaints when ready. Work scrolled out of view that hasn't started is dropped.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -18,18 +18,18 @@ use super::{entry_interactions, fmt_size, row_fill, FileAction, FileBrowser, Ico
 use crate::style::{self, alpha, Palette};
 use crate::workspace::PaneId;
 
-/// 底下缩略图条的高、每一格的宽,格里缩略图的框
+/// Height of the thumbnail strip at the bottom, width of each cell, and the frame of the thumbnail inside a cell
 const STRIP_H: f32 = 108.0;
 const CELL_W: f32 = 92.0;
 const THUMB: Vec2 = vec2(68.0, 80.0);
-/// 缩略图解码成多大的位图(够 2 倍屏用)
+/// Bitmap size thumbnails are decoded to (enough for 2x screens)
 const THUMB_PX: u32 = 168;
-/// 大图最长边解码到多少像素
+/// Pixels the large image's longest side is decoded to
 const FULL_PX: u32 = 2048;
-/// 文本:缩略图读多少字节,大图读多少字节
+/// Text: how many bytes to read for a thumbnail, and for the large view
 const THUMB_TEXT: u64 = 2 * 1024;
 const FULL_TEXT: u64 = 256 * 1024;
-/// 缓存上限:缩略图、大图各留多少份(大图一份最多 16MB)
+/// Cache limits: how many thumbnails and large images to keep (each large image is at most 16MB)
 const MAX_THUMBS: usize = 400;
 const MAX_FULL: usize = 4;
 const WORKERS: usize = 2;
@@ -40,7 +40,7 @@ pub(crate) enum Kind {
     Text,
 }
 
-/// 按扩展名(小写)看能不能预览内容
+/// Whether the content can be previewed, by (lowercase) extension
 pub(crate) fn kind_of(ext: &str) -> Option<Kind> {
     match ext {
         "jpg" | "jpeg" | "png" | "gif" => Some(Kind::Image),
@@ -58,14 +58,14 @@ enum Size {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Key {
     path: PathBuf,
-    /// 文件改过就当成另一份
+    /// A modified file counts as a different entry
     modified: Option<SystemTime>,
     kind: Kind,
     size: Size,
 }
 
 enum Loaded {
-    /// 位图,以及图片本来的尺寸(点)
+    /// The bitmap, and the image's original size (points)
     Image(egui::ColorImage, Vec2),
     Text(String),
     Failed,
@@ -83,16 +83,16 @@ struct Queue {
     ready: Condvar,
 }
 
-/// 预览内容的缓存与后台加载
+/// Cache and background loading for preview content
 pub(crate) struct Previews {
     slots: HashMap<Key, (Slot, u64)>,
     queue: Arc<Queue>,
     tx: Sender<(Key, Loaded)>,
     rx: Receiver<(Key, Loaded)>,
     started: bool,
-    /// 帧号:缓存满了先丢最久没用的
+    /// Frame number: when the cache is full, drop the least recently used first
     frame: u64,
-    /// 这一帧要过的
+    /// Needed this frame
     wanted: HashSet<Key>,
 }
 
@@ -135,7 +135,7 @@ impl Previews {
         }
     }
 
-    /// 取一份预览;还没有就排进队列(`urgent` 插到最前)
+    /// Get a preview; if not available yet, queue it (`urgent` goes to the front)
     fn get(&mut self, path: &Path, modified: Option<SystemTime>, kind: Kind, size: Size, urgent: bool) -> &Slot {
         let key = Key { path: path.to_path_buf(), modified, kind, size };
         self.wanted.insert(key.clone());
@@ -151,7 +151,7 @@ impl Previews {
         &entry.0
     }
 
-    /// 帧末:丢掉这一帧没人要、还没开始的活;缓存超了丢最久没用的
+    /// End of frame: drop work nobody asked for this frame that hasn't started; when over the cache limit, drop the least recently used
     fn end(&mut self) {
         let dropped: Vec<Key> = {
             let mut jobs = self.queue.jobs.lock().unwrap();
@@ -215,7 +215,7 @@ fn load(key: &Key) -> Loaded {
     }
 }
 
-/// 读文件开头最多 `limit` 字节当文本;截断处的半个字符丢掉。看着像二进制(有 NUL)就不当文本
+/// Read at most `limit` bytes from the start of the file as text; a half character at the cut is dropped. If it looks binary (contains NUL), it isn't treated as text
 pub(crate) fn read_text(path: &Path, limit: u64) -> Option<String> {
     use std::io::Read;
     let mut buf = vec![];
@@ -233,7 +233,7 @@ pub(crate) fn read_text(path: &Path, limit: u64) -> Option<String> {
     Some(s.replace("\r\n", "\n").replace('\t', "    "))
 }
 
-/// 把 `native` 等比缩进 `bounds`;`upscale` 为 false 时不放大
+/// Scale `native` proportionally to fit `bounds`; no upscaling when `upscale` is false
 pub(crate) fn fit(native: Vec2, bounds: Rect, upscale: bool) -> Rect {
     if native.x <= 0.0 || native.y <= 0.0 {
         return Rect::from_center_size(bounds.center(), Vec2::ZERO);
@@ -257,7 +257,7 @@ pub(super) fn gallery_view(
 ) {
     previews.begin(ui.ctx());
     let full = ui.max_rect();
-    // 没选中(或选中的不在这个文件夹里)就选第一个能看内容的文件,没有就选第一项
+    // If nothing is selected (or the selection isn't in this folder), select the first file whose content can be shown, otherwise the first item
     if !b.picked.as_ref().is_some_and(|picked| b.entries.iter().any(|e| &e.path == picked)) {
         let first = b.entries.iter().find(|e| !e.is_dir && kind_of(&e.ext).is_some()).or(b.entries.first());
         b.picked = first.map(|e| e.path.clone());
@@ -278,7 +278,7 @@ pub(super) fn gallery_view(
     let mut strip_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner).id_salt(("files-gallery-strip", pane)));
     strip_ui.set_clip_rect(inner);
     egui::ScrollArea::horizontal().id_salt(("files-gallery-scroll", pane, b.selected.clone())).auto_shrink([false, false]).show(&mut strip_ui, |ui| {
-        // 底下留出横向滚动条的位置
+        // Leave room at the bottom for the horizontal scrollbar
         let h = inner.height() - 8.0;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -307,7 +307,7 @@ pub(super) fn gallery_view(
     previews.end();
 }
 
-/// 记住上次把哪一项滚进了视野:只在选中项变了时滚一次,不跟用户的滚动较劲
+/// Remember which item was last scrolled into view: only scroll once when the selection changes, don't fight the user's scrolling
 fn last_scrolled(ui: &Ui, pane: PaneId) -> Option<PathBuf> {
     ui.data(|d| d.get_temp::<Option<PathBuf>>(egui::Id::new(("files-gallery-scrolled", pane)))).flatten()
 }
@@ -316,7 +316,7 @@ fn set_last_scrolled(ui: &Ui, pane: PaneId, path: Option<PathBuf>) {
     ui.data_mut(|d| d.insert_temp(egui::Id::new(("files-gallery-scrolled", pane)), path));
 }
 
-/// 一格缩略图:图片缩进框里,文本画成一页小纸,其余画系统图标
+/// One thumbnail cell: images fit into the frame, text drawn as a small page, everything else as the system icon
 fn thumb(ui: &Ui, bounds: Rect, e: &super::Entry, icon_cache: &mut IconCache, previews: &mut Previews, p: &Palette) {
     let kind = if e.is_dir { None } else { kind_of(&e.ext) };
     match kind.map(|k| (k, previews.get(&e.path, e.modified, k, Size::Thumb, false))) {
@@ -335,7 +335,7 @@ fn thumb(ui: &Ui, bounds: Rect, e: &super::Entry, icon_cache: &mut IconCache, pr
     }
 }
 
-/// 一页白纸上的小字(缩略图用)
+/// Small text on a white page (for thumbnails)
 fn paint_page(ui: &Ui, page: Rect, text: &str, font: f32, pad: f32) {
     ui.painter().rect_filled(page, 2.0, Color32::from_gray(250));
     let mut job = LayoutJob::single_section(text.to_string(), TextFormat { font_id: FontId::monospace(font), color: Color32::from_gray(60), ..Default::default() });
@@ -344,7 +344,7 @@ fn paint_page(ui: &Ui, page: Rect, text: &str, font: f32, pad: f32) {
     ui.painter().with_clip_rect(page.shrink(pad).intersect(ui.clip_rect())).galley(page.min + vec2(pad, pad), galley, Color32::from_gray(60));
 }
 
-/// 上面的大图:图片等比缩放(不放大)、文本可滚动阅读、其余显示大图标和类型 / 大小
+/// The large view on top: images scaled proportionally (no upscaling), text scrollable for reading, everything else shows a large icon and type / size
 fn stage_view(ui: &mut Ui, stage: Rect, e: &super::Entry, icon_cache: &mut IconCache, previews: &mut Previews, p: &Palette, pane: PaneId) {
     const CAPTION_H: f32 = 22.0;
     let content = Rect::from_min_max(stage.min, pos2(stage.max.x, stage.max.y - CAPTION_H));
@@ -411,7 +411,7 @@ mod tests {
         let f = tmp.path().join("a.md");
         std::fs::write(&f, "中文内容\r\n第二行").unwrap();
         assert_eq!(read_text(&f, 1024).as_deref(), Some("中文内容\n第二行"));
-        // 7 字节切在「内」的中间
+        // 7 bytes cuts through the middle of "内"
         assert_eq!(read_text(&f, 7).as_deref(), Some("中文…"));
         std::fs::write(&f, b"\x89PNG\0\0").unwrap();
         assert_eq!(read_text(&f, 1024), None);

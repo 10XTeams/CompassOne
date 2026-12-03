@@ -1,8 +1,8 @@
-//! 通过 PTY 主端和进程表了解窗格里在跑什么(类 Unix;Windows 上全部返回 None,功能相应降级)。
+//! Find out what's running in a pane via the PTY master and the process table (Unix-like; on Windows everything returns None and features degrade accordingly).
 
 use std::path::PathBuf;
 
-/// PTY 主端的一个副本,用来问 tty 的状态(与 alacritty IO 线程持有的是同一个 pty)
+/// A copy of the PTY master, used to query the tty's state (same pty as the one held by the alacritty IO thread)
 pub struct PtyProbe {
     #[cfg(unix)]
     fd: std::fs::File,
@@ -14,9 +14,9 @@ impl PtyProbe {
         file.try_clone().ok().map(|fd| PtyProbe { fd })
     }
 
-    /// tty 处于 raw 模式(ICANON 关)= 前台程序自己读按键,即交互式全屏程序(claude、vim、less)。
-    /// 普通命令如 `sleep 4` 跑的时候 ICANON 是开的(zsh exec 前恢复了规范模式)。
-    /// 注意在提示符处 zle 也是 raw,所以只应在"有命令在跑"时问。
+    /// The tty is in raw mode (ICANON off) = the foreground program reads keys itself, i.e. an interactive full-screen program (claude, vim, less).
+    /// Ordinary commands like `sleep 4` run with ICANON on (zsh restores canonical mode before exec).
+    /// Note that zle is also raw at the prompt, so only ask this while "a command is running".
     pub fn is_raw_mode(&self) -> Option<bool> {
         #[cfg(unix)]
         {
@@ -31,7 +31,7 @@ impl PtyProbe {
         None
     }
 
-    /// PTY 前台进程组的 pid(当前拿着键盘的程序)
+    /// The pid of the PTY's foreground process group (the program currently holding the keyboard)
     pub fn foreground_pid(&self) -> Option<u32> {
         #[cfg(unix)]
         {
@@ -43,9 +43,9 @@ impl PtyProbe {
         None
     }
 
-    /// 前台是 Claude Code 时返回它的工作目录,否则 None。
-    /// 用可执行文件**路径**判断而不是进程名:原生安装器 exec 的是 `~/.local/share/claude/versions/<版本号>`,
-    /// 进程名只是个版本号,路径里才有 "claude"。npm 安装 exec 的是 node,认不出来。
+    /// Returns its working directory when the foreground is Claude Code, otherwise None.
+    /// Decides by the executable **path** rather than the process name: the native installer execs `~/.local/share/claude/versions/<version>`,
+    /// so the process name is just a version number and only the path contains "claude". An npm install execs node, which can't be recognized.
     pub fn claude_working_directory(&self) -> Option<PathBuf> {
         let pid = self.foreground_pid()?;
         let exe = executable_path(pid)?;

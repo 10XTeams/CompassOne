@@ -1,7 +1,7 @@
-//! CompassOne 语音层:录音 + 可配置的识别引擎。
+//! CompassOne voice layer: recording + configurable recognition engines.
 //!
-//! 引擎由配置 `voice-engine` 选择(见 vg-core::config::VoiceEngineKind),`auto` 时按
-//! 外部命令(配了 voice-command)→ HTTP(有 API Key 或指向本机服务)的顺序挑第一个可用的。
+//! The engine is chosen by the `voice-engine` config (see vg-core::config::VoiceEngineKind); with `auto`, the first available one is picked in the order
+//! external command (voice-command configured) -> HTTP (has an API key or points at a local service).
 
 pub mod chime;
 pub mod clip;
@@ -17,11 +17,11 @@ pub use clip::AudioClip;
 pub use engine::{echoes_prompt, is_hallucination, CommandEngine, HttpEngine, SpeechEngine, TranscribeOptions};
 pub use recorder::{input_devices, LiveAudio, Recorder};
 
-/// 这个构建里编进了内置 whisper(`--features whisper`)。没编进来时下载模型没有意义
+/// This build has built-in whisper compiled in (`--features whisper`). Without it, downloading a model is pointless
 pub const HAS_WHISPER: bool = cfg!(feature = "whisper");
 
-/// 用户能靠「下载一个模型」解决的情况:编进了 whisper、引擎是自动或 whisper,但没有可用的模型,
-/// 而且自动模式下也没有别的引擎可用
+/// The case the user can fix by "downloading a model": whisper is compiled in and the engine is auto or whisper, but no usable model exists,
+/// and in auto mode no other engine is available either
 pub fn needs_model(cfg: &VoiceConfig) -> bool {
     HAS_WHISPER
         && matches!(cfg.engine, VoiceEngineKind::Auto | VoiceEngineKind::Whisper)
@@ -29,10 +29,10 @@ pub fn needs_model(cfg: &VoiceConfig) -> bool {
         && build_engine(cfg).is_err()
 }
 
-/// 录音短于这个时长直接丢弃(误触空格)
+/// Recordings shorter than this are discarded (accidental space press)
 pub const MIN_SPEECH_SECS: f32 = 0.3;
 
-/// 按配置构造识别引擎。返回的错误是给用户看的配置提示。
+/// Build the recognition engine from config. Returned errors are configuration hints meant for the user.
 pub fn build_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
     match cfg.engine {
         VoiceEngineKind::Off => bail!(tr!("语音已关闭(voice-engine = off)", "Voice is off (voice-engine = off)")),
@@ -40,7 +40,7 @@ pub fn build_engine(cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> 
         VoiceEngineKind::Http => Ok(Box::new(http_engine(cfg))),
         VoiceEngineKind::Whisper => whisper_engine(cfg),
         VoiceEngineKind::Auto => {
-            // 编进来了且有模型:本地离线、零配置,优先
+            // Compiled in and has a model: local, offline, zero config, so it takes priority
             if cfg!(feature = "whisper") && cfg.resolved_model().is_some() {
                 return whisper_engine(cfg);
             }
@@ -84,7 +84,7 @@ fn whisper_engine(_cfg: &VoiceConfig) -> anyhow::Result<Box<dyn SpeechEngine>> {
     ))
 }
 
-/// 选了内置 whisper 时,启动就在后台载入模型
+/// When built-in whisper is selected, load the model in the background at startup
 pub fn preload(cfg: &VoiceConfig) {
     #[cfg(feature = "whisper")]
     if matches!(cfg.engine, VoiceEngineKind::Whisper | VoiceEngineKind::Auto) {
@@ -96,7 +96,7 @@ pub fn preload(cfg: &VoiceConfig) {
     let _ = cfg;
 }
 
-/// 退出前释放内置 whisper 的模型(没编进来时什么都不做)
+/// Release the built-in whisper model before exit (does nothing when not compiled in)
 pub fn shutdown() {
     #[cfg(feature = "whisper")]
     whisper::unload();
@@ -120,8 +120,8 @@ fn http_engine(cfg: &VoiceConfig) -> HttpEngine {
     }
 }
 
-/// 一次完整识别:转 16 kHz → 裁静音 → 交给引擎。静音 / 只有噪音 / 过短 / 识别出的是幻听套话,
-/// 都返回 Ok(None)。
+/// One full recognition pass: convert to 16 kHz -> trim silence -> hand to the engine. Silence / noise only / too short / a hallucinated stock phrase
+/// all return Ok(None).
 pub fn transcribe(
     engine: &dyn SpeechEngine,
     clip: &AudioClip,

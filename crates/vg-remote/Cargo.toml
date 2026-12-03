@@ -12,12 +12,12 @@ serde_json.workspace = true
 log.workspace = true
 qrcode = { version = "0.15", default-features = false }
 getrandom = "0.3"
-# HTTPS:自签证书 + TLS。ring / rustls 已经通过 reqwest 在依赖树里,不新增 crate
+# HTTPS: self-signed certificate + TLS. ring / rustls are already in the dependency tree via reqwest, so no new crates
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [features]
-# 给集成测试用的 HTTPS 客户端(不校验证书),只在 dev-dependencies 里打开
+# HTTPS client for integration tests (doesn't verify certificates), only enabled in dev-dependencies
 test-client = []
 
 [dev-dependencies]

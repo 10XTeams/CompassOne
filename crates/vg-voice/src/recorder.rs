@@ -1,7 +1,7 @@
-//! 麦克风采集(cpal,跨 macOS / Windows / Linux)。
+//! Microphone capture (cpal, across macOS / Windows / Linux).
 //!
-//! cpal 的 `Stream` 在 macOS 上不是 `Send`,所以流放在专用线程里创建和持有,主线程只通过
-//! 通道发"停止"并拿回录音。录音期间实时更新电平,供界面画音量条。
+//! cpal's `Stream` isn't `Send` on macOS, so the stream is created and held on a dedicated thread; the main thread only
+//! sends "stop" over a channel and gets the recording back. The level is updated live during recording for the UI's volume meter.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
@@ -19,13 +19,13 @@ pub struct Recorder {
     stop_tx: mpsc::Sender<()>,
     handle: Option<JoinHandle<anyhow::Result<AudioClip>>>,
     level: Arc<AtomicU32>,
-    /// 录到现在的全部采样(设备原生采样率),实时字幕边录边读
+    /// All samples recorded so far (at the device's native sample rate); live captions read it while recording
     samples: Arc<Mutex<Vec<f32>>>,
     sample_rate: u32,
 }
 
 impl Recorder {
-    /// 开始录音。`device_name` 为空用系统默认输入设备。
+    /// Start recording. Empty `device_name` uses the system default input device.
     pub fn start(device_name: &str) -> anyhow::Result<Recorder> {
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<u32>>();
@@ -51,7 +51,7 @@ impl Recorder {
                         return Err(anyhow!(msg));
                     }
                 };
-                // 阻塞到收到停止信号(或 Recorder 被丢弃导致通道断开)
+                // Block until the stop signal arrives (or the channel disconnects because the Recorder was dropped)
                 let _ = stop_rx.recv();
                 drop(stream);
                 let samples = std::mem::take(&mut *samples.lock().unwrap());
@@ -64,23 +64,23 @@ impl Recorder {
         Ok(Recorder { stop_tx, handle: Some(handle), level, samples, sample_rate })
     }
 
-    /// 当前输入电平(RMS,0..1 左右),界面用
+    /// Current input level (RMS, roughly 0..1), for the UI
     pub fn level(&self) -> f32 {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
-    /// 录音还在进行时,拷一份到目前为止的采样。实时字幕用它反复识别"说到哪了"。
+    /// While recording is still in progress, copy the samples so far. Live captions use this to repeatedly transcribe "how far we've got".
     pub fn snapshot(&self) -> AudioClip {
         let samples = self.samples.lock().unwrap().clone();
         AudioClip { samples, sample_rate: self.sample_rate }
     }
 
-    /// 可以在录音期间低成本地共享给其它线程的采样句柄(与 [`Recorder::snapshot`] 读到的是同一份)
+    /// A sample handle that can be cheaply shared with other threads during recording (reads the same data as [`Recorder::snapshot`])
     pub fn live(&self) -> LiveAudio {
         LiveAudio { samples: self.samples.clone(), sample_rate: self.sample_rate }
     }
 
-    /// 停止并取回整段录音
+    /// Stop and retrieve the whole recording
     pub fn stop(mut self) -> anyhow::Result<AudioClip> {
         let _ = self.stop_tx.send(());
         self.handle
@@ -97,7 +97,7 @@ impl Drop for Recorder {
     }
 }
 
-/// 录音进行中可跨线程读取的采样视图(实时字幕线程用,不持有 cpal 流)
+/// A view of the samples readable across threads while recording (used by the live caption thread; doesn't hold the cpal stream)
 #[derive(Clone)]
 pub struct LiveAudio {
     samples: Arc<Mutex<Vec<f32>>>,
@@ -105,7 +105,7 @@ pub struct LiveAudio {
 }
 
 impl LiveAudio {
-    /// 目前录到的采样数
+    /// Number of samples recorded so far
     pub fn len(&self) -> usize {
         self.samples.lock().unwrap().len()
     }
@@ -118,7 +118,7 @@ impl LiveAudio {
         self.sample_rate
     }
 
-    /// 最近 `max_secs` 秒的录音(不足则全部)
+    /// The last `max_secs` seconds of recording (all of it if shorter)
     pub fn tail(&self, max_secs: f32) -> AudioClip {
         let guard = self.samples.lock().unwrap();
         let keep = ((max_secs.max(0.0)) * self.sample_rate as f32) as usize;
@@ -127,7 +127,7 @@ impl LiveAudio {
     }
 }
 
-/// 列出输入设备名(设置页下拉框用)
+/// List input device names (for the settings page dropdown)
 pub fn input_devices() -> Vec<String> {
     cpal::default_host()
         .input_devices()
@@ -161,7 +161,7 @@ fn build_stream(
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
 
-    // 多声道取平均下混成单声道,顺带更新电平
+    // Downmix multiple channels to mono by averaging, updating the level along the way
     let push = move |mono: &[f32]| {
         level.store(rms(mono).to_bits(), Ordering::Relaxed);
         samples.lock().unwrap().extend_from_slice(mono);

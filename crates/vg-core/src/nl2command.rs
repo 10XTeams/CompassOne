@@ -1,10 +1,10 @@
-//! 自然语言 → shell 命令。两条路径:
-//!   - Claude API(云端,claude.rs):配了 API Key 时优先,能力最强
-//!   - 本地 Ollama(ollama.rs):没有 Key 时的兜底,跨平台、离线
+//! Natural language -> shell command. Two paths:
+//!   - Claude API (cloud, claude.rs): preferred when an API key is configured; most capable
+//!   - Local Ollama (ollama.rs): fallback without a key; cross-platform, offline
 //!
-//! 结果只送到终端光标处(去掉换行),**永不自动执行**——回车仍由用户自己按。
+//! The result only goes to the terminal cursor (newlines stripped) and is **never executed automatically** - the user still presses Return.
 //!
-//! 由配置文件的 `llm-provider` 控制:auto(默认,有 Key 用 Claude,否则本地)| claude | ollama
+//! Controlled by `llm-provider` in the config file: auto (default; Claude if there's a key, otherwise local) | claude | ollama
 
 use serde::Deserialize;
 
@@ -14,9 +14,9 @@ use crate::{claude, ollama};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Translation {
-    /// 生成的 shell 命令
+    /// The generated shell command
     pub command: String,
-    /// 给用户看的一句话说明,显示在状态栏,降低误执行风险
+    /// A one-line explanation for the user, shown in the status bar, to reduce the risk of running something by mistake
     pub explanation: String,
 }
 
@@ -27,23 +27,23 @@ pub enum NlError {
 }
 
 impl NlError {
-    /// 模型给了回复但抽不出命令
+    /// The model replied but no command could be extracted
     pub fn cannot_generate() -> NlError {
         NlError::Message(crate::i18n::t("没能生成命令,换个说法试试", "Couldn't generate a command; try rephrasing it").into())
     }
 }
 
-/// 喂给模型的终端现场:工作目录、屏幕上最后几十行、上一条命令及其退出码。
-/// 都是可选的——拿不到就不写,模型照样能工作,只是「上面那个」「刚才的报错」没了所指。
+/// Terminal context fed to the model: working directory, the last few dozen lines on screen, the previous command and its exit code.
+/// All optional - if unavailable it's left out and the model still works, just without a referent for "that one above" or "the error just now".
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TerminalContext {
     pub current_directory: Option<String>,
-    /// 屏幕可见区域最后几行(已去掉行尾空白与末尾空行)
+    /// Last few lines of the visible screen area (trailing whitespace and trailing blank lines removed)
     pub screen_tail: Option<String>,
     pub last_command: Option<LastCommand>,
 }
 
-/// 屏幕内容最多带这么多字符(从末尾往前数),免得把小模型的上下文塞爆
+/// At most this many characters of screen content (counted from the end), so as not to overflow a small model's context
 const SCREEN_TAIL_MAX_CHARS: usize = 3000;
 
 impl TerminalContext {
@@ -52,7 +52,7 @@ impl TerminalContext {
     }
 }
 
-/// `context`:终端现场,喂给模型提高命令准确度
+/// `context`: terminal context, fed to the model to improve command accuracy
 pub fn translate(
     natural_language: &str,
     context: &TerminalContext,
@@ -81,8 +81,8 @@ pub fn translate(
     }
 }
 
-/// API Key 来源:配置文件 llm-api-key 优先,其次环境变量 ANTHROPIC_API_KEY
-/// (从 Finder/开始菜单启动的 App 看不到 shell 环境变量,所以配置文件是主路径)
+/// API key source: config file llm-api-key first, then env var ANTHROPIC_API_KEY
+/// (apps launched from Finder/the Start menu can't see shell env vars, so the config file is the main path)
 pub fn resolve_api_key(config: &Config) -> Option<String> {
     if !config.llm_api_key.is_empty() {
         return Some(config.llm_api_key.clone());
@@ -90,7 +90,7 @@ pub fn resolve_api_key(config: &Config) -> Option<String> {
     std::env::var("ANTHROPIC_API_KEY").ok().filter(|k| !k.is_empty())
 }
 
-/// 用户的 shell 名(zsh/bash/fish/pwsh…),写进提示词让模型生成对应语法
+/// The user's shell name (zsh/bash/fish/pwsh...), written into the prompt so the model generates matching syntax
 pub fn shell_name() -> String {
     if cfg!(windows) {
         return "PowerShell".into();
@@ -110,7 +110,7 @@ fn os_name() -> &'static str {
     }
 }
 
-/// 两条路径共用的系统提示词(Claude 用结构化输出由 API 保证格式;本地模型靠 format 约束 + parse_loose 容错)
+/// System prompt shared by both paths (for Claude the API guarantees the format via structured output; local models rely on the format constraint + parse_loose tolerance)
 pub fn instructions(context: &TerminalContext, shell: &str) -> String {
     let mut s = format!(
         "You are a command assistant for the {os} terminal ({shell}). Turn the user's natural-language intent into [one] directly executable shell command.\n\
@@ -143,7 +143,7 @@ pub fn instructions(context: &TerminalContext, shell: &str) -> String {
     s
 }
 
-/// 字符串末尾最多 `max` 个字符(按字符而不是字节切,不会切坏中文)
+/// At most the last `max` characters of a string (cut by chars, not bytes, so Chinese isn't broken)
 fn tail_chars(s: &str, max: usize) -> &str {
     let count = s.chars().count();
     if count <= max {
@@ -154,7 +154,7 @@ fn tail_chars(s: &str, max: usize) -> &str {
     &s[idx..]
 }
 
-/// 从模型输出里抠出 JSON 解析;找不到就把整段当命令(容错)。
+/// Extract JSON from the model output and parse it; if none is found, treat the whole thing as the command (tolerant).
 pub fn parse_loose(raw: &str) -> Translation {
     #[derive(Deserialize)]
     struct Raw {
@@ -178,7 +178,7 @@ pub fn parse_loose(raw: &str) -> Translation {
     }
 }
 
-/// 安全底线:识别结果/生成的命令上屏前去掉 CR/LF,防止一个换行就触发执行
+/// Safety floor: strip CR/LF from recognition results / generated commands before they are typed, so a single newline can't trigger execution
 pub fn strip_newlines(text: &str) -> String {
     text.chars()
         .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
@@ -224,7 +224,7 @@ mod tests {
         assert!(s.contains("Last command run: cargo build (exit code 101, FAILED)"));
         assert!(s.contains("<screen>\n$ cargo build\nerror[E0425]"));
         assert!(s.ends_with("</screen>"));
-        // 空屏幕不写
+        // Empty screen is not written
         let empty = TerminalContext { screen_tail: Some("  \n".into()), ..TerminalContext::default() };
         assert!(!instructions(&empty, "zsh").contains("<screen>"));
     }
@@ -248,7 +248,7 @@ mod tests {
             llm_provider: LlmProvider::Claude,
             ..Config::default()
         };
-        // 测试环境可能设置了 ANTHROPIC_API_KEY;只在未设置时断言
+        // The test environment may set ANTHROPIC_API_KEY; only assert when it's unset
         if std::env::var("ANTHROPIC_API_KEY").map_or(true, |k| k.is_empty()) {
             assert!(translate("list files", &TerminalContext::default(), &config).is_err());
         }

@@ -1,7 +1,7 @@
-//! 扫描:台账唯一的写入路径。找出变过的源文件,各自从游标接着读,追加台账,再更新游标。
+//! Scanning: the ledger's only write path. Find changed source files, continue reading each from its cursor, append to the ledger, then update the cursors.
 //!
-//! 补扫范围用游标定,不用时间范围定:会话可能跨过扫描时刻、系统时间可能被改、旧会话可能被恢复后继续写,
-//! 按时间切会重复或漏掉边界上的轮次。文件大小和修改时间都没变就跳过,不用读。
+//! The catch-up range is set by cursors, not by time ranges: sessions may span a scan, the system clock may be changed, old sessions may be resumed and written to again,
+//! and slicing by time would duplicate or miss turns at the boundary. Files whose size and mtime are both unchanged are skipped without reading.
 
 use std::path::Path;
 
@@ -14,11 +14,11 @@ pub struct ScanReport {
     pub files_total: usize,
     pub files_read: usize,
     pub rows_written: usize,
-    /// 记录里见到的最高 Claude Code 版本,比验证过的新时面板注明"未验证"
+    /// Highest Claude Code version seen in the records; when newer than the verified one, the panel marks it "unverified"
     pub newest_version: Option<String>,
 }
 
-/// 扫描 `claude_root` 下的会话记录,写进 `ledger_dir`。`progress(已处理, 总数)` 在每个文件之后回调
+/// Scan the session logs under `claude_root` and write into `ledger_dir`. `progress(done, total)` is called back after each file
 pub fn scan(claude_root: &Path, ledger_dir: &Path, mut progress: impl FnMut(usize, usize)) -> std::io::Result<ScanReport> {
     let mut cursors = Cursors::load(ledger_dir);
     let files = claude::list_files(claude_root);
@@ -46,7 +46,7 @@ pub fn scan(claude_root: &Path, ledger_dir: &Path, mut progress: impl FnMut(usiz
             }
             Err(e) => log::warn!("insights: {}: {e}", file.path.display()),
         }
-        // 首次全量扫描可能很久:每几十个文件落一次盘,中途退出也不用从头来
+        // The first full scan can take long: persist every few dozen files so quitting midway doesn't start over
         if since_save >= 40 || pending.len() >= 5_000 {
             ledger::append(ledger_dir, &pending)?;
             pending.clear();
@@ -56,7 +56,7 @@ pub fn scan(claude_root: &Path, ledger_dir: &Path, mut progress: impl FnMut(usiz
         progress(i + 1, files.len());
     }
     ledger::append(ledger_dir, &pending)?;
-    // 已经不存在的文件(被 Claude Code 清理掉了)的游标不再需要;台账里的行保留
+    // Cursors of files that no longer exist (cleaned up by Claude Code) aren't needed anymore; their rows in the ledger are kept
     let alive: std::collections::HashSet<String> = files.iter().map(|f| f.path.to_string_lossy().into_owned()).collect();
     cursors.files.retain(|k, _| alive.contains(k));
     cursors.last_scan_ms = Some(now_ms());
@@ -70,13 +70,13 @@ fn unchanged(file: &SourceFile, cursor: &claude::Cursor) -> bool {
     cursor.size == meta.len() && cursor.mtime_ms == mtime && cursor.size > 0
 }
 
-/// "2.1.330" 与 "2.1.99" 按数字比较
+/// "2.1.330" vs "2.1.99" compared numerically
 pub fn newer(a: &str, b: &str) -> bool {
     let parts = |s: &str| s.split('.').map(|x| x.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(a) > parts(b)
 }
 
-/// 距上次成功扫描是否已超过一个周期(墙上时钟;休眠期间监视线程不跑,不能数轮次)
+/// Whether more than one interval has passed since the last successful scan (wall clock; the watcher thread doesn't run during sleep, so we can't count ticks)
 pub fn due(ledger_dir: &Path, period_ms: i64) -> bool {
     Cursors::load(ledger_dir).last_scan_ms.is_none_or(|t| now_ms() - t >= period_ms || now_ms() < t)
 }
@@ -104,12 +104,12 @@ mod tests {
 
         let r = scan(src.path(), out.path(), |_, _| {}).unwrap();
         assert_eq!((r.files_total, r.files_read, r.rows_written), (1, 1, 1));
-        // 没变:跳过
+        // Unchanged: skip
         let r = scan(src.path(), out.path(), |_, _| {}).unwrap();
         assert_eq!(r.files_read, 0);
         assert!(!due(out.path(), 60_000));
 
-        // 同一轮又来一次请求,再开一轮
+        // Another request in the same turn: start a new turn
         writeln!(f, "{}", line("2026-11-22T10:00:02Z", "a", "m2")).unwrap();
         writeln!(f, "{}", line("2026-11-22T10:01:00Z", "p", "")).unwrap();
         writeln!(f, "{}", line("2026-11-22T10:01:01Z", "a", "m3")).unwrap();

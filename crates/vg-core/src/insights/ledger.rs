@@ -1,10 +1,10 @@
-//! 台账:`~/.config/compassone/usage/`,按月一个 `YYYY-MM.tsv`,每轮一行,只存数字。
-//! 旁边的 `cursors.json` 记每个源文件读到哪、上次成功扫描的时刻。
+//! Ledger: `~/.config/compassone/usage/`, one `YYYY-MM.tsv` per month, one row per turn, numbers only.
+//! The neighboring `cursors.json` records how far each source file has been read and when the last successful scan was.
 //!
-//! 只追加不改写:同一轮(去重键相同)可能被写多次(最后一轮没结束时每次扫描都会再写),
-//! 读取时保留最后一行。先追加台账、再更新游标,中途崩溃最多导致重读。
+//! Append-only, never rewritten: the same turn (same dedupe key) may be written several times (an unfinished last turn is rewritten on every scan);
+//! reading keeps the last row. The ledger is appended before the cursors are updated, so a crash midway at worst causes a re-read.
 //!
-//! 为什么要自己存:Claude Code 默认约 30 天后清理会话记录,只读原始文件看不了更久的历史。
+//! Why store it ourselves: Claude Code cleans up session records after about 30 days by default, so reading only the raw files can't show older history.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -24,7 +24,7 @@ pub fn usage_dir() -> PathBuf {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Cursors {
-    /// 上次成功扫描完成的时刻(Unix 毫秒,墙上时钟)
+    /// When the last successful scan finished (Unix ms, wall clock)
     pub last_scan_ms: Option<i64>,
     pub files: BTreeMap<String, Cursor>,
 }
@@ -37,7 +37,7 @@ impl Cursors {
             .unwrap_or_default()
     }
 
-    /// 先写临时文件再改名,不会留下写了一半的 JSON
+    /// Write a temp file first, then rename, so no half-written JSON is left behind
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join("cursors.json.tmp");
@@ -46,7 +46,7 @@ impl Cursors {
     }
 }
 
-/// 追加若干行,按月份分到各自的文件
+/// Append rows, split into per-month files
 pub fn append(dir: &Path, records: &[TurnRecord]) -> std::io::Result<()> {
     if records.is_empty() {
         return Ok(());
@@ -74,7 +74,7 @@ pub fn append(dir: &Path, records: &[TurnRecord]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 读出全部台账(去重后),按开始时间排序。`since_ms` 之前月份的文件整个跳过
+/// Read the whole ledger (deduped), sorted by start time. Files for months before `since_ms` are skipped entirely
 pub fn load(dir: &Path, since_ms: i64) -> Vec<TurnRecord> {
     let first_month = month_key(since_ms);
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -105,7 +105,7 @@ pub fn load(dir: &Path, since_ms: i64) -> Vec<TurnRecord> {
     out
 }
 
-/// 清除用量数据(设置里的按钮)
+/// Clear usage data (the button in Settings)
 pub fn clear(dir: &Path) -> std::io::Result<()> {
     if dir.exists() {
         std::fs::remove_dir_all(dir)?;
@@ -113,7 +113,7 @@ pub fn clear(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// 字段里不允许出现制表符和换行(项目路径理论上可能有),换成空格
+/// Tabs and newlines aren't allowed in fields (project paths could in theory contain them); replace with spaces
 fn clean(s: &str) -> String {
     s.replace(['\t', '\n', '\r'], " ")
 }
@@ -153,7 +153,7 @@ fn from_line(line: &str) -> Option<TurnRecord> {
     if line.starts_with('#') || line.is_empty() {
         return None;
     }
-    // 第一列留空(对齐表头的版本标记),从第二列开始是数据
+    // The first column is left empty (aligned with the header's version marker); data starts at the second column
     let f: Vec<&str> = line.split('\t').collect();
     if f.len() < 25 {
         return None;
@@ -228,14 +228,14 @@ mod tests {
         a.wait_ms = Some(42);
         a.project = "/w/has\ttab".into();
         append(d.path(), &[a.clone(), sample(t + 1, 1, 5)]).unwrap();
-        // 最后一轮又写了一次,数字变大
+        // The last turn was written again, with bigger numbers
         append(d.path(), &[sample(t + 1, 1, 99)]).unwrap();
         let all = load(d.path(), 0);
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].wait_ms, Some(42));
         assert_eq!(all[0].project, "/w/has tab");
         assert_eq!(all[1].output, 99);
-        // 时间筛选
+        // Time filter
         assert_eq!(load(d.path(), t + 1).len(), 1);
     }
 

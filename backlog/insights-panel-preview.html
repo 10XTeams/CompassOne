@@ -24,7 +24,7 @@
   }
   .theme-pick button.on { color: #fff; border-color: #5CC8FF; }
 
-  /* ===== 应用窗口(颜色全部来自 style.rs 的 Palette 推导)===== */
+  /* ===== App window (all colors derived from the Palette in style.rs) ===== */
   .app {
     position: relative; height: 820px; border-radius: 12px; overflow: hidden;
     background: var(--term); color: var(--text); border: 1px solid var(--border);
@@ -61,7 +61,7 @@
   .seg button:hover { color: var(--text); }
   .seg button.on { background: var(--seg-on); color: var(--text); box-shadow: 0 .5px 0 rgba(0,0,0,.25); }
 
-  /* ===== 浮窗 ===== */
+  /* ===== Popover ===== */
   .win {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -52%);
     width: 936px; max-width: calc(100% - 24px); padding: 18px;
@@ -256,7 +256,7 @@
 <div id="tip"></div>
 
 <script>
-// ---------- 主题:与 vg-core/src/theme.rs、vg-app/src/style.rs 的推导一致 ----------
+// ---------- Theme: matches the derivation in vg-core/src/theme.rs and vg-app/src/style.rs ----------
 const THEMES = {
   Dark: { fg: '#d4d4d4', bg: '#1e1e1e' },
   Light: { fg: '#1a1a1a', bg: '#ffffff' },
@@ -299,7 +299,7 @@ function applyTheme(name) {
 document.getElementById('themes').innerHTML = Object.keys(THEMES).map(n => `<button>${n}</button>`).join('');
 document.getElementById('themes').onclick = e => e.target.tagName === 'BUTTON' && applyTheme(e.target.textContent);
 
-// ---------- 示例数据:一张"天 × 项目 × 模型"的明细表,所有视图都从它按筛选条件聚合 ----------
+// ---------- Sample data: one "day x project x model" detail table; every view aggregates from it by the active filters ----------
 const fmt = k => k >= 1000 ? (k / 1000).toFixed(1) + 'M' : Math.round(k) + 'K';
 const fmtCost = v => '$' + (v >= 100 ? Math.round(v) : v.toFixed(2));
 const fmtDur = s => { s = Math.round(s);
@@ -308,18 +308,18 @@ const fmtDur = s => { s = Math.round(s);
   return Math.floor(s / 3600) + ' 小时 ' + String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ' 分'; };
 let seed = 11;
 const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
-// token 一律是原始数量(输入 + 缓存写 + 缓存读 + 输出直接相加);费用按单价表折算。
-// pin 是示例输入单价($ / 百万 token),不是真实报价;RATE 是输入 / 缓存写 / 缓存读 / 输出相对输入价的倍率。
+// Tokens are always raw counts (input + cache write + cache read + output, simply added); cost is converted using the price table.
+// pin is a sample input price ($ / million tokens), not a real quote; RATE is the multiplier of input / cache write / cache read / output relative to the input price.
 const RATE = [1, 1.25, .1, 5];
-const MODELS = {            // 厂家、示例输入单价、每轮用量基数、每轮耗时(秒)、图表颜色
+const MODELS = {            // vendor, sample input price, per-turn usage base, per-turn duration (seconds), chart color
   'fable-5-2':   { vendor: 'Anthropic', agent: 'claude', pin: 5,  per: 62,  dur: 46, color: '--accent' },
   'opus-5-5':    { vendor: 'Anthropic', agent: 'claude', pin: 15, per: 105, dur: 72, color: '--warn' },
   'haiku-5-5':   { vendor: 'Anthropic', agent: 'claude', pin: 1,  per: 14,  dur: 8,  color: '--done' },
   'gpt-6-astra': { vendor: 'OpenAI',    agent: 'codex',  pin: 2,  per: 38,  dur: 31, color: '--agent2' },
   'gpt-6-mini':  { vendor: 'OpenAI',    agent: 'codex',  pin: .5, per: 12,  dur: 7,  color: '--text2' },
-  'codex-auto-review': { vendor: 'OpenAI', agent: 'codex', pin: 1, per: 30, dur: 8, color: '--busy' },   // 只出现在 guardian 子代理里
+  'codex-auto-review': { vendor: 'OpenAI', agent: 'codex', pin: 1, per: 30, dur: 8, color: '--busy' },   // only appears in the guardian subagent
 };
-const PROJ = {              // 项目权重、各模型在项目里的占比
+const PROJ = {              // project weight, each model's share within the project
   VoiceGhostty: [.45, { 'fable-5-2': .58, 'opus-5-5': .30, 'haiku-5-5': .05, 'gpt-6-astra': .07 }],
   Opera:        [.25, { 'opus-5-5': .60, 'fable-5-2': .30, 'haiku-5-5': .10 }],
   V3D:          [.12, { 'fable-5-2': .70, 'haiku-5-5': .30 }],
@@ -329,7 +329,7 @@ const END = new Date(2026, 10, 22);
 const DAYS = [], FACTS = [];
 for (let i = 0; i < 30; i++) {
   const d = new Date(END); d.setDate(END.getDate() - (29 - i));
-  const wd = d.getDay(), gap = i >= 4 && i <= 6;                      // 示例:有三天没有数据
+  const wd = d.getDay(), gap = i >= 4 && i <= 6;                      // sample: three days have no data
   DAYS.push({ i, date: `${d.getMonth() + 1}-${String(d.getDate()).padStart(2, '0')}`, wd: '日一二三四五六'[wd], gap });
   const scale = gap ? 0 : (wd === 0 || wd === 6 ? .45 : 1) * (.5 + rnd());
   for (const proj in PROJ) for (const model in PROJ[proj][1]) {
@@ -366,19 +366,19 @@ const SESSIONS = [
   return { t, proj, model, agent: m.agent, n, turns, dur: turns.reduce((a, x) => a + x.dur, 0), tok: base * 3.2, cost: base * m.pin / 1000, peak: 36 + turns.reduce((a, x) => a + x.ctx, 0) };
 });
 
-// 子代理:每次启动有自己的记录文件,token / 模型 / 耗时都是实际值。
-// Claude:<会话 id>/subagents/agent-*.jsonl;Codex:独立的 rollout 文件,session_meta.parent_thread_id 指向父会话。
-// 字段:agent、每周大约次数、每次 token(K)、每次耗时(秒)、模型占比
+// Subagents: each launch has its own record file; token / model / duration are actual values.
+// Claude: <session id>/subagents/agent-*.jsonl; Codex: a separate rollout file, with session_meta.parent_thread_id pointing to the parent session.
+// Fields: agent, approximate count per week, tokens per run (K), duration per run (seconds), model shares
 const SUBTYPES = {
   'Explore':         ['claude', 30, 180, 48,  { 'haiku-5-5': .6, 'fable-5-2': .4 }],
   'general-purpose': ['claude', 7,  420, 150, { 'fable-5-2': .7, 'opus-5-5': .3 }],
   'Plan':            ['claude', 4,  260, 95,  { 'opus-5-5': 1 }],
   'code-reviewer':   ['claude', 5,  300, 110, { 'fable-5-2': 1 }],
-  'guardian':        ['codex',  12, 28,  9,   { 'codex-auto-review': 1 }],     // 自动审批,thread_source: guardian_review
+  'guardian':        ['codex',  12, 28,  9,   { 'codex-auto-review': 1 }],     // auto-approval, thread_source: guardian_review
   'spawn_agent':     ['codex',  3,  240, 120, { 'gpt-6-astra': .8, 'gpt-6-mini': .2 }],
 };
-// 技能:没有独立用量,只有触发事件。字段:agent、每周大约次数、每次加载进上下文的体积(K token)、触发时主对话所用模型的占比
-// Codex 没有 Skill 工具,触发是从"用 shell 读 SKILL.md"推断的。
+// Skills: no usage of their own, only trigger events. Fields: agent, approximate count per week, size loaded into context per trigger (K tokens), shares of the main conversation's model at trigger time
+// Codex has no Skill tool; triggers are inferred from "reading SKILL.md via the shell".
 const SKILLS = {
   'dataviz':                       ['claude', 9,  4.2, { 'fable-5-2': .7, 'opus-5-5': .3 }],
   'claude-api':                    ['claude', 6,  9.5, { 'fable-5-2': .5, 'opus-5-5': .5 }],
@@ -406,10 +406,10 @@ for (const d of DAYS) { if (d.gap) continue;
         SKILLF.push({ day: d.i, proj, name, model, agent, n, sess: Math.max(1, Math.round(n * (.6 + rnd() * .4))), load: n * load }); } } }
 }
 
-// ---------- 状态 ----------
+// ---------- State ----------
 const $ = id => document.getElementById(id);
 let tab = 0, range = 7, mode = 0, unit = 0, sort = 0, mopen = false, openSess = 0, advice = ADVICE.slice();
-const F = { agent: '', models: new Set(), proj: '' };   // models 为空表示全部
+const F = { agent: '', models: new Set(), proj: '' };   // empty models means all
 const VENDORS = [...new Set(Object.values(MODELS).map(m => m.vendor))];
 const vendorModels = v => Object.keys(MODELS).filter(m => MODELS[m].vendor === v && (!F.agent || MODELS[m].agent === F.agent));
 const modelLabel = () => { const n = F.models.size; if (!n) return ''; if (n === 1) return [...F.models][0];
@@ -426,7 +426,7 @@ const sumBy = (rows, key) => rows.reduce((m, f) => { const g = m[f[key]] ||= { t
 const hit = g => { const r = g.cr, w = g.cw; return r + w + g.in ? Math.round(r / (r + w + g.in) * 100) + '%' : '—'; };
 const agentColor = a => `var(${a === 'codex' ? '--agent2' : '--accent'})`;
 
-// ---------- 渲染 ----------
+// ---------- Rendering ----------
 function shownAdvice() {
   return advice.filter(a => (!F.agent || a.agent === F.agent) && (!F.models.size || (a.model ? F.models.has(a.model) : [...F.models].some(m => MODELS[m].agent === a.agent))) && (!F.proj || !a.proj || a.proj === F.proj));
 }

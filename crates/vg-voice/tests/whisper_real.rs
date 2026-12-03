@@ -1,5 +1,5 @@
-//! 真实识别:用 whisper 模型把一段 WAV 走完整条识别路径(重采样 → 裁静音 → whisper)。
-//! 需要模型和音频,默认跳过。运行方式:
+//! Real recognition: runs a WAV through the full recognition path with a whisper model (resample -> trim silence -> whisper).
+//! Needs a model and audio, skipped by default. To run:
 //!   VG_TEST_MODEL=ggml-base.bin VG_TEST_WAV_EN=en.wav VG_TEST_WAV_ZH=zh.wav \
 //!     cargo test -p vg-voice --features whisper --test whisper_real -- --nocapture
 #![cfg(feature = "whisper")]
@@ -28,7 +28,7 @@ fn transcribe(engine: &WhisperEngine, clip: &AudioClip, language: &str) -> Optio
     let opts = TranscribeOptions { language: language.into(), punctuation: true, ..Default::default() };
     let started = std::time::Instant::now();
     let text = vg_voice::transcribe(engine, clip, &opts).unwrap();
-    // 不释放的话进程退出时 Metal 后端会 abort
+    // If not released, the Metal backend aborts on process exit
     vg_voice::shutdown();
     eprintln!("[{language}] {:?} ({:.2}s)", text, started.elapsed().as_secs_f32());
     text
@@ -43,7 +43,7 @@ fn run(wav_var: &str, language: &str) -> Option<String> {
     Some(transcribe(&engine, &read_wav(&wav), language).unwrap())
 }
 
-/// 确定性的伪随机白噪音(LCG),幅度 ±amp
+/// Deterministic pseudo-random white noise (LCG), amplitude ±amp
 fn white_noise(len: usize, amp: f32) -> Vec<f32> {
     let mut x: u32 = 0x9e37_79b9;
     (0..len)
@@ -54,8 +54,8 @@ fn white_noise(len: usize, amp: f32) -> Vec<f32> {
         .collect()
 }
 
-/// 没有人声只有噪音 / 静音时必须返回 None,而不是把 Whisper 的幻听
-/// ("请不吝点赞…"、复读提示词"再用简体中文"、"继续。")当成识别结果
+/// With only noise / silence and no voice, must return None rather than treating Whisper's hallucinations
+/// ("请不吝点赞…", parroting the prompt "再用简体中文", "继续。") as recognition results
 #[test]
 fn noise_and_silence_transcribe_to_nothing() {
     let Some(engine) = engine() else { return };
@@ -73,13 +73,13 @@ fn noise_and_silence_transcribe_to_nothing() {
     }
 }
 
-/// 反过来,叠了背景噪音的语音不能被当成噪音丢掉
+/// Conversely, speech with background noise mixed in must not be discarded as noise
 #[test]
 fn speech_over_noise_still_transcribes() {
     let Some(engine) = engine() else { return };
     let Ok(wav) = std::env::var("VG_TEST_WAV_ZH") else { return };
     let clean = read_wav(&wav).to_16k();
-    // 前后各 1 s 噪音,语音段叠同样的噪音
+    // 1 s of noise before and after, with the same noise over the speech
     let mut samples = white_noise(16_000, 0.03);
     samples.extend(clean.samples.iter().zip(white_noise(clean.samples.len(), 0.03)).map(|(s, n)| s + n));
     samples.extend(white_noise(16_000, 0.03));
@@ -98,8 +98,8 @@ fn transcribes_english() {
 
 #[test]
 fn transcribes_chinese_in_simplified() {
-    // 只检查代码能左右的部分:出中文、是简体、句子主干在。同音字准不准取决于模型和音频,不归代码管——
-    // 合成语音的「磁盘」:base 听成「随盘」,large-v3-turbo 听成「瓷盘」
+    // Only check what the code controls: Chinese output, Simplified, main sentence intact. Homophone accuracy depends on the model and audio, not the code --
+    // the synthesized "磁盘" (disk): base hears "随盘", large-v3-turbo hears "瓷盘"
     if let Some(text) = run("VG_TEST_WAV_ZH", "zh") {
         assert!(text.contains("看看") && text.contains("空间"), "{text}");
         assert!(!text.contains('盤') && !text.contains('間'), "should be simplified: {text}");

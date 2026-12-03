@@ -1,7 +1,7 @@
-//! 文件预览:当前标签页只有一个窗格时,可以在终端左边展开「目录树 | 文件列表」两栏,终端挪到最右。
-//! 三栏之间的分隔线可以拖。开着它的标签页不能再分屏,也不能把别的窗格移进来;关掉之后一切照旧。
-//! 目录树跟着终端的工作目录走:cd 到哪,树就展开到哪(其余文件夹收起)。
-//! 中栏有三种视图:列表、图标、预览(大图 + 缩略图条,见 files_gallery.rs)。
+//! File preview: when the current tab has a single pane, a two-column "directory tree | file list" view can be opened left of the terminal, which moves to the far right.
+//! The dividers between the three columns are draggable. A tab with it open cannot be split, nor can other panes be moved in; once closed, everything works as before.
+//! The directory tree follows the terminal's working directory: wherever you cd, the tree expands to it (other folders collapse).
+//! The middle column has three views: list, icons, and preview (large image + thumbnail strip, see files_gallery.rs).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,26 +22,26 @@ use crate::workspace::PaneId;
 #[path = "files_gallery.rs"]
 mod gallery;
 
-/// 三栏之间的缝(露出底下的分隔线颜色),以及分隔线两侧的拖动判定区
+/// Gap between the three columns (shows the divider color underneath), and the drag hit area on each side of a divider
 const GAP: f32 = 1.0;
 const DIVIDER_HIT: f32 = 4.0;
 const TREE_MIN: f32 = 120.0;
 const LIST_MIN: f32 = 180.0;
-/// 预览视图中栏的默认宽(要放得下一张像样的大图)
+/// Default middle-column width in preview view (must fit a decent-sized image)
 const GALLERY_DEFAULT: f32 = 640.0;
-/// 终端至少留这么宽;窗口太窄时左边两栏按比例让出来
+/// Minimum width kept for the terminal; when the window is too narrow the two left columns shrink proportionally
 const TERM_MIN: f32 = 240.0;
 const ROW_H: f32 = 22.0;
 const HEADER_H: f32 = 34.0;
 const INDENT: f32 = 14.0;
-/// 列表视图:名称以外各列(修改时间、大小、类型)的默认宽、最窄,名称列至少留多宽
+/// List view: default and minimum widths of the non-name columns (modified, size, kind), and the minimum width kept for the name column
 const COL_DEFAULT: [f32; 3] = [118.0, 70.0, 62.0];
 const COL_MIN: f32 = 44.0;
 const COL_MAX: f32 = 400.0;
 const NAME_MIN: f32 = 120.0;
-/// 图标视图里一格的大小
+/// Size of one cell in icon view
 const CELL: Vec2 = vec2(88.0, 80.0);
-/// 多久看一次所选文件夹有没有变化(只 stat 文件夹本身,变了才重新列)
+/// How often to check whether the selected folder changed (only stats the folder itself; relists only if it changed)
 const RECHECK: Duration = Duration::from_millis(1000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -49,7 +49,7 @@ pub(crate) enum ViewMode {
     #[default]
     List,
     Icons,
-    /// 上面大图预览选中项,下面一排缩略图
+    /// Large preview of the selected item on top, a row of thumbnails below
     Gallery,
 }
 
@@ -74,7 +74,7 @@ impl SortKey {
         }
     }
 
-    /// 刚换到这一列时的方向:时间、大小默认新的 / 大的在前
+    /// Direction when first switching to this column: time and size default to newest / largest first
     fn default_ascending(self) -> bool {
         matches!(self, SortKey::Name | SortKey::Kind)
     }
@@ -87,7 +87,7 @@ pub(crate) struct Entry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
-    /// 小写扩展名,没有为空
+    /// Lowercase extension, empty if none
     pub ext: String,
 }
 
@@ -103,7 +103,7 @@ impl Entry {
     }
 }
 
-/// 列出一个文件夹;`hidden` 为 false 时跳过以 . 开头的。符号链接按它指向的东西算
+/// Lists a folder; when `hidden` is false, skips entries starting with `.`. Symlinks count as what they point to
 pub(crate) fn list_dir(dir: &Path, hidden: bool) -> std::io::Result<Vec<Entry>> {
     let mut out = vec![];
     for e in std::fs::read_dir(dir)?.flatten() {
@@ -135,7 +135,7 @@ fn name_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
-/// 文件夹总在前面;组内按所选的列排,同值再按名称
+/// Folders always first; within each group sort by the chosen column, ties broken by name
 pub(crate) fn sort_entries(entries: &mut [Entry], key: SortKey, ascending: bool) {
     entries.sort_by(|a, b| {
         b.is_dir.cmp(&a.is_dir).then_with(|| {
@@ -150,7 +150,7 @@ pub(crate) fn sort_entries(entries: &mut [Entry], key: SortKey, ascending: bool)
     });
 }
 
-/// 目录树的根:在家目录里就从家目录开始(短、熟悉),否则从文件系统根开始
+/// Root of the directory tree: the home directory if inside it (short, familiar), otherwise the filesystem root
 pub(crate) fn tree_root_for(dir: &Path) -> PathBuf {
     match std::env::var_os("HOME").map(PathBuf::from) {
         Some(home) if dir.starts_with(&home) => home,
@@ -175,7 +175,7 @@ fn file_name(path: &Path) -> String {
 }
 
 pub(crate) fn fmt_size(n: u64) -> String {
-    // 和访达一样按 1000 进位
+    // Base-1000 units, like Finder
     const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
     if n < 1000 {
         return format!("{n} B");
@@ -198,7 +198,7 @@ fn fmt_time(t: SystemTime) -> String {
     }
 }
 
-/// 用系统默认程序打开;`reveal` 为 true 时在文件管理器里选中它
+/// Opens with the system default app; when `reveal` is true, selects it in the file manager instead
 fn open_path(path: &Path, reveal: bool) {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
@@ -223,26 +223,26 @@ fn open_path(path: &Path, reveal: bool) {
     let _ = cmd.spawn();
 }
 
-/// 一个标签页的文件预览状态
+/// File preview state of one tab
 pub(crate) struct FileBrowser {
     root: PathBuf,
     expanded: HashSet<PathBuf>,
-    /// 中间一栏显示的文件夹
+    /// Folder shown in the middle column
     pub(crate) selected: PathBuf,
-    /// 中间一栏里点中的那一项
+    /// Item clicked in the middle column
     picked: Option<PathBuf>,
-    /// 目录树:各文件夹的子文件夹(展开时才读)
+    /// Directory tree: subfolders of each folder (read only when expanded)
     children: HashMap<PathBuf, Vec<PathBuf>>,
     entries: Vec<Entry>,
-    /// 上次列的是哪个文件夹、当时它的修改时间
+    /// Which folder was last listed, and its modification time at that point
     listed: Option<(PathBuf, Option<SystemTime>)>,
     checked: Option<Instant>,
     sorted_by: Option<(SortKey, bool)>,
     error: Option<String>,
-    /// 上次跟随的终端目录;终端 cd 走了才再跟
+    /// Terminal directory last followed; only follow again once the terminal cds elsewhere
     followed: Option<PathBuf>,
     scroll_tree: bool,
-    /// 列不列隐藏文件(跟着设置走,变了就重新读)
+    /// Whether to list hidden files (follows the setting; reread when it changes)
     hidden: bool,
 }
 
@@ -267,7 +267,7 @@ impl FileBrowser {
         b
     }
 
-    /// 选中 dir 并把它和它的各级上层都展开。`collapse_others`:其余文件夹全部收起
+    /// Selects dir and expands it and all its ancestors. `collapse_others`: collapse every other folder
     pub(crate) fn reveal(&mut self, dir: &Path, collapse_others: bool) {
         if !dir.starts_with(&self.root) {
             self.root = tree_root_for(dir);
@@ -293,7 +293,7 @@ impl FileBrowser {
         self.scroll_tree = true;
     }
 
-    /// 终端换了目录就跟过去
+    /// Follows the terminal when it changes directory
     fn follow(&mut self, cwd: Option<PathBuf>) {
         if cwd.is_some() && cwd != self.followed {
             if let Some(dir) = &cwd {
@@ -308,7 +308,7 @@ impl FileBrowser {
         self.children.entry(dir.to_path_buf()).or_insert_with(|| subdirs_of(dir, hidden))
     }
 
-    /// 换了「显示隐藏文件」:目录树和列表都要重新读
+    /// "Show hidden files" changed: both the tree and the list must be reread
     pub(crate) fn set_hidden(&mut self, hidden: bool) {
         if self.hidden != hidden {
             self.hidden = hidden;
@@ -318,7 +318,7 @@ impl FileBrowser {
         }
     }
 
-    /// 目录树当前可见的行:(路径, 深度)
+    /// Currently visible rows of the directory tree: (path, depth)
     pub(crate) fn visible_rows(&mut self) -> Vec<(PathBuf, usize)> {
         let mut rows = vec![];
         let mut stack = vec![(self.root.clone(), 0usize)];
@@ -339,7 +339,7 @@ impl FileBrowser {
         }
     }
 
-    /// 所选文件夹换了、被改过,或 `force`:重新列
+    /// Relists when the selected folder changed, was modified, or `force` is set
     pub(crate) fn refresh(&mut self, force: bool) {
         let same_dir = self.listed.as_ref().is_some_and(|(d, _)| *d == self.selected);
         if same_dir && !force && self.checked.is_some_and(|c| c.elapsed() < RECHECK) {
@@ -388,25 +388,25 @@ impl FileBrowser {
     }
 }
 
-/// 全部标签页的文件预览,以及大家共用的视图选项与栏宽
+/// File previews of all tabs, plus the view options and column widths they share
 pub(crate) struct Files {
-    /// 按窗格记:标签页只有一个窗格时,它就代表这个标签页
+    /// Keyed by pane: when a tab has only one pane, that pane stands for the tab
     pub(crate) browsers: HashMap<PaneId, FileBrowser>,
     pub(crate) view: ViewMode,
     pub(crate) sort: SortKey,
     pub(crate) ascending: bool,
     pub(crate) tree_w: f32,
     pub(crate) list_w: f32,
-    /// 预览视图时中栏的宽(和列表 / 图标视图分开记,切回去宽度不变)
+    /// Middle-column width in preview view (kept separately from list / icon view, so switching back keeps the width)
     pub(crate) gallery_w: f32,
-    /// 列表视图里修改时间、大小、类型三列的宽(名称列吃剩下的)
+    /// Widths of the modified, size, and kind columns in list view (the name column takes the rest)
     pub(crate) col_w: [f32; 3],
     icons: IconCache,
     previews: gallery::Previews,
 }
 
 impl Files {
-    /// 中栏宽:预览视图和其余视图各记各的
+    /// Middle-column width: preview view and the other views each keep their own
     fn mid_w_mut(&mut self, gallery: bool) -> &mut f32 {
         if gallery { &mut self.gallery_w } else { &mut self.list_w }
     }
@@ -429,9 +429,9 @@ impl Default for Files {
     }
 }
 
-// MARK: 系统图标
+// MARK: System icons
 
-/// 一类图标:文件夹、某个扩展名、或按路径取(.app 这类包,各有各的图标)
+/// Icon category: folder, a given extension, or by path (bundles like .app each have their own icon)
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum IconKey {
     Folder,
@@ -450,8 +450,8 @@ impl IconKey {
     }
 }
 
-/// 系统的文件类型图标(和访达里看到的一样),按类型和像素尺寸缓存成纹理。
-/// 取不到(非 macOS)时返回 None,调用方退回自己画的线条图标
+/// System file-type icons (the same as in Finder), cached as textures by kind and pixel size.
+/// Returns None when unavailable (non-macOS); callers fall back to their own line-drawn icons
 #[derive(Default)]
 struct IconCache {
     map: HashMap<(IconKey, u32), Option<egui::TextureHandle>>,
@@ -466,7 +466,7 @@ impl IconCache {
         entry.as_ref().map(|t| t.id())
     }
 
-    /// 在 rect 里画 key 对应的图标,边长 pt;没有系统图标就画线条图标
+    /// Draws the icon for key in rect with side length pt; draws a line icon if there is no system icon
     fn paint(&mut self, ui: &Ui, rect: Rect, pt: f32, key: IconKey, fallback: Color32) {
         let px = (pt * ui.ctx().pixels_per_point()).ceil() as u32;
         let is_folder = !matches!(key, IconKey::Ext(_));
@@ -490,25 +490,25 @@ mod system_icon {
 
     use super::IconKey;
 
-    /// 把 NSWorkspace 给的图标画进一张 px×px 的 RGBA 位图。
-    /// 按扩展名取图标用的 iconForFileType 已标记弃用(推荐 iconForContentType + UTType),但仍可用,
-    /// 换掉要多拉一个 objc2-uniform-type-identifiers,暂不值得
+    /// Renders the icon from NSWorkspace into a px×px RGBA bitmap.
+    /// iconForFileType (used to get icons by extension) is deprecated (iconForContentType + UTType is recommended) but still works;
+    /// replacing it would pull in objc2-uniform-type-identifiers, not worth it for now
     #[allow(deprecated)]
     pub(super) fn render(key: &IconKey, px: usize) -> Option<egui::ColorImage> {
         let ws = NSWorkspace::sharedWorkspace();
         let image = match key {
-            // SAFETY: AppKit 导出的常量字符串
+            // SAFETY: constant string exported by AppKit
             IconKey::Folder => NSImage::imageNamed(unsafe { NSImageNameFolder })?,
             IconKey::Path(p) => ws.iconForFile(&NSString::from_str(&p.to_string_lossy())),
-            // 没有扩展名的文件按「普通数据」给通用文稿图标
+            // Files without an extension get the generic document icon as "plain data"
             IconKey::Ext(e) if e.is_empty() => ws.iconForFileType(&NSString::from_str("public.data")),
             IconKey::Ext(e) => ws.iconForFileType(&NSString::from_str(e)),
         };
         rasterize(&image, px, px)
     }
 
-    /// 解码一张图片(png / jpg / gif 第一帧……,NSImage 认得的都行),最长边缩到 `max_px` 以内(不放大)。
-    /// 返回位图和图片本来的尺寸(点)。在后台线程调用,自带 autorelease pool
+    /// Decodes an image (png / jpg / first frame of a gif ..., anything NSImage understands), scaling the longest side down to `max_px` (never up).
+    /// Returns the bitmap and the image's original size (points). Called on a background thread; brings its own autorelease pool
     pub(crate) fn decode_image(path: &Path, max_px: u32) -> Option<(egui::ColorImage, egui::Vec2)> {
         objc2::rc::autoreleasepool(|_| {
             let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(&path.to_string_lossy()))?;
@@ -523,10 +523,10 @@ mod system_icon {
         })
     }
 
-    /// 把 NSImage 画进一张 w×h 的 RGBA 位图
+    /// Renders an NSImage into a w×h RGBA bitmap
     fn rasterize(image: &NSImage, w: usize, h: usize) -> Option<egui::ColorImage> {
         let (px, n, nh) = (w, w as isize, h as isize);
-        // SAFETY: planes 传空指针,由 AppKit 自己分配位图内存;参数是标准的 8 位 RGBA
+        // SAFETY: planes is a null pointer, so AppKit allocates the bitmap memory itself; the parameters are standard 8-bit RGBA
         let rep = unsafe {
             NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
                 NSBitmapImageRep::alloc(),
@@ -558,11 +558,11 @@ mod system_icon {
         let stride = rep.bytesPerRow() as usize;
         let mut rgba = Vec::with_capacity(px * h * 4);
         for y in 0..h {
-            // SAFETY: 位图有 h 行、每行 stride 字节(≥ px*4),由上面的 rep 持有,此刻仍然有效
+            // SAFETY: the bitmap has h rows of stride bytes each (>= px*4), owned by rep above and still valid at this point
             let row = unsafe { std::slice::from_raw_parts(data.add(y * stride), px * 4) };
             rgba.extend_from_slice(row);
         }
-        // NSBitmapImageRep 默认是预乘 alpha
+        // NSBitmapImageRep uses premultiplied alpha by default
         Some(egui::ColorImage::from_rgba_premultiplied([px, h], &rgba))
     }
 }
@@ -573,13 +573,13 @@ mod system_icon {
         None
     }
 
-    /// 其他平台暂不解码图片,预览里显示图标
+    /// Other platforms don't decode images yet; the preview shows the icon
     pub(crate) fn decode_image(_path: &std::path::Path, _max_px: u32) -> Option<(egui::ColorImage, egui::Vec2)> {
         None
     }
 }
 
-/// 中栏顶上那排开关:视图、排序、显示隐藏文件,以及列表各列的宽。所有标签页共用
+/// The row of toggles at the top of the middle column: view, sort, show hidden files, plus list column widths. Shared by all tabs
 struct ListOptions {
     view: ViewMode,
     sort: (SortKey, bool),
@@ -587,7 +587,7 @@ struct ListOptions {
     col_w: [f32; 3],
 }
 
-/// 面板里点出来、要由 App 来做的事
+/// Actions triggered in the panel that the App must carry out
 enum FileAction {
     Open(PathBuf),
     Reveal(PathBuf),
@@ -596,7 +596,7 @@ enum FileAction {
     Close,
 }
 
-/// 左边两栏实际的宽:窗口不够时按比例缩,给终端留够 TERM_MIN
+/// Actual widths of the two left columns: shrink proportionally when the window is too small, leaving TERM_MIN for the terminal
 pub(crate) fn column_widths(total: f32, tree_w: f32, list_w: f32) -> (f32, f32) {
     let avail = (total - TERM_MIN - 2.0 * GAP).max(0.0);
     let (t, l) = (tree_w.max(TREE_MIN), list_w.max(LIST_MIN));
@@ -609,18 +609,18 @@ pub(crate) fn column_widths(total: f32, tree_w: f32, list_w: f32) -> (f32, f32) 
 }
 
 impl CompassOneApp {
-    /// 当前标签页只有一个窗格(才可以打开文件预览)
+    /// The current tab has a single pane (required to open the file preview)
     pub(crate) fn files_allowed(&self) -> bool {
         self.ws.active_tab().is_some_and(|t| !t.is_split())
     }
 
-    /// 当前标签页开着文件预览时,返回它对应的窗格
+    /// When the current tab has the file preview open, returns its pane
     pub(crate) fn files_pane(&self) -> Option<PaneId> {
         let tab = self.ws.active_tab()?;
         (!tab.is_split() && self.files.browsers.contains_key(&tab.active)).then_some(tab.active)
     }
 
-    /// 第 index 个标签页开着文件预览
+    /// Whether tab number index has the file preview open
     pub(crate) fn tab_has_files(&self, index: usize) -> bool {
         self.ws.tabs.get(index).is_some_and(|t| !t.is_split() && self.files.browsers.contains_key(&t.active))
     }
@@ -644,7 +644,7 @@ impl CompassOneApp {
         self.files.browsers.insert(id, FileBrowser::new(dir));
     }
 
-    /// 窗格关了、或它所在的标签页不再只有它一个(被移到了别的标签页):对应的文件预览收掉
+    /// The pane was closed, or its tab no longer contains only it (it was moved to another tab): close the matching file preview
     pub(crate) fn prune_files(&mut self) {
         if self.files.browsers.is_empty() {
             return;
@@ -653,7 +653,7 @@ impl CompassOneApp {
         self.files.browsers.retain(|id, _| alone.contains(id));
     }
 
-    /// 文件预览打开时不能往这个标签页里加窗格;拦下来时顺便说一声
+    /// Panes can't be added to this tab while the file preview is open; say so when blocking it
     pub(crate) fn block_if_files(&mut self, tab_index: usize) -> bool {
         if self.tab_has_files(tab_index) {
             self.set_status(
@@ -666,7 +666,7 @@ impl CompassOneApp {
         }
     }
 
-    /// 在终端区里画出文件预览的两栏和分隔线,返回留给终端的区域
+    /// Draws the file preview's two columns and dividers in the terminal area, returning the area left for the terminal
     pub(crate) fn files_layout(&mut self, ui: &mut Ui, area: Rect, pane: PaneId) -> Rect {
         let p = palette(ui.ctx());
         let cwd = self.ws.panes.get(&pane).and_then(|s| s.session.shared.cwd());
@@ -697,7 +697,7 @@ impl CompassOneApp {
             let _ = self.settings.save();
         }
 
-        // 分隔线在两栏之后注册,盖在内容上面
+        // Dividers are registered after both columns, so they sit on top of the content
         let tree_div = Rect::from_min_max(pos2(tree_rect.max.x, area.min.y), pos2(list_rect.min.x, area.max.y));
         let list_div = Rect::from_min_max(pos2(list_rect.max.x, area.min.y), pos2(term_rect.min.x, area.max.y));
         let room = area.width() - TERM_MIN - 2.0 * GAP;
@@ -734,7 +734,7 @@ impl CompassOneApp {
     }
 }
 
-/// 一条可拖的竖分隔线;拖动中返回指针的 x
+/// A draggable vertical divider; returns the pointer's x while dragging
 fn divider(ui: &mut Ui, rect: Rect, salt: (&str, PaneId), p: &Palette) -> Option<f32> {
     let hit = rect.expand2(vec2(DIVIDER_HIT, 0.0));
     let resp = ui.interact(hit, ui.id().with(salt), Sense::drag());
@@ -753,7 +753,7 @@ fn row_fill(ui: &Ui, rect: Rect, selected: bool, hovered: bool, p: &Palette) {
     }
 }
 
-// MARK: 左栏:目录树
+// MARK: Left column: directory tree
 
 fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, icon_cache: &mut IconCache, p: &Palette, pane: PaneId) {
     ui.painter().rect_filled(rect, 0.0, p.chrome);
@@ -781,7 +781,7 @@ fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, icon_cache: &mut Ico
             let chev_resp = ui.interact(chev, resp.id.with("chev"), Sense::click());
             row_fill(ui, row, is_sel, resp.hovered() || chev_resp.hovered(), p);
             let open = b.expanded.contains(dir);
-            // 展开过、发现没有子文件夹的,不画箭头
+            // Folders already expanded and found to have no subfolders get no arrow
             let leaf = b.children.get(dir).is_some_and(|c| c.is_empty());
             if !leaf {
                 let icon = if open { Icon::ChevronDown } else { Icon::ChevronRight };
@@ -809,7 +809,7 @@ fn tree_panel(ui: &mut Ui, rect: Rect, b: &mut FileBrowser, icon_cache: &mut Ico
     }
 }
 
-// MARK: 中栏:文件列表
+// MARK: Middle column: file list
 
 #[allow(clippy::too_many_arguments)]
 fn list_panel(
@@ -829,7 +829,7 @@ fn list_panel(
     child.set_clip_rect(rect);
     let ui = &mut child;
 
-    // 顶上一条:上一级、文件夹名;右边关闭、视图切换、排序
+    // Top bar: up one level, folder name; on the right close, view switch, sort
     let header = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_H));
     ui.painter().hline(header.x_range(), header.max.y - 0.5, egui::Stroke::new(1.0, p.border));
     let cy = header.center().y;
@@ -902,7 +902,7 @@ fn list_panel(
     }
 }
 
-/// 排序按钮:「名称 ↑」,点开选列和方向。右边缘贴着 right,返回它占的区域
+/// Sort button: "名称 ↑" (Name ↑), click to pick column and direction. Right edge sits at right; returns the area it takes
 fn sort_chip(ui: &mut Ui, right: f32, cy: f32, sort: &mut (SortKey, bool), p: &Palette) -> Rect {
     let label = sort.0.label();
     let w = ui.painter().layout_no_wrap(label.to_string(), style::small(), p.text2).size().x + 26.0;
@@ -947,7 +947,7 @@ fn menu_row(ui: &mut Ui, label: &str, checked: bool, p: &Palette) -> egui::Respo
     resp
 }
 
-/// 点、双击、右键菜单:三种视图共用
+/// Click, double-click, context menu: shared by all three views
 fn entry_interactions(resp: &egui::Response, e: &Entry, b_picked: &mut Option<PathBuf>, navigate: &mut Option<PathBuf>, actions: &mut Vec<FileAction>) {
     if resp.double_clicked() {
         if e.is_dir {
@@ -987,8 +987,8 @@ fn entry_interactions(resp: &egui::Response, e: &Entry, b_picked: &mut Option<Pa
     });
 }
 
-/// 名称以外三列(修改时间、大小、类型)放得下哪几列:名称列要留够 NAME_MIN,
-/// 不够时按 类型 → 修改时间 → 大小 的顺序收起。`avail` 是名称列加这三列可用的总宽
+/// Which of the three non-name columns (modified, size, kind) fit: the name column must keep NAME_MIN;
+/// when short of space, hide in order kind -> modified -> size. `avail` is the total width for the name column plus these three
 pub(crate) fn visible_columns(avail: f32, col_w: [f32; 3]) -> [bool; 3] {
     let mut show = [true; 3];
     for drop in [2, 0, 1] {
@@ -1001,7 +1001,7 @@ pub(crate) fn visible_columns(avail: f32, col_w: [f32; 3]) -> [bool; 3] {
     show
 }
 
-/// 某一列放得下它全部内容(和列头)要多宽
+/// How wide a column must be to fit all of its content (and its header)
 fn fit_width(ui: &Ui, col: usize, entries: &[Entry]) -> f32 {
     let key = [SortKey::Modified, SortKey::Size, SortKey::Kind][col];
     let measure = |s: String| ui.painter().layout_no_wrap(s, style::small(), Color32::WHITE).size().x;
@@ -1017,7 +1017,7 @@ fn fit_width(ui: &Ui, col: usize, entries: &[Entry]) -> f32 {
         .into_iter()
         .map(measure)
         .fold(0.0, f32::max);
-    // 大小列右对齐,右边留了 10
+    // The size column is right-aligned with 10 of padding on the right
     (widest + if col == 1 { 16.0 } else { 10.0 }).max(head).clamp(COL_MIN, COL_MAX)
 }
 
@@ -1036,7 +1036,7 @@ fn list_view(
     let w = full.width();
     let name_x = full.min.x + 8.0;
     let cols_right = full.max.x - 8.0;
-    // 窄了就收列;各列从右往左排,名称列吃剩下的
+    // Hide columns when narrow; columns are laid out right to left, the name column takes the rest
     let show = visible_columns(cols_right - name_x - 6.0, *col_w);
     let mut right = cols_right;
     let mut col_x: [Option<f32>; 3] = [None; 3];
@@ -1050,7 +1050,7 @@ fn list_view(
     let [time_w, size_w, kind_w] = *col_w;
     let name_end = right - 6.0;
 
-    // 列头:点一下按这一列排,再点换方向
+    // Column headers: click to sort by this column, click again to flip direction
     let head = Rect::from_min_size(full.min, vec2(w, ROW_H));
     let cols: Vec<(SortKey, f32, f32)> = [
         Some((SortKey::Name, name_x, name_end)),
@@ -1081,8 +1081,8 @@ fn list_view(
         }
     }
 
-    // 列与列之间的分隔线:拖动改右边那一列的宽(名称列跟着让),双击按内容自动调宽。
-    // 在列头之后注册,盖在列头的点击区上面
+    // Dividers between columns: drag to resize the column to the right (the name column gives way), double-click to auto-fit to content.
+    // Registered after the headers, so they sit on top of the headers' click areas
     let mut drag_line = None;
     for (i, x) in col_x.iter().enumerate() {
         let Some(x) = *x else { continue };
@@ -1101,7 +1101,7 @@ fn list_view(
             col_w[i] = fit_width(ui, i, &b.entries);
         } else if resp.dragged() {
             if let Some(px) = resp.interact_pointer_pos().map(|pos| pos.x) {
-                // 这一列变宽多少,最左一列就左移多少;名称列要留够 NAME_MIN
+                // However much this column widens, the leftmost column shifts left by that much; the name column must keep NAME_MIN
                 let slack = right - (name_x + 6.0 + NAME_MIN);
                 let max_w = (col_w[i] + slack).clamp(COL_MIN, COL_MAX);
                 col_w[i] = (col_right - (px + 4.0)).clamp(COL_MIN, max_w);
@@ -1137,7 +1137,7 @@ fn list_view(
                 icon_cache.paint(ui, icon, 16.0, IconKey::of(e), if e.is_dir { p.accent } else { p.text3 });
                 let name_clip = Rect::from_min_max(pos2(name_x + 18.0, row.min.y), pos2(name_end, row.max.y)).intersect(ui.clip_rect());
                 ui.painter().with_clip_rect(name_clip).text(pos2(name_x + 20.0, cy), Align2::LEFT_CENTER, &e.name, style::body(), p.text);
-                // 列可以拖得比内容窄:各列裁在自己的格子里,右边留 6 和下一列隔开
+                // Columns can be dragged narrower than their content: each column is clipped to its own cell, leaving 6 on the right to separate it from the next
                 let cell = |x: f32, w: f32| Rect::from_min_max(pos2(x, row.min.y), pos2(x + w - 6.0, row.max.y)).intersect(ui.clip_rect());
                 if let Some(x) = time_x {
                     let s = e.modified.map(fmt_time).unwrap_or_default();
@@ -1260,7 +1260,7 @@ mod tests {
         assert_eq!(visible_columns(all + NAME_MIN - 1.0, w), [true, true, false]);
         assert_eq!(visible_columns(w[1] + NAME_MIN + 1.0, w), [false, true, false]);
         assert_eq!(visible_columns(NAME_MIN - 1.0, w), [false, false, false]);
-        // 把时间列拖宽了,窄窗格里先让出的是它右边的类型列
+        // With the time column dragged wider, the kind column to its right is the first to give way in a narrow pane
         assert_eq!(visible_columns(300.0 + w[1] + w[2] + NAME_MIN, [300.0, w[1], w[2]]), [true, true, true]);
     }
 
@@ -1275,7 +1275,7 @@ mod tests {
         std::fs::write(root.join(".dot"), "").unwrap();
 
         let mut b = FileBrowser::new(root.join("a"));
-        b.root = root.clone(); // 临时目录不在家目录里,把根定在它自己,方便断言
+        b.root = root.clone(); // The temp dir isn't under home; root the tree at it to make assertions easy
         b.reveal(&root.join("a"), true);
         let rows: Vec<(String, usize)> = b.visible_rows().into_iter().map(|(p, d)| (file_name(&p), d)).collect();
         let root_name = file_name(&root);

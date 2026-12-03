@@ -1,7 +1,7 @@
-//! 时间戳:记录里是 RFC 3339(`2026-11-22T12:15:22.726Z`),台账里存 Unix 毫秒。
-//! vg-core 不引入 chrono,只处理这一种格式。
+//! Timestamps: records use RFC 3339 (`2026-11-22T12:15:22.726Z`), the ledger stores Unix milliseconds.
+//! vg-core doesn't pull in chrono and only handles this one format.
 
-/// 解析 `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`;认不出返回 None
+/// Parse `YYYY-MM-DDTHH:MM:SS[.fff](Z|±HH:MM)`; returns None if unrecognized
 pub fn parse_rfc3339_ms(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b' ') || b[13] != b':' || b[16] != b':' {
@@ -36,7 +36,7 @@ pub fn parse_rfc3339_ms(s: &str) -> Option<i64> {
     Some(((days * 86_400 + h * 3600 + mi * 60 + sec - offset_min * 60) * 1000) + ms)
 }
 
-/// 公历日期 → 自 1970-01-01 起的天数(Howard Hinnant 的算法)
+/// Gregorian date -> days since 1970-01-01 (Howard Hinnant's algorithm)
 pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -47,7 +47,7 @@ pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// 天数 → (年, 月, 日)
+/// Days -> (year, month, day)
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -61,7 +61,7 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// 毫秒时间戳所在的 UTC 月份,台账按它分文件:"2026-11"
+/// The UTC month of a millisecond timestamp; the ledger splits files by it: "2026-11"
 pub fn month_key(ms: i64) -> String {
     let (y, m, _) = civil_from_days(ms.div_euclid(86_400_000));
     format!("{y:04}-{m:02}")

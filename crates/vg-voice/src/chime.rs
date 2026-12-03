@@ -1,5 +1,5 @@
-//! "轮到你了"提示音:状态灯变绿时响。用 cpal 输出流现场合成(两个泛音 + 指数衰减,近似玻璃声),
-//! 各平台都不需要音频文件或额外依赖。播放在独立线程里,调用方立即返回。
+//! "Your turn" chime: plays when the status light turns green. Synthesized on the fly through a cpal output stream (two partials + exponential decay, roughly a glass sound),
+//! so no audio files or extra dependencies on any platform. Plays on its own thread; the caller returns immediately.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -9,14 +9,14 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
 const LENGTH_SECS: f32 = 0.9;
 
-/// 第 `i` 个采样点(`rate` Hz)的振幅
+/// Amplitude of sample `i` (at `rate` Hz)
 pub fn sample(i: usize, rate: u32) -> f32 {
     let t = i as f32 / rate as f32;
     if t >= LENGTH_SECS {
         return 0.0;
     }
     let tau = std::f32::consts::TAU;
-    // 5 ms 起音,避免"咔哒"声
+    // 5 ms attack, to avoid a "click"
     let attack = (t / 0.005).min(1.0);
     let body = (tau * 1318.5 * t).sin() * (-t * 5.0).exp() // E6
         + 0.5 * (tau * 1975.5 * t).sin() * (-t * 7.0).exp() // B6

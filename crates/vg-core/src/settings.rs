@@ -1,5 +1,5 @@
-//! GUI 可改的设置,存 `settings.json`(对应 Swift 版的 UserDefaults)。
-//! 与只读配置文件共有的 key,GUI 设置优先;`None` 表示"没在 GUI 里设过",回退配置文件。
+//! Settings editable from the GUI, stored in `settings.json` (the Swift version's UserDefaults).
+//! For keys shared with the read-only config file the GUI setting wins; `None` means "never set in the GUI", fall back to the config file.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -10,127 +10,127 @@ use crate::config::{normalize_language, Config, LlmProvider, VoiceEngineKind};
 use crate::paths::{config_dir, settings_file};
 
 pub const SCROLLBACK_RANGE: std::ops::RangeInclusive<usize> = 500..=200_000;
-/// 测试用:之后的 `save()` 都不写盘。截图测试用真实设置启动、又会改设置,不关掉就会把你的 settings.json 改坏
+/// For tests: subsequent `save()` calls don't write to disk. Screenshot tests start with real settings and then change them; without this they'd corrupt your settings.json
 static SAVING_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn disable_saving() {
     SAVING_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// 终端字号(与 ⌘+ / ⌘- 的上下限一致)
+/// Terminal font size (same bounds as ⌘+ / ⌘-)
 pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=48.0;
-/// 会话记录写盘间隔(秒)
+/// Session log flush interval (seconds)
 pub const HISTORY_SAVE_RANGE: std::ops::RangeInclusive<u32> = 1..=300;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct Settings {
-    /// 识别语言("zh" / "en" / "auto"),覆盖 voice-language
+    /// Recognition language ("zh" / "en" / "auto"), overrides voice-language
     pub default_language: Option<String>,
-    /// 覆盖 voice-engine
+    /// Overrides voice-engine
     pub voice_engine: Option<String>,
-    /// 覆盖 voice-punctuation
+    /// Overrides voice-punctuation
     pub adds_punctuation: Option<bool>,
-    /// 覆盖 voice-live-caption
+    /// Overrides voice-live-caption
     pub live_caption: Option<bool>,
-    /// 覆盖 voice-spoken-symbols
+    /// Overrides voice-spoken-symbols
     pub spoken_symbols: Option<bool>,
-    /// 覆盖 voice-ptt-key
+    /// Overrides voice-ptt-key
     pub ptt_key: Option<String>,
-    /// 覆盖 voice-device(麦克风名);空串 = 跟随系统默认输入设备
+    /// Overrides voice-device (microphone name); empty string = follow the system default input device
     pub voice_device: Option<String>,
-    /// 覆盖 voice-commands
+    /// Overrides voice-commands
     pub voice_commands: Option<bool>,
-    /// 个人词典(设置面板维护);None 时用配置文件里的 voice-replace
+    /// Personal dictionary (maintained in the settings panel); when None, use voice-replace from the config file
     pub voice_replacements: Option<Vec<(String, String)>>,
-    /// 一键下载的 whisper 模型,覆盖 voice-model。文件不在了就当没设,回到按目录找
+    /// Whisper model downloaded with one click, overrides voice-model. If the file is gone, treat it as unset and fall back to searching the directory
     pub voice_model: Option<PathBuf>,
-    /// 首次启动「下载语音模型」的提示点过「以后再说」,不再自动弹出(状态栏仍可点开)
+    /// The first-launch "Download voice model" prompt was dismissed with "Later"; don't pop it up automatically again (still reachable from the status bar)
     pub model_prompt_dismissed: bool,
-    /// 覆盖 scrollback
+    /// Overrides scrollback
     pub scrollback: Option<usize>,
-    /// 每个窗格的会话记录是否写入文件
+    /// Whether each pane's session log is written to a file
     pub save_history: bool,
-    /// 会话记录每隔多少秒写一次盘(窗格关闭时总会补写一次)
+    /// How often (seconds) the session log is flushed to disk (always flushed once more when the pane closes)
     pub history_save_seconds: u32,
-    /// 在 zsh 提示符下输入命令的颜色
+    /// Color of the command being typed at the zsh prompt
     pub input_color: String,
-    /// 状态灯变绿(命令结束)时是否提示音
+    /// Whether to play a chime when the status light turns green (command finished)
     pub done_sound: bool,
-    /// 窗口在后台时,窗格变绿 / 变橙发系统通知
+    /// While the window is in the background, send a system notification when a pane turns green / orange
     pub notify_in_background: bool,
-    /// 技能库目录;写过一次后即使为空也以它为准(清空也是一种选择)
+    /// Skill library directories; once written, they're authoritative even if empty (clearing is a choice too)
     pub skill_library_dirs: Option<Vec<PathBuf>>,
-    /// 🧩 面板里折叠的分组,键为 "<页签>/<文件夹>"
+    /// Groups collapsed in the 🧩 panel, keyed as "<tab>/<folder>"
     pub loader_groups_collapsed: BTreeSet<String>,
-    /// 常用项目:点一下就在当前窗格 cd 进去并启动 claude
+    /// Favorite projects: one click cds into it in the current pane and starts claude
     pub claude_dirs: Vec<PathBuf>,
-    /// 新标签页(⌘T)和启动时第一个窗格的起始目录;None 为家目录。分屏不用它,跟随原窗格
+    /// Starting directory for new tabs (⌘T) and the first pane at launch; None = home directory. Splits don't use it; they follow the original pane
     pub default_dir: Option<PathBuf>,
-    /// 常用项目菜单「新建项目」在哪个目录下建文件夹;None 时用 default_dir,再没有就家目录
+    /// Where the favorite projects menu's "New project" creates folders; when None, use default_dir, then the home directory
     pub projects_dir: Option<PathBuf>,
-    /// 窗格列表侧边栏是否展开(⌘B)
+    /// Whether the pane list sidebar is expanded (⌘B)
     pub show_sidebar: bool,
-    /// 文件预览里列出隐藏文件(以 . 开头的)
+    /// List hidden files (starting with .) in the file preview
     pub files_show_hidden: bool,
-    /// 用量洞察:后台扫描 Claude Code 的会话记录、整理台账
+    /// Usage insights: scan Claude Code session logs in the background and maintain the ledger
     pub insights_enabled: bool,
-    /// 用量洞察里点过「不再提示」的规则
+    /// Usage insight rules dismissed with "Don't show again"
     pub insights_muted_rules: BTreeSet<String>,
-    /// 后台扫描周期(分钟)
+    /// Background scan interval (minutes)
     pub insights_scan_minutes: u32,
-    /// 主题 id,覆盖 theme
+    /// Theme id, overrides theme
     pub theme: Option<String>,
-    /// 界面语言:None / "system" = 跟随系统,"zh" / "en"。和识别语言无关
+    /// UI language: None / "system" = follow the system, "zh" / "en". Unrelated to the recognition language
     pub ui_language: Option<String>,
-    /// 终端字体,覆盖 font-family;空串 = 平台默认等宽字体
+    /// Terminal font, overrides font-family; empty string = platform default monospace font
     pub font_family: Option<String>,
-    /// 终端字号,覆盖 font-size
+    /// Terminal font size, overrides font-size
     pub font_size: Option<f32>,
-    /// HTTP 识别接口,覆盖 voice-api-url / voice-api-key / voice-api-model
+    /// HTTP recognition API, overrides voice-api-url / voice-api-key / voice-api-model
     pub voice_api_url: Option<String>,
     pub voice_api_key: Option<String>,
     pub voice_api_model: Option<String>,
-    /// 外部识别命令,覆盖 voice-command
+    /// External recognition command, overrides voice-command
     pub voice_command: Option<String>,
-    /// 自然语言模式:覆盖 llm-provider / llm-model / llm-api-key / llm-local-model / llm-local-url
+    /// Natural language mode: overrides llm-provider / llm-model / llm-api-key / llm-local-model / llm-local-url
     pub llm_provider: Option<String>,
     pub llm_model: Option<String>,
     pub llm_api_key: Option<String>,
     pub llm_local_model: Option<String>,
     pub llm_local_url: Option<String>,
-    /// 覆盖 correction
+    /// Overrides correction
     pub llm_correction: Option<bool>,
-    /// 覆盖 llm-screen-context
+    /// Overrides llm-screen-context
     pub llm_screen_context: Option<bool>,
-    /// 单价覆盖:模型 id → [输入, 缓存写 5 分钟, 缓存写 1 小时, 缓存读, 输出](每百万 token 美元)
+    /// Price overrides: model id → [input, 5-minute cache write, 1-hour cache write, cache read, output] (USD per million tokens)
     pub insights_prices: std::collections::BTreeMap<String, [f64; 5]>,
-    /// 状态栏上的快捷按钮,整个应用一套,与窗口 / 标签页无关
+    /// Quick buttons on the status bar; one set for the whole app, independent of windows / tabs
     pub quick_buttons: Vec<QuickButton>,
-    /// 手机输入:允许局域网内扫码的设备向终端发文字和按键。默认关,在「手机输入」浮窗里手动打开
+    /// Phone input: let devices on the LAN that scanned the QR code send text and keys to the terminal. Off by default; turn it on manually in the "Phone input" popup
     pub remote_enabled: bool,
-    /// 手机输入的 token(扫码链接里带的那串);空 = 还没生成。作废、关掉功能时换新。
-    /// 2.6.0 改走 HTTPS 时换了键名:以前的 token 走过明文 HTTP,升级后自动作废、重新生成
+    /// Phone input token (the string carried in the QR link); empty = not generated yet. Replaced when revoked or when the feature is turned off.
+    /// The key was renamed when 2.6.0 switched to HTTPS: old tokens had travelled over plain HTTP, so they're revoked and regenerated on upgrade
     #[serde(rename = "remote-token-https")]
     pub remote_token: String,
-    /// 手机输入监听的端口
+    /// Port that phone input listens on
     pub remote_port: u16,
 }
 
-/// 状态栏快捷按钮:点一下把 `text` 输入到当前活动窗格
+/// Status bar quick button: one click types `text` into the current active pane
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
 pub struct QuickButton {
-    /// 按钮上显示的名字
+    /// Name shown on the button
     pub label: String,
-    /// 输入到终端的内容
+    /// Content typed into the terminal
     pub text: String,
-    /// 输入后是否回车执行;默认不回车,和语音一样由你来按
+    /// Whether to press Enter after typing; off by default, like voice input, so you press it yourself
     pub run: bool,
 }
 
 impl QuickButton {
-    /// 要写进终端的内容:不执行时去掉末尾换行,免得一点就跑;执行时补一个回车
+    /// Content to write to the terminal: without execute, strip trailing newlines so a click doesn't run it; with execute, append one Enter
     pub fn payload(&self) -> Option<(String, bool)> {
         let body = self.text.trim_end_matches(['\r', '\n']);
         if body.is_empty() {
@@ -139,7 +139,7 @@ impl QuickButton {
         Some((body.to_string(), self.run))
     }
 
-    /// 状态栏上显示的名字:没起名就用内容的开头
+    /// Name shown on the status bar: falls back to the start of the content when unnamed
     pub fn title(&self) -> String {
         let label = self.label.trim();
         if !label.is_empty() {
@@ -226,18 +226,18 @@ impl Settings {
         self.write_input_color_file()
     }
 
-    /// zsh `line-pre-redraw` 钩子每次重绘读取的颜色文件
+    /// Color file read by the zsh `line-pre-redraw` hook on every redraw
     pub fn input_color_file() -> PathBuf {
         config_dir().join("input-color")
     }
 
-    /// 把输入颜色镜像到文件,这样改色能实时作用到所有已打开的标签页
+    /// Mirror the input color to a file so color changes take effect live in all open tabs
     pub fn write_input_color_file(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(config_dir())?;
         std::fs::write(Self::input_color_file(), format!("{}\n", self.input_color))
     }
 
-    /// 新建项目的父目录:项目目录 → 默认文件夹 → 家目录
+    /// Parent directory for new projects: project directory → default folder → home directory
     pub fn projects_root(&self) -> PathBuf {
         self.projects_dir
             .clone()
@@ -245,7 +245,7 @@ impl Settings {
             .unwrap_or_else(crate::paths::home_dir)
     }
 
-    /// 把 GUI 设置叠加到配置文件之上,得到最终生效的配置
+    /// Layer the GUI settings over the config file to get the effective config
     pub fn apply_to(&self, config: &mut Config) {
         if let Some(lang) = &self.default_language {
             config.voice.language = normalize_language(lang);
@@ -313,8 +313,8 @@ impl Settings {
     }
 }
 
-/// 在 `root` 下新建名为 `name` 的项目目录。返回 (完整路径, 是否新建的);目录已存在不算错,
-/// 直接沿用。名字只能是单层文件夹名:不能为空、不能含路径分隔符、不能是 `.` / `..`
+/// Create a project directory named `name` under `root`. Returns (full path, whether newly created); an existing directory isn't an error,
+/// it's simply reused. The name must be a single folder name: not empty, no path separators, not `.` / `..`
 pub fn create_project_dir(root: &Path, name: &str) -> Result<(PathBuf, bool), String> {
     let name = name.trim();
     if name.is_empty() {
@@ -342,7 +342,7 @@ pub fn clamp_scrollback(n: usize) -> usize {
     n.clamp(*SCROLLBACK_RANGE.start(), *SCROLLBACK_RANGE.end())
 }
 
-/// 去掉空项与重复项,保留调用方顺序(即面板分组顺序)
+/// Drop empty and duplicate entries, keeping the caller's order (i.e. panel group order)
 fn dedupe(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     dirs.iter()
@@ -371,7 +371,7 @@ mod tests {
         let s = Settings {
             theme: Some("dracula".into()),
             font_family: Some(String::new()),
-            font_size: Some(200.0), // 超出范围:忽略
+            font_size: Some(200.0), // Out of range: ignored
             voice_api_url: Some("http://127.0.0.1:8000/v1/audio/transcriptions".into()),
             voice_command: Some("whisper-cli -f {wav}".into()),
             llm_provider: Some("ollama".into()),
@@ -441,7 +441,7 @@ mod tests {
         let (dir, created) = create_project_dir(&root, " demo ").unwrap();
         assert_eq!(dir, root.join("demo"));
         assert!(created && dir.is_dir());
-        // 第二次:已存在,沿用而不报错
+        // Second time: already exists, reused without error
         assert_eq!(create_project_dir(&root, "demo").unwrap(), (dir.clone(), false));
         std::fs::write(root.join("file"), b"x").unwrap();
         assert!(create_project_dir(&root, "file").is_err());

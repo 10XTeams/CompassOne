@@ -1,12 +1,12 @@
-//! 界面组件:图标按钮、分段切换、键帽、主次按钮、设置行、浮窗标题栏。
-//! 全部按 `style` 的规范来画,egui 的默认控件只用在输入框、下拉框、复选框这类里层。
+//! UI components: icon buttons, segmented controls, keycaps, primary/secondary buttons, settings rows, popup title bars.
+//! All drawn per the `style` spec; egui's default widgets are only used for inner pieces like text fields, dropdowns, and checkboxes.
 
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::icons::{self, Icon};
 use crate::style::{self, alpha, palette};
 
-/// 无边框的图标按钮(悬停才出底色)。`on` 为 true 时保持按下态(对应的浮窗开着)
+/// Borderless icon button (background only on hover). When `on` is true it stays pressed (its popup is open)
 pub fn icon_button(ui: &mut Ui, icon: Icon, on: bool, tip: impl Into<String>) -> Response {
     icon_button_sized(ui, icon, on, 28.0, 15.0).on_hover_text(tip.into())
 }
@@ -14,7 +14,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, on: bool, tip: impl Into<String>) ->
 pub fn icon_button_sized(ui: &mut Ui, icon: Icon, on: bool, side: f32, glyph: f32) -> Response {
     let p = palette(ui.ctx());
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
-    // 不可用(放在 add_enabled_ui(false) 里):不出底色,图标压成最淡的字色
+    // Disabled (inside add_enabled_ui(false)): no background, icon dimmed to the faintest text color
     if !ui.is_enabled() {
         icons::paint(ui.painter(), rect, glyph, icon, alpha(p.text3, 0.6));
         return resp;
@@ -34,7 +34,7 @@ pub fn icon_button_sized(ui: &mut Ui, icon: Icon, on: bool, side: f32, glyph: f3
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 分段切换(像 macOS 的 NSSegmentedControl)。返回被点中的下标
+/// Segmented control (like macOS's NSSegmentedControl). Returns the clicked index
 pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize) -> Option<usize> {
     let p = palette(ui.ctx());
     let font = crate::fonts::medium(12.0);
@@ -69,13 +69,13 @@ pub fn segmented(ui: &mut Ui, options: &[&str], selected: usize) -> Option<usize
     clicked
 }
 
-/// 把快捷键文字拆成一个个键:"⌘⇧M" → ⌘ ⇧ M;"Ctrl+Shift+M" → Ctrl Shift M
+/// Splits shortcut text into individual keys: "⌘⇧M" -> ⌘ ⇧ M; "Ctrl+Shift+M" -> Ctrl Shift M
 pub fn split_keys(label: &str) -> Vec<String> {
-    // 范围("⌘1…⌘8")拆开反而看不懂,整体一个键帽
+    // Ranges ("⌘1…⌘8") are harder to read split apart; keep them as one keycap
     if label.contains('…') {
         return vec![label.to_string()];
     }
-    // Linux / Windows 的写法:修饰键是单词,用 + 连接;"Ctrl+Shift++" 的最后一个 + 是键本身
+    // Linux / Windows style: modifiers are words joined by +; the last + in "Ctrl+Shift++" is the key itself
     if ["Ctrl", "Shift", "Alt", "Super"].iter().any(|m| label.contains(m)) {
         let (body, plus) = match label.strip_suffix("++") {
             Some(b) => (b, true),
@@ -102,7 +102,7 @@ pub fn split_keys(label: &str) -> Vec<String> {
     keys
 }
 
-/// 一个键帽
+/// One keycap
 pub fn keycap(ui: &mut Ui, key: &str) -> Response {
     let p = palette(ui.ctx());
     let font = crate::fonts::medium(11.0);
@@ -157,7 +157,7 @@ pub fn button(ui: &mut Ui, text: &str, kind: Kind, enabled: bool) -> Response {
     }
 }
 
-/// 设置分组的小标题
+/// Subheading of a settings group
 pub fn section(ui: &mut Ui, title: &str) {
     let p = palette(ui.ctx());
     ui.add_space(4.0);
@@ -165,15 +165,15 @@ pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(2.0);
 }
 
-/// 一行设置:左边标题(下面可带一行说明),右边控件。宽度占满。
-/// 左边只在「整行宽度 − 右侧控件宽度」里换行,说明不会钻到控件底下。
-/// 控件宽度要画完才知道:记下上一帧量到的宽度,变了就丢弃这一帧重画(egui 的多遍布局)
+/// One settings row: title on the left (optionally with a description line below), control on the right. Full width.
+/// The left side wraps only within "row width - right control width", so the description never runs under the control.
+/// The control's width is only known after drawing: remember last frame's measured width, and discard and redraw this frame if it changed (egui multi-pass layout)
 pub fn setting_row(ui: &mut Ui, label: &str, hint: Option<&str>, control: impl FnOnce(&mut Ui)) {
     let p = palette(ui.ctx());
     let width = ui.available_width();
     let id = ui.id().with(("setting-row", label));
     let known: Option<f32> = ui.data(|d| d.get_temp(id));
-    // 第一次还没量过:先按一半估,马上会被纠正
+    // Not measured yet the first time: guess half, it'll be corrected right away
     let control_w = known.unwrap_or(width * 0.5);
     let gap = 16.0;
     let left_w = (width - control_w - gap).max(width * 0.4);
@@ -194,7 +194,7 @@ pub fn setting_row(ui: &mut Ui, label: &str, hint: Option<&str>, control: impl F
     });
 }
 
-/// 复选框:自绘,未勾选时边框也看得清(egui 默认的在深色卡片上几乎隐形)
+/// Checkbox: custom-drawn so the border is visible even unchecked (egui's default is nearly invisible on dark cards)
 pub fn checkbox(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let p = palette(ui.ctx());
     let font = style::body();
@@ -222,8 +222,8 @@ pub fn checkbox(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// 一组设置的卡片底
-/// 卡片底色(不透明),卡片里需要盖住内容时用
+/// Card background for a group of settings
+/// Card background color (opaque), for when something in a card needs to cover content
 pub fn card_fill(p: &style::Palette) -> Color32 {
     if p.dark { style::mix(p.surface, Color32::WHITE, 0.025) } else { p.chrome }
 }
@@ -243,20 +243,20 @@ pub fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// 卡片里行与行之间的细线
+/// Thin line between rows in a card
 pub fn hairline(ui: &mut Ui) {
     let p = palette(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, alpha(p.border, 0.7)));
 }
 
-/// 浮窗:没有 egui 默认标题栏(折叠三角、居中标题),换成左对齐标题 + 右上角关闭。
-/// `title` 不显示(标题栏关了),只当窗口 id 用 —— 传固定的中文,别按界面语言翻译,不然切语言会丢窗口状态
+/// Popup window: no egui default title bar (collapse triangle, centered title); replaced with a left-aligned title + close button at the top right.
+/// `title` isn't displayed (title bar is off) and only serves as the window id -- pass fixed Chinese text, don't translate it per UI language, or switching languages loses window state
 pub fn window(title: &'static str) -> egui::Window<'static> {
     egui::Window::new(title).title_bar(false).collapsible(false).resizable(false)
 }
 
-/// 浮窗标题行。返回 true 表示点了关闭
+/// Popup title row. Returns true if close was clicked
 pub fn window_header(ui: &mut Ui, title: &str, subtitle: Option<&str>) -> bool {
     let p = palette(ui.ctx());
     let mut close = false;
@@ -278,7 +278,7 @@ pub fn window_header(ui: &mut Ui, title: &str, subtitle: Option<&str>) -> bool {
     close || ui.input(|i| i.key_pressed(egui::Key::Escape))
 }
 
-/// 小圆点(状态灯)
+/// Small dot (status light)
 pub fn dot(ui: &Ui, center: egui::Pos2, r: f32, color: Color32, glow: bool) {
     if glow {
         ui.painter().circle_filled(center, r + 2.5, alpha(color, 0.22));

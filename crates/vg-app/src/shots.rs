@@ -1,6 +1,6 @@
-//! 界面截图:用真 App(真 shell)+ wgpu 离屏渲染出 PNG,用来逐张检查视觉效果。默认跳过,手动跑:
+//! UI screenshots: renders PNGs off-screen with the real App (real shell) + wgpu, for checking visuals one by one. Skipped by default; run manually:
 //!   VG_SHOTS=/tmp/shots cargo test -p vg-app shots -- --ignored --nocapture
-//! 会在你的真实环境里起 shell(读你的 zsh 配置),只读不写:会话记录关闭,设置不保存。
+//! Starts a shell in your real environment (reads your zsh config), read-only: session recording off, settings not saved.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -65,7 +65,7 @@ fn shots() {
     settle(&mut h, Duration::from_millis(200));
     save(&mut h, &dir, "02-status");
 
-    // 录音中:模拟一段说话的电平
+    // Recording: simulate the level of someone speaking
     let levels: Vec<f32> = (0..super::chrome::WAVE_BARS).map(|i| 0.02 + 0.10 * ((i as f32 * 0.9).sin().abs() * (i as f32 / 9.0).cos().abs())).collect();
     h.state_mut().preview_voice = Some(VoiceUi::Recording { secs: 3.4, levels });
     settle(&mut h, Duration::from_millis(200));
@@ -91,7 +91,7 @@ fn shots() {
         settle(&mut h, Duration::from_millis(200));
         save(&mut h, &dir, name);
     }
-    // 选了 HTTP 引擎时多出的接口设置
+    // Extra endpoint settings shown when the HTTP engine is selected
     crate::settings_ui::select_tab(&h.ctx, Tab::Voice);
     let ctx = h.ctx.clone();
     h.state_mut().settings.voice_engine = Some("http".into());
@@ -122,7 +122,7 @@ fn shots() {
     save(&mut h, &dir, "06-split-tabs-search");
     h.state_mut().search_open = false;
 
-    // 窗格列表:顶部标签栏让位给左侧列表
+    // Pane list: the top tab bar gives way to the list on the left
     h.state_mut().settings.show_sidebar = true;
     settle(&mut h, Duration::from_millis(300));
     save(&mut h, &dir, "06b-sidebar");
@@ -151,7 +151,7 @@ fn shots() {
     h.state_mut().show_settings = true;
     settle(&mut h, Duration::from_millis(400));
     save(&mut h, &dir, "09-settings-dracula");
-    // kittest 不调 on_exit:手动释放 whisper 模型,否则 Metal 后端在进程退出时 abort
+    // kittest doesn't call on_exit: release the whisper model manually, otherwise the Metal backend aborts at process exit
     drop(h);
     vg_voice::shutdown();
 }
@@ -165,7 +165,7 @@ fn quick_buttons() -> Vec<vg_core::settings::QuickButton> {
     ]
 }
 
-/// 点状态栏的快捷按钮:内容进当前窗格;勾了「回车」的会执行,没勾的只输入不执行
+/// Clicking a status-bar quick button: content goes into the current pane; ones with "Return" checked execute, others only type without executing
 #[test]
 fn quick_button_types_into_active_pane() {
     let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
@@ -186,7 +186,7 @@ fn quick_button_types_into_active_pane() {
     };
     settle(&mut h, Duration::from_secs(1));
     h.get_by_label("回显").click();
-    // 执行了才会出现算好的 42
+    // The computed 42 only appears if it actually executed
     assert!(wait_for(&mut h, "vg-quick-42"), "回车执行的按钮应当执行命令");
     h.get_by_label("状态").click();
     assert!(wait_for(&mut h, "git status"), "按钮内容应输入到窗格");
@@ -197,7 +197,7 @@ fn quick_button_types_into_active_pane() {
     vg_voice::shutdown();
 }
 
-/// 状态栏快捷按钮与设置页的截图:VG_SHOTS=/tmp/shots cargo test -p vg-app quick_buttons_shots -- --ignored
+/// Screenshots of the status-bar quick buttons and the settings page: VG_SHOTS=/tmp/shots cargo test -p vg-app quick_buttons_shots -- --ignored
 #[test]
 #[ignore]
 fn quick_buttons_shots() {
@@ -226,7 +226,7 @@ fn quick_buttons_shots() {
     vg_voice::shutdown();
 }
 
-/// 回归:「新建项目」浮窗打开后,键盘输入要进输入框,而不是被终端窗格抢走
+/// Regression: once the "新建项目" (New project) popup is open, keyboard input must go into its input box, not be grabbed by the terminal pane
 #[test]
 fn new_project_dialog_takes_keyboard() {
     let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
@@ -249,13 +249,13 @@ fn new_project_dialog_takes_keyboard() {
     vg_voice::shutdown();
 }
 
-/// 回归:分隔线能用鼠标拖动、双击恢复等分;⌘⇧↩ 放大 / 还原;拖分隔线不会在终端里拉出选区
+/// Regression: dividers can be dragged with the mouse, double-click restores equal split; Cmd+Shift+Return zooms / restores; dragging a divider doesn't create a selection in the terminal
 #[test]
 fn drag_divider_resizes_and_zoom_toggles() {
     use crate::split::Axis;
     use egui::{Event, PointerButton, Pos2};
 
-    // 每步 1/60 秒:默认 0.25 秒一步,两次点击就超出了双击判定的 0.3 秒
+    // 1/60 s per step: the default 0.25 s per step makes two clicks exceed the 0.3 s double-click window
     let mut h = Harness::builder().with_size(SIZE).with_step_dt(1.0 / 60.0).build_eframe(|cc| {
         let mut app = CompassOneApp::new(cc);
         app.settings.save_history = false;
@@ -274,7 +274,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
     };
     assert!((widths(&h)[0] - widths(&h)[1]).abs() < 0.01, "刚分出来是等分");
 
-    // 沿窗口中线横扫,光标变成左右箭头的地方就是分隔线
+    // Sweep across the window's middle line; where the cursor becomes a left-right arrow is the divider
     let y = SIZE[1] / 2.0;
     let mut found = None;
     for x in (400..720).map(|x| x as f32) {
@@ -307,7 +307,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
         assert!(pane.session.term.lock().selection.is_none(), "拖分隔线不应在终端里拉出选区");
     }
 
-    // 双击新位置的分隔线:恢复等分
+    // Double-click the divider at its new position: restore equal split
     let x1 = x0 - 200.0;
     h.input_mut().events.push(Event::PointerMoved(Pos2::new(x1, y)));
     h.step();
@@ -320,7 +320,7 @@ fn drag_divider_resizes_and_zoom_toggles() {
     let w = widths(&h);
     assert!((w[0] - w[1]).abs() < 0.01, "双击后应恢复等分:{w:?}");
 
-    // 放大 / 还原
+    // Zoom / restore
     let zoom = crate::shortcuts::Action::ToggleZoom.shortcuts()[0];
     let press = |h: &mut Harness<'_, CompassOneApp>| {
         h.input_mut().events.push(Event::Key {
@@ -340,9 +340,9 @@ fn drag_divider_resizes_and_zoom_toggles() {
     vg_voice::shutdown();
 }
 
-/// 「下载语音模型」浮窗:截图看选择 / 进度 / 取消三个状态,走真实网络(含系统代理)下载 base 模型的一段。
-/// 完整下载、断点续传、换源由 vg-core 的本机服务器测试覆盖;这里验证真实下载源和界面。
-/// 会把 HOME 指到 VG_SHOTS 下的临时目录,不碰你的真实模型目录和设置。重复运行会接着上次的 .part 下。
+/// The "下载语音模型" (Download voice model) popup: screenshots of the choose / progress / cancel states, downloading part of the base model over the real network (including system proxy).
+/// Full download, resume and mirror switching are covered by vg-core's local-server tests; this verifies the real download source and the UI.
+/// Points HOME at a temp directory under VG_SHOTS, leaving your real model directory and settings alone. Repeated runs resume the previous .part.
 ///   VG_SHOTS=/tmp/shots cargo test -p vg-app model_download_shots -- --ignored --nocapture
 #[test]
 #[ignore]
@@ -354,7 +354,7 @@ fn model_download_shots() {
     };
     let home = dir.join("home");
     std::fs::create_dir_all(&home).unwrap();
-    // 这个测试只单独运行(#[ignore] + 名字过滤),没有别的线程在读环境变量
+    // This test only runs on its own (#[ignore] + name filter); no other thread is reading env vars
     std::env::set_var("HOME", &home);
     let part = home.join(".config/compassone/models/ggml-base.bin.part");
     let had = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
@@ -368,7 +368,7 @@ fn model_download_shots() {
             app.settings.save_history = false;
             app
         });
-    // 编进了 whisper 时,空的 HOME(没有模型)启动就该自动弹出;没编进来时手动打开看界面
+    // With whisper compiled in, an empty HOME (no model) should pop the dialog automatically at startup; otherwise open it manually to see the UI
     if vg_voice::HAS_WHISPER {
         assert!(h.state().show_model_dialog, "首次启动没有模型,应自动弹出下载窗口");
     }
@@ -414,7 +414,7 @@ fn model_download_shots() {
     vg_voice::shutdown();
 }
 
-/// 用量洞察面板的三个页签。默认注入示例数据;设 VG_INSIGHTS_LEDGER=<台账目录> 则读那份真实台账。
+/// The three tabs of the usage insights panel. Sample data is injected by default; set VG_INSIGHTS_LEDGER=<ledger dir> to read that real ledger.
 ///   VG_SHOTS=/tmp/shots cargo test -p vg-app insights_shots -- --ignored --nocapture
 #[test]
 #[ignore]
@@ -451,7 +451,7 @@ fn insights_shots() {
         settle(&mut h, Duration::from_millis(300));
         save(&mut h, &dir, name);
     }
-    // 展开一个会话并往下滚:表头应吸顶(外层会话表头 + 内层轮次表头叠在一起)
+    // Expand a session and scroll down: headers should stick to the top (outer sessions header + inner turns header stacked)
     h.state_mut().insights_panel.expand_first_session();
     settle(&mut h, Duration::from_millis(300));
     h.input_mut().events.push(egui::Event::PointerMoved(egui::pos2(560.0, 450.0)));
@@ -475,9 +475,9 @@ fn remote_app(h_size: [f32; 2]) -> Harness<'static, CompassOneApp> {
             app.settings.save_history = false;
             app.settings.remote_enabled = true;
             app.settings.remote_token = "0123456789abcdef0123456789abcdef".into();
-            // 系统挑一个空闲端口,不和真在跑的 CompassOne 抢 8787
+            // Let the system pick a free port, not competing for 8787 with a CompassOne that's really running
             app.settings.remote_port = 0;
-            // 只在 127.0.0.1 上监听,证书只放内存,不碰真实配置目录
+            // Listen only on 127.0.0.1, keep the certificate in memory only, don't touch the real config directory
             app.remote.loopback_only = true;
             app.sync_remote();
             app
@@ -491,7 +491,7 @@ fn phone_post(port: u16, token: &str, body: &str) -> String {
     vg_remote::test_client::request(std::net::SocketAddr::from(([127, 0, 0, 1], port)), &req).unwrap()
 }
 
-/// 手机发来的文字要落进指定窗格;token 不对的什么也写不进去
+/// Text sent from the phone must land in the specified pane; with a wrong token nothing gets written
 #[test]
 fn phone_input_reaches_pane() {
     let mut h = remote_app(SIZE);
@@ -528,7 +528,7 @@ fn remote_shots() {
     vg_voice::shutdown();
 }
 
-/// 界面审查(backlog/ui-audit.md):小窗口 + 长报错时主界面和各浮窗是否重叠、被裁
+/// UI audit (backlog/ui-audit.md): whether the main UI and popups overlap or get clipped with a small window + long error
 #[test]
 #[ignore]
 fn small_window_shots() {
@@ -581,7 +581,7 @@ fn small_window_shots() {
     }
 }
 
-/// 英文界面:主界面、各设置页、快捷键表、加载器、下载模型、手机输入,看英文是否放得下、有没有漏翻的中文
+/// English UI: main UI, settings pages, shortcut table, loader, model download, phone input - check the English fits and no Chinese was left untranslated
 #[test]
 #[ignore]
 fn english_shots() {
@@ -602,7 +602,7 @@ fn english_shots() {
                 app.settings.quick_buttons = quick_buttons();
                 app
             });
-        // 只切本线程,不影响并行跑的断言中文文案的测试
+        // Switch only this thread, not affecting tests running in parallel that assert Chinese text
         vg_core::i18n::set_thread_lang(Some(vg_core::i18n::Lang::En));
         settle(&mut h, Duration::from_secs(2));
         h.state_mut().set_status("This is a long status message to check truncation next to the status bar buttons", true);
@@ -704,7 +704,7 @@ fn files_shots() {
     save(&mut h, &dir, "files-columns");
 }
 
-/// 预览视图:图片、文本、其他文件混在一个文件夹里。图片用 sips 从 App 图标转出来(只在 macOS 上跑)
+/// Preview view: images, text and other files mixed in one folder. Images are converted from the App icon with sips (macOS only)
 #[test]
 #[ignore]
 fn files_gallery_shots() {

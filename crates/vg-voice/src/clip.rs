@@ -1,22 +1,22 @@
-//! 一段录音及其预处理:转 16 kHz 单声道、裁掉首尾静音、编码 WAV。
-//! 所有识别引擎都吃 16 kHz 单声道(Whisper 系的原生采样率)。
+//! A recording and its preprocessing: convert to 16 kHz mono, trim leading/trailing silence, encode as WAV.
+//! All recognition engines take 16 kHz mono (the native sample rate of the Whisper family).
 
 pub const TARGET_RATE: u32 = 16_000;
-/// 静音 ≈ 0.002,说话 ≈ 0.05+(沿用 Swift 版实测阈值)。这是绝对下限,实际阈值还会随本底噪声抬高
+/// Silence ≈ 0.002, speech ≈ 0.05+ (thresholds measured in the Swift version). This is an absolute floor; the actual threshold rises with the noise floor
 pub const RMS_THRESHOLD: f32 = 0.01;
-/// 电平分析的窗长(ms)
+/// Window length for level analysis (ms)
 const WINDOW_MS: usize = 20;
-/// 有声窗口至少要比本底噪声响这么多倍(约 6 dB),否则只是噪声自身的起伏
+/// A voiced window must be at least this many times louder than the noise floor (about 6 dB), otherwise it's just the noise fluctuating
 const ABOVE_FLOOR: f32 = 2.0;
-/// 判定"有人说话"所需的有声累计时长(ms)。一次键盘敲击、碰一下麦克风只有 20–50 ms
+/// Cumulative voiced duration (ms) needed to decide "someone spoke". A keystroke or a bump on the mic is only 20-50 ms
 const MIN_VOICED_MS: usize = 100;
-/// 最响的窗口与本底(20 分位)之比低于此值,说明整段电平是平的:风扇、空调、白噪音这类
-/// 稳态噪声,而不是有起伏的语音。白噪音 20 ms 窗的 RMS 起伏只有百分之几,语音通常 10 倍以上
+/// If the loudest window over the floor (20th percentile) is below this ratio, the level is flat throughout: fans, air conditioning, white noise and other
+/// steady noise, rather than fluctuating speech. White noise RMS over 20 ms windows varies only a few percent; speech usually 10x or more
 const MIN_DYNAMIC_RANGE: f32 = 2.0;
 
 #[derive(Debug, Clone, Default)]
 pub struct AudioClip {
-    /// 单声道 f32,[-1, 1]
+    /// Mono f32, [-1, 1]
     pub samples: Vec<f32>,
     pub sample_rate: u32,
 }
@@ -29,7 +29,7 @@ impl AudioClip {
         self.samples.len() as f32 / self.sample_rate as f32
     }
 
-    /// 线性插值重采样到 16 kHz。语音识别对这点失真不敏感,不值得引入重型重采样库。
+    /// Resample to 16 kHz by linear interpolation. Speech recognition isn't sensitive to this distortion; not worth pulling in a heavy resampling library.
     pub fn to_16k(&self) -> AudioClip {
         if self.sample_rate == TARGET_RATE || self.samples.is_empty() || self.sample_rate == 0 {
             return self.clone();
@@ -50,9 +50,9 @@ impl AudioClip {
         AudioClip { samples, sample_rate: TARGET_RATE }
     }
 
-    /// 以 20 ms 为窗,裁掉首尾没有人声的部分,两端各留 200 ms 余量(避免吞掉起音)。
-    /// 全程静音、只有稳态噪声、或有声部分短得像一次误触时返回 None——调用方据此直接提示
-    /// "没听到声音",不必白跑一次识别(Whisper 拿到纯噪音会"幻听"出字幕套话)。
+    /// Trim the leading/trailing parts with no voice using 20 ms windows, keeping 200 ms of margin at each end (to avoid clipping the onset).
+    /// Returns None when it's silent throughout, only steady noise, or the voiced part is so short it looks like an accidental tap -- the caller then
+    /// reports "no sound heard" directly instead of running recognition for nothing (Whisper "hallucinates" subtitle boilerplate from pure noise).
     pub fn trim_silence(&self) -> Option<AudioClip> {
         let window = (self.sample_rate as usize * WINDOW_MS / 1000).max(1);
         let levels: Vec<f32> = self.samples.chunks(window).map(rms).collect();
@@ -68,7 +68,7 @@ impl AudioClip {
         })
     }
 
-    /// 16-bit PCM WAV(HTTP 上传 / 外部命令都用它)
+    /// 16-bit PCM WAV (used for HTTP upload / external commands)
     pub fn to_wav_bytes(&self) -> anyhow::Result<Vec<u8>> {
         let spec = hound::WavSpec {
             channels: 1,
@@ -88,10 +88,10 @@ impl AudioClip {
     }
 }
 
-/// 逐窗判断哪些窗口有人声(`levels` 是每个 20 ms 窗的 RMS)。
-/// 判不出人声时返回 None:全程静音;整段电平平直(稳态噪声);有声窗口累计不足 100 ms。
-/// 阈值不是写死的:以 20 分位电平当本底噪声,有声窗口要高出本底一截,这样风扇声、
-/// 白噪音把整体电平抬过绝对阈值时也不会被当成语音。
+/// Decide window by window which windows contain voice (`levels` is the RMS of each 20 ms window).
+/// Returns None when no voice can be found: silent throughout; flat level throughout (steady noise); voiced windows total under 100 ms.
+/// The threshold isn't hard-coded: the 20th percentile level is taken as the noise floor and voiced windows must stand well above it, so fan noise or
+/// white noise raising the overall level past the absolute threshold isn't mistaken for speech.
 pub(crate) fn speech_mask(levels: &[f32]) -> Option<Vec<bool>> {
     if levels.is_empty() {
         return None;
@@ -149,7 +149,7 @@ mod tests {
         samples.extend(vec![0.0; 16_000]);
         let clip = AudioClip { samples, sample_rate: 16_000 };
         let trimmed = clip.trim_silence().unwrap();
-        // 0.5 s 语音 + 两端各 0.2 s 余量
+        // 0.5 s of speech + 0.2 s margin at each end
         assert!((trimmed.duration_secs() - 0.9).abs() < 0.05, "{}", trimmed.duration_secs());
     }
 
@@ -159,7 +159,7 @@ mod tests {
         assert!(clip.trim_silence().is_none());
     }
 
-    /// 确定性的伪随机白噪音(LCG),幅度 ±amp
+    /// Deterministic pseudo-random white noise (LCG), amplitude ±amp
     fn white_noise(len: usize, amp: f32) -> Vec<f32> {
         let mut x: u32 = 0x1234_5678;
         (0..len)
@@ -172,7 +172,7 @@ mod tests {
 
     #[test]
     fn steady_noise_above_threshold_is_none() {
-        // 白噪音 RMS ≈ amp/√3 ≈ 0.035,远高于绝对阈值 0.01,但电平是平的
+        // White noise RMS ≈ amp/√3 ≈ 0.035, well above the absolute threshold 0.01, but the level is flat
         let clip = AudioClip { samples: white_noise(3 * 16_000, 0.06), sample_rate: 16_000 };
         assert!(rms(&clip.samples) > RMS_THRESHOLD);
         assert!(clip.trim_silence().is_none());
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn speech_over_noise_is_kept() {
-        // 1 s 噪音 + 0.5 s 噪音上叠语音 + 1 s 噪音
+        // 1 s noise + 0.5 s speech over noise + 1 s noise
         let noise = white_noise(40_000, 0.03);
         let mut samples = noise[..16_000].to_vec();
         samples.extend(noise[16_000..24_000].iter().zip(tone(8_000, 0.3)).map(|(n, t)| n + t));
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn short_word_in_long_hold_is_kept() {
-        // 按住 6 s 只说了 0.3 s:有声部分占比很小,也不能当成噪声丢掉
+        // Held for 6 s but spoke only 0.3 s: the voiced fraction is small, but it mustn't be discarded as noise
         let mut samples = vec![0.0; 3 * 16_000];
         samples.extend(tone(4_800, 0.2));
         samples.extend(vec![0.0; 3 * 16_000]);
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn single_click_is_none() {
-        // 30 ms 的敲击声
+        // A 30 ms keystroke
         let mut samples = vec![0.0; 16_000];
         samples.extend(tone(480, 0.5));
         samples.extend(vec![0.0; 16_000]);

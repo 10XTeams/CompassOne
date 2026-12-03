@@ -1,9 +1,9 @@
-//! 把 git 提交号注入二进制(env `VG_GIT_COMMIT`),设置窗口底部显示 `v1.0.0 (abc1234+)`。
-//! 市场版本号跨构建不变,单看它分不出新旧;提交号才能说明跑的 .app 里有没有某个修复。
-//! 末尾的 `+` 表示构建时带着未提交改动。
+//! Injects the git commit into the binary (env `VG_GIT_COMMIT`); the bottom of the settings window shows `v1.0.0 (abc1234+)`.
+//! The marketing version doesn't change between builds, so it alone can't tell old from new; only the commit shows whether the running .app has a given fix.
+//! A trailing `+` means the build had uncommitted changes.
 //!
-//! 打包脚本(make-app.sh / CI)会直接设好 `VG_GIT_COMMIT`,这里原样采用;没设时自己问 git。
-//! 开发时 `cargo run` 只在 HEAD 或暂存区变化时重新计算,所以 `+` 可能滞后 —— 以打包产物为准。
+//! Packaging scripts (make-app.sh / CI) set `VG_GIT_COMMIT` directly, which is used as-is; otherwise ask git.
+//! During development `cargo run` only recomputes when HEAD or the index changes, so the `+` may lag -- trust the packaged build.
 
 use std::process::Command;
 
@@ -28,7 +28,7 @@ fn main() {
     };
     println!("cargo:rustc-env=VG_GIT_COMMIT={commit}");
 
-    // 构建时刻(Unix 秒),用来区分同一提交的两次构建;显示时由 chrono 格式化
+    // Build time (Unix seconds), to tell apart two builds of the same commit; formatted with chrono for display
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

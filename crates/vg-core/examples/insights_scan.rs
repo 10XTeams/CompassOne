@@ -1,5 +1,5 @@
-//! 开发用:把本机 Claude Code 记录扫进指定目录的台账,打印汇总。
-//! `cargo run -p vg-core --release --example insights_scan -- <台账目录>`
+//! For development: scans this machine's Claude Code logs into a ledger in the given directory and prints a summary.
+//! `cargo run -p vg-core --release --example insights_scan -- <ledger dir>`
 
 use std::collections::BTreeMap;
 use vg_core::insights::{claude, ledger, rules, scan, PriceTable, Totals};

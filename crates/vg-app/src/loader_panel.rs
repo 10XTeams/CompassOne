@@ -1,6 +1,6 @@
-//! 🧩 加载面板:技能 / Agent / 插件 / MCP 四个页签,来自设置里添加的文件夹,每个文件夹一组。
-//! 四个页签是同一份列表的三个视图:在一页勾的在另一页也保留,"应用"一次提交全部页签。
-//! 逻辑都在 `vg_core::loader`,这里只管界面。
+//! 🧩 Loader panel: four tabs (skills / Agents / plugins / MCP), sourced from folders added in settings, one group per folder.
+//! The four tabs are views of the same list: checks made on one tab persist on the others, and "应用" (Apply) commits all tabs at once.
+//! All logic lives in `vg_core::loader`; this only handles the UI.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -21,17 +21,17 @@ pub struct LoaderPanel {
     status: String,
 }
 
-/// 面板这一帧要 App 做的事
+/// What the App needs to do for the panel this frame
 #[derive(Default)]
 pub struct PanelOutput {
     pub close: bool,
-    /// 应用成功后要在终端里依次执行的重载命令
+    /// Reload commands to run in order in the terminal after a successful apply
     pub reloads: Vec<&'static str>,
-    /// 折叠状态变了,需要保存设置
+    /// Collapse state changed; settings need saving
     pub collapsed_changed: bool,
-    /// 空状态里点「添加文件夹…」选中的文件夹,App 加进设置后重新扫描
+    /// Folder chosen via "添加文件夹…" (Add folder...) in the empty state; the App adds it to settings and rescans
     pub add_folders: Vec<PathBuf>,
-    /// 空状态里点了「去设置」
+    /// "去设置" (Go to settings) was clicked in the empty state
     pub open_settings: bool,
 }
 
@@ -67,7 +67,7 @@ impl LoaderPanel {
             return out;
         };
 
-        // 页签(带数量:没点开过的页签值不值得看,数字说了算)
+        // Tabs (with counts: the number tells whether an unopened tab is worth a look)
         let labels: Vec<String> = Kind::ALL
             .iter()
             .map(|&kind| {
@@ -82,7 +82,7 @@ impl LoaderPanel {
         }
         ui.add_space(4.0);
 
-        // 当前目录 + 全部展开/收起 + 重新扫描
+        // Current directory + expand/collapse all + rescan
         let groups = groups(state, tab);
         let mut rescan = false;
         ui.horizontal(|ui| {
@@ -220,7 +220,7 @@ impl LoaderPanel {
                         self.status.push_str(&vg_core::tr!(",已发送 {}", "; sent {}", outcome.reloads.join(" + ")));
                         out.reloads = outcome.reloads;
                     }
-                    rescan = true; // 以磁盘上的实际状态刷新勾选
+                    rescan = true; // Refresh check states from what's actually on disk
                 }
                 if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() {
                     out.close = true;
@@ -235,7 +235,7 @@ impl LoaderPanel {
     }
 }
 
-/// 一项:勾选框 + 名字 + 无法加载的原因(徽标)。整行可点
+/// One item: checkbox + name + reason it can't load (badge). The whole row is clickable
 fn item_row(ui: &mut egui::Ui, p: &Palette, item: &mut loader::LoaderItem) {
     let enabled = item.blocker.is_none();
     let sense = if enabled { Sense::click() } else { Sense::hover() };
@@ -287,7 +287,7 @@ fn notice(ui: &mut egui::Ui, p: &Palette, text: &str) {
 }
 
 struct Group {
-    /// "<页签>/<文件夹>":同一个文件夹在不同页签里各自折叠
+    /// "<tab>/<folder>": the same folder collapses independently on each tab
     id: String,
     dir: Option<PathBuf>,
     title: String,
@@ -313,7 +313,7 @@ fn groups(state: &LoaderState, tab: Kind) -> Vec<Group> {
     result
 }
 
-/// 每一类靠不同的标记识别,笼统一句"这里没有"会让人猜不出自己的文件夹缺了哪个
+/// Each kind is detected by a different marker; a generic "nothing here" would leave people guessing what their folder is missing
 fn empty_message(no_folders: bool, tab: Kind) -> &'static str {
     if no_folders {
         return t(
@@ -347,7 +347,7 @@ mod tests {
 
     fn render(panel: &mut LoaderPanel, project: Option<&Path>, dirs: &[PathBuf], collapsed: &mut BTreeSet<String>) -> PanelOutput {
         let ctx = egui::Context::default();
-        // 和 App 一样先装字体:面板用到了自定义字重(FontFamily::Name),没装会 panic
+        // Install fonts first like the App does: the panel uses a custom weight (FontFamily::Name) and panics without it
         crate::fonts::install(&ctx, "");
         crate::style::apply(&ctx, &vg_core::Theme::DARK);
         let mut out = None;
@@ -376,7 +376,7 @@ mod tests {
             let out = render(&mut panel, Some(&proj), &dirs, &mut collapsed);
             assert!(!out.close && out.reloads.is_empty());
         }
-        // 没有工作目录
+        // No working directory
         let mut panel = LoaderPanel::default();
         panel.open(None, &dirs);
         render(&mut panel, None, &dirs, &mut collapsed);

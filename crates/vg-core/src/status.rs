@@ -1,64 +1,64 @@
-//! 窗格状态灯(四态,画法见 `vg-app` 的 `widgets::status_light`):
-//! - `Busy` 执行中:红色小风扇在转,不闪 —— 最常见、最不需要你管的状态,所以不抢眼;
-//! - `Done` 做完了、你还没看:黄绿交替闪;
-//! - `Normal` 看过了 / 空闲:绿灯常亮;
-//! - `Waiting` **卡住等你输入**(权限确认、y/n、密码):黄红交替闪,不响(只靠闪)。
+//! Pane status light (four states; drawn by `widgets::status_light` in `vg-app`):
+//! - `Busy` running: a small red fan spinning, no blinking - the most common state and the one that needs you least, so it stays unobtrusive;
+//! - `Done` finished but not yet seen: blinks yellow/green;
+//! - `Normal` seen / idle: steady green;
+//! - `Waiting` **stuck waiting for your input** (permission prompt, y/n, password): blinks yellow/red, silent (blink only).
 //!
-//! 黄 = 需要你过去一趟(做完要看、卡住要答),绿 = 不用管。
+//! Yellow = you need to go over there (look at a result, answer a prompt); green = nothing to do.
 //!
-//! 「看过」= 窗口在前台、这个窗格持有焦点满 [`SEEN_AFTER`](由 `vg-app` 的监视 tick 判断)。
+//! "Seen" = the window is in front and this pane has held focus for [`SEEN_AFTER`] (judged by `vg-app`'s monitor tick).
 //!
-//! - **精确模式**(见过 shell 集成的命令边界):命令开始 → 黄,命令结束 → 绿,绿灯保持到你来看或下一条命令。
-//!   例外:交互式全屏程序(claude、vim、less)对 shell 来说是一条很长的"命令",它的灯改由输出启发式决定,
-//!   否则整个会话都是黄的。
-//! - **兜底启发式**(没有 shell 集成):响铃,或"有过输出后安静 ≥ 阈值" → 绿;最近有输出 → 黄。
+//! - **Precise mode** (shell-integration command boundaries seen): command start -> yellow, command end -> green; green stays until you look or the next command.
+//!   Exception: an interactive full-screen program (claude, vim, less) is one very long "command" to the shell, so its light is decided by output heuristics instead,
+//!   otherwise the whole session would be yellow.
+//! - **Fallback heuristics** (no shell integration): a bell, or "output followed by silence >= threshold" -> green; recent output -> yellow.
 //!
-//! 交互式程序安静要满 [`TUI_SILENCE`] 才算做完(比普通命令的阈值长):claude / codex 两次工具调用之间
-//! 会停一下,阈值太短灯会在红风扇和黄绿交替闪之间来回跳。
+//! An interactive program must be silent for [`TUI_SILENCE`] to count as done (longer than for plain commands): claude / codex pause
+//! between tool calls, and with too short a threshold the light would flip back and forth between the red fan and yellow/green blinking.
 //!
-//! 交互式程序要**持续**输出满 [`TUI_SUSTAIN`] 才转红:claude 干活时转圈动画一直在刷,而刚启动的那一屏、
-//! 空闲时偶尔冒出的提示 / 用量通知只是零星一下,不算在干活。你打字的回显(按键后 [`ECHO_WINDOW`] 内的输出)
-//! 也不算。没红过就不会变黄绿交替闪:刚打开 claude 什么都没做,灯保持常亮绿。
+//! An interactive program turns red only after **sustained** output for [`TUI_SUSTAIN`]: claude's spinner keeps redrawing while it works, whereas the startup screen
+//! and the occasional hint / usage notice while idle are one-off blips, not work. Echo of your typing (output within [`ECHO_WINDOW`] of a keypress)
+//! doesn't count either. Without having gone red it never blinks yellow/green: just opening claude and doing nothing keeps the light steady green.
 //!
-//! 提示音比灯更严格:响铃和命令结束是程序**声明**自己做完了;"输出安静了"只是推断,在 TUI 里多半是错的——
-//! claude 在两次工具调用之间停顿,看起来和做完一模一样。所以 TUI 安静下来只改灯、不响;
-//! 兜底分支分不清这两种情况,也不去分,安静就响。
+//! The chime is stricter than the light: a bell and a command ending are the program **declaring** it is done; "output went quiet" is only an inference, and in a TUI it is usually wrong -
+//! claude pausing between tool calls looks exactly like being done. So a TUI going quiet only changes the light, no chime;
+//! the fallback branch can't tell the two cases apart and doesn't try: quiet means chime.
 
 use std::time::{Duration, Instant};
 
 use crate::i18n::t;
 
-/// 交互式全屏程序(claude、codex、vim…)安静多久才算做完
+/// How long an interactive full-screen program (claude, codex, vim...) must be silent to count as done
 pub const TUI_SILENCE: Duration = Duration::from_millis(4500);
 
-/// 窗格持有焦点(窗口在前台)满这么久才算「看过」:黄绿交替闪变常亮绿。快速切标签时扫过的灯不算
+/// The pane must hold focus (window in front) this long to count as "seen": yellow/green blinking becomes steady green. Lights glanced at while quickly switching tabs don't count
 pub const SEEN_AFTER: Duration = Duration::from_secs(1);
 
-/// 交互式程序的输出要连续(间隔不超过 [`BURST_GAP`])跨满这么久才算在干活(转红)
+/// An interactive program's output must be continuous (gaps no longer than [`BURST_GAP`]) over this span to count as working (turn red)
 pub const TUI_SUSTAIN: Duration = Duration::from_millis(1500);
 
-/// 两次输出间隔超过它,就算新的一阵输出
+/// A gap between two outputs longer than this starts a new burst
 pub const BURST_GAP: Duration = Duration::from_millis(1200);
 
-/// 按键后这么久内的输出算回显,不算程序在干活
+/// Output within this long after a keypress counts as echo, not the program working
 pub const ECHO_WINDOW: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SessionStatus {
-    /// 空闲,或做完后你已经看过(绿灯常亮)
+    /// Idle, or finished and you've already seen it (steady green)
     #[default]
     Normal,
-    /// 执行中(红色风扇)
+    /// Running (red fan)
     Busy,
-    /// 做完了、你还没看(黄绿交替闪)
+    /// Finished, not yet seen by you (blinks yellow/green)
     Done,
-    /// 命令还在跑,但安静下来了,而且屏幕末尾像是在问你(「Do you want to…」「[y/N]」「Password:」)。
-    /// 对 claude 来说就是等你批准工具调用——比「做完了」更需要你过去(黄红交替闪)
+    /// The command is still running but has gone quiet, and the end of the screen looks like a question ("Do you want to...", "[y/N]", "Password:").
+    /// For claude this means waiting for you to approve a tool call - it needs you more than "done" does (blinks yellow/red)
     Waiting,
 }
 
 impl SessionStatus {
-    /// 多个窗格汇总时的优先级:waiting > done > busy > normal
+    /// Priority when aggregating several panes: waiting > done > busy > normal
     pub fn priority(self) -> u8 {
         match self {
             SessionStatus::Normal => 0,
@@ -68,7 +68,7 @@ impl SessionStatus {
         }
     }
 
-    /// 灯在闪、值得你过去看(黄绿交替或黄红交替)
+    /// The light is blinking and worth going to look at (yellow/green or yellow/red)
     pub fn needs_attention(self) -> bool {
         matches!(self, SessionStatus::Done | SessionStatus::Waiting)
     }
@@ -83,13 +83,13 @@ impl SessionStatus {
     }
 }
 
-/// 一次推进所需的外部观测
+/// External observations needed for one step
 #[derive(Debug, Clone, Copy)]
 pub struct Observation {
     pub now: Instant,
-    /// 前台是交互式全屏程序(tty 处于 raw 模式)。未知按"普通命令"处理
+    /// The foreground is an interactive full-screen program (tty in raw mode). Unknown is treated as "plain command"
     pub interactive_app: bool,
-    /// 屏幕末尾看起来像一个等待回答的提示(见 [`looks_like_prompt`])
+    /// The end of the screen looks like a prompt waiting for an answer (see [`looks_like_prompt`])
     pub prompt_visible: bool,
 }
 
@@ -99,11 +99,11 @@ impl Observation {
     }
 }
 
-/// 屏幕最后几行是不是一个在等你回答的提示。只看最后几行非空文本(小写、去首尾空白),
-/// 命中其中一条即可。词表偏保守:宁可少亮橙灯,也别把普通输出当成提问
+/// Whether the last few lines of the screen are a prompt waiting for your answer. Only the last few non-empty lines are checked (lowercased, trimmed);
+/// matching any entry is enough. The word list is conservative: better to light orange too rarely than mistake ordinary output for a question
 pub fn looks_like_prompt(last_lines: &[String]) -> bool {
     const NEEDLES: &[&str] = &[
-        // claude code / 各类 agent 的权限确认
+        // permission prompts from claude code / various agents
         "do you want to",
         "yes, and don't ask again",
         "allow once",
@@ -111,7 +111,7 @@ pub fn looks_like_prompt(last_lines: &[String]) -> bool {
         "esc to cancel",
         "enter to confirm",
         "press enter to",
-        // 通用 y/n
+        // generic y/n
         "(y/n)",
         "[y/n]",
         "[y/n]",
@@ -122,10 +122,10 @@ pub fn looks_like_prompt(last_lines: &[String]) -> bool {
         "proceed?",
         "overwrite?",
         "are you sure",
-        // 密码
+        // passwords
         "password:",
         "passphrase",
-        // 中文
+        // Chinese
         "是否继续",
         "是否覆盖",
         "(是/否)",
@@ -146,7 +146,7 @@ pub fn looks_like_prompt(last_lines: &[String]) -> bool {
 pub struct StatusMachine {
     pub status: SessionStatus,
     last_output: Option<Instant>,
-    /// 当前这一阵「非回显」输出从哪一刻开始、最近一次在哪一刻(判断交互式程序是否持续在输出)
+    /// When the current burst of non-echo output started and when its latest output was (to tell whether an interactive program keeps outputting)
     burst_start: Option<Instant>,
     burst_last: Option<Instant>,
     last_input: Option<Instant>,
@@ -154,12 +154,12 @@ pub struct StatusMachine {
     bell_pending: bool,
     cmd_running: bool,
     cmd_ended_pending: bool,
-    /// 一旦见过命令边界就切到精确模式
+    /// Switches to precise mode once a command boundary has been seen
     integration_seen: bool,
 }
 
 impl StatusMachine {
-    // MARK: 信号
+    // MARK: signals
 
     pub fn note_output(&mut self, at: Instant) {
         let echo = self.last_input.is_some_and(|i| at >= i && at.duration_since(i) <= ECHO_WINDOW);
@@ -174,7 +174,7 @@ impl StatusMachine {
         self.has_activity = true;
     }
 
-    /// 你往这个窗格敲了键(之后一小会儿的输出算回显)
+    /// You typed into this pane (output shortly afterwards counts as echo)
     pub fn note_input(&mut self, at: Instant) {
         self.last_input = Some(at);
     }
@@ -183,7 +183,7 @@ impl StatusMachine {
         self.bell_pending = true;
     }
 
-    /// 新命令从干净的活动状态开始,TUI 的灯只按它自己的输出判断
+    /// A new command starts from a clean activity state; the TUI light is judged only by its own output
     pub fn note_command_start(&mut self) {
         self.cmd_running = true;
         self.integration_seen = true;
@@ -200,20 +200,20 @@ impl StatusMachine {
         }
     }
 
-    /// shell 正停在提示符上等你敲命令(只有见过 shell 集成才敢说是)
+    /// The shell is sitting at its prompt waiting for a command (only claimed once shell integration has been seen)
     pub fn at_prompt(&self) -> bool {
         self.integration_seen && !self.cmd_running
     }
 
-    /// shell 集成报告有命令在跑(没有集成时按输出活动推断:最近有过输出就算)
+    /// Shell integration reports a running command (without integration, inferred from output activity: any recent output counts)
     pub fn is_command_running(&self) -> bool {
         if self.integration_seen { self.cmd_running } else { self.has_activity }
     }
 
-    // MARK: 推进
+    // MARK: stepping
 
-    /// 你正在用的那个终端保持中性(不拿自己的灯烦自己)。`cmd_running` 反映真实状态,不清。
-    /// 返回状态是否变化。
+    /// The terminal you're using stays neutral (don't nag yourself with its own light). `cmd_running` reflects the real state and is not cleared.
+    /// Returns whether the status changed.
     pub fn reset(&mut self) -> bool {
         let changed = self.status != SessionStatus::Normal
             || self.has_activity
@@ -226,8 +226,8 @@ impl StatusMachine {
         changed
     }
 
-    /// 你正盯着的那个窗格:忙照常转红风扇(敲下回车就该看到它在干活),但不闪、也不响——
-    /// 你就在这儿,不需要提醒。返回状态是否变化。
+    /// The pane you're looking at: busy still spins the red fan (after pressing Enter you should see it working), but it doesn't blink or chime -
+    /// you're right here, no reminder needed. Returns whether the status changed.
     pub fn refresh_watched(&mut self, obs: Observation, silence: Duration) -> bool {
         let old = self.status;
         self.refresh(obs, silence);
@@ -237,7 +237,7 @@ impl StatusMachine {
         self.status != old
     }
 
-    /// 返回 `(状态是否变化, 这次变绿是否值得响提示音)`
+    /// Returns `(status changed, whether turning green this time deserves a chime)`
     pub fn refresh(&mut self, obs: Observation, silence: Duration) -> (bool, bool) {
         let old = self.status;
         let mut chimeworthy = false;
@@ -253,11 +253,11 @@ impl StatusMachine {
                 } else {
                     self.status = SessionStatus::Busy;
                 }
-                // 命令还在跑却安静了,屏幕末尾又像在提问:它在等你。只靠黄红交替闪提醒,不响
+                // The command is still running but quiet, and the end of the screen looks like a question: it's waiting for you. Signal only by yellow/red blinking, no chime
                 if self.is_quiet(obs.now, silence) && obs.prompt_visible {
                     self.status = SessionStatus::Waiting;
                 } else if self.status == SessionStatus::Waiting {
-                    // 提示消失(你答了)或又有输出:回到忙
+                    // The prompt went away (you answered) or there is new output: back to busy
                     self.status = SessionStatus::Busy;
                 }
             } else if self.cmd_ended_pending {
@@ -265,7 +265,7 @@ impl StatusMachine {
                 self.status = SessionStatus::Done;
                 chimeworthy = true;
             }
-            // 否则保持:做完的命令一直绿,直到你来看或开始下一条
+            // Otherwise hold: a finished command stays green until you look or start the next one
         } else if self.bell_pending {
             self.bell_pending = false;
             self.has_activity = false;
@@ -275,18 +275,18 @@ impl StatusMachine {
             self.advance_by_output(obs.now, silence);
             chimeworthy = self.status == SessionStatus::Done;
         }
-        // 只有变成「做完了」才响;等你输入只闪不响
+        // Chime only when becoming "done"; waiting for input only blinks, no chime
         let turned_done = old != SessionStatus::Done && self.status == SessionStatus::Done;
         (self.status != old, turned_done && chimeworthy)
     }
 
-    /// 自上次输出已经安静了 `silence`(从没输出过也算安静)
+    /// Whether it has been quiet for `silence` since the last output (never having output also counts as quiet)
     fn is_quiet(&self, now: Instant, silence: Duration) -> bool {
         self.last_output.is_none_or(|t| now.duration_since(t) >= silence)
     }
 
-    /// 交互式程序:持续输出满 [`TUI_SUSTAIN`] → 忙;忙过之后安静了 `silence` → 做完。
-    /// 零星的一下输出(启动画面、空闲时的提示、按键回显)不改灯
+    /// Interactive program: sustained output for [`TUI_SUSTAIN`] -> busy; quiet for `silence` after being busy -> done.
+    /// One-off blips of output (splash screen, idle hints, key echo) don't change the light
     fn advance_tui(&mut self, now: Instant, silence: Duration) {
         if !self.has_activity {
             return;
@@ -301,7 +301,7 @@ impl StatusMachine {
         }
     }
 
-    /// 最近有输出 → 忙;有过输出然后安静了 `silence` → 做完。完全没输出过就不动
+    /// Recent output -> busy; output followed by `silence` of quiet -> done. Never had output -> no change
     fn advance_by_output(&mut self, now: Instant, silence: Duration) {
         if !self.has_activity {
             return;
@@ -309,15 +309,15 @@ impl StatusMachine {
         let quiet = self.last_output.is_none_or(|t| now.duration_since(t) >= silence);
         if quiet {
             self.status = SessionStatus::Done;
-            self.has_activity = false; // 做完后,直到下一次输出前不再判断
+            self.has_activity = false; // after done, stop judging until the next output
         } else {
             self.status = SessionStatus::Busy;
         }
     }
 }
 
-/// shell 集成写的状态文件内容:`C <n>`(第 n 条命令开始)或 `D <n>`(第 n 条命令结束后回到提示符)。
-/// 用序号而不是只看 C/D:两次轮询之间跑完的快命令,只会留下 `D n`,序号变了就知道中间发生过一条命令。
+/// Contents of the status file written by shell integration: `C <n>` (command n started) or `D <n>` (back at the prompt after command n).
+/// Uses a sequence number rather than just C/D: a fast command that finishes between two polls only leaves `D n`; a changed number shows a command happened in between.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellMark {
     Started(u64),
@@ -330,9 +330,9 @@ impl ShellMark {
     }
 }
 
-/// 状态文件的完整内容。首行 `C <n>` 后面跟着命令原文(可能多行);`D <n> <exit>` 带上一条命令的退出码
-/// (老版本的钩子没有退出码,也照样解析)。命令原文与退出码喂给自然语言模式的 LLM,让「刚才为什么报错」
-/// 这类话有所指。
+/// The full contents of the status file. The first line `C <n>` is followed by the command text (possibly multi-line); `D <n> <exit>` carries the previous command's exit code
+/// (older hooks have no exit code and still parse). The command text and exit code are fed to the natural-language-mode LLM so that phrases like "why did that just fail"
+/// have something to refer to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFile {
     pub mark: ShellMark,
@@ -362,7 +362,7 @@ impl StateFile {
     }
 }
 
-/// 最近一条经 shell 集成看到的命令:原文与(回到提示符后)它的退出码
+/// The most recent command seen via shell integration: its text and (once back at the prompt) its exit code
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LastCommand {
     pub seq: u64,
@@ -371,7 +371,7 @@ pub struct LastCommand {
 }
 
 impl LastCommand {
-    /// 把状态文件的一次读取并进来:新命令开始 → 换成它;回到提示符 → 补上退出码
+    /// Merge one read of the status file: a new command starts -> switch to it; back at the prompt -> fill in the exit code
     pub fn absorb(slot: &mut Option<LastCommand>, file: &StateFile) {
         match file.mark {
             ShellMark::Started(n) => {
@@ -392,7 +392,7 @@ impl LastCommand {
     }
 }
 
-/// 把状态文件的变化翻译成命令开始/结束信号
+/// Translate status-file changes into command start/end signals
 #[derive(Debug, Default)]
 pub struct ShellMarkTracker {
     last: Option<ShellMark>,
@@ -410,7 +410,7 @@ impl ShellMarkTracker {
         match mark {
             ShellMark::Started(n) => {
                 if n > prev_seq && matches!(self.last, Some(ShellMark::Started(_))) {
-                    // 上一条在两次轮询之间结束了,又开始了新的一条
+                    // The previous one ended between two polls, and a new one has started
                     machine.note_command_start();
                     machine.note_command_end();
                 }
@@ -419,12 +419,12 @@ impl ShellMarkTracker {
             ShellMark::Prompt(n) => {
                 if n > 0 {
                     if n > prev_seq && !matches!(self.last, Some(ShellMark::Started(m)) if m == n) {
-                        // 整条命令都落在两次轮询之间:补一个开始
+                        // The whole command fell between two polls: synthesize a start
                         machine.note_command_start();
                     }
                     machine.note_command_end();
                 } else {
-                    // `D 0`:shell 刚启动到第一个提示符,只说明集成在工作
+                    // `D 0`: the shell has just reached its first prompt; it only shows the integration is working
                     machine.integration_seen = true;
                 }
             }
@@ -452,7 +452,7 @@ mod tests {
         assert_eq!(m.status, SessionStatus::Busy);
         assert_eq!(m.refresh(obs(t0 + Duration::from_secs(3)), SILENCE), (true, true));
         assert_eq!(m.status, SessionStatus::Done);
-        // 保持绿,不重复响
+        // Stay green, don't chime again
         assert_eq!(m.refresh(obs(t0 + Duration::from_secs(4)), SILENCE), (false, false));
     }
 
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(m.status, SessionStatus::Done);
     }
 
-    /// 模拟交互式程序在 `[from, to]` 秒之间每 0.5 秒输出一次(claude 干活时转圈动画就是这样一直刷)
+    /// Simulates an interactive program outputting every 0.5 s between `[from, to]` seconds (like claude's spinner redrawing while it works)
     fn work(m: &mut StatusMachine, t0: Instant, from: f32, to: f32) {
         let mut t = from;
         while t <= to + 1e-3 {
@@ -490,20 +490,20 @@ mod tests {
         work(&mut m, t0, 0.0, 2.0);
         assert_eq!(m.refresh(tui(at(t0, 2.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
-        // 工具调用之间停 3 秒:还算在干活,灯不跳
+        // A 3-second pause between tool calls: still counts as working, the light doesn't flip
         assert_eq!(m.refresh(tui(at(t0, 5.0)), SILENCE), (false, false));
         assert_eq!(m.status, SessionStatus::Busy);
         assert_eq!(m.refresh(tui(at(t0, 7.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Done);
-        // 零星一下输出(空闲时的提示)不改灯
+        // A one-off blip of output (an idle hint) doesn't change the light
         m.note_output(at(t0, 8.0));
         assert_eq!(m.refresh(tui(at(t0, 8.0)), SILENCE), (false, false));
         assert_eq!(m.status, SessionStatus::Done);
-        // 又持续输出:回到忙
+        // Sustained output again: back to busy
         work(&mut m, t0, 10.0, 12.0);
         assert_eq!(m.refresh(tui(at(t0, 12.0)), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
-        // TUI 响铃(claude 做完会响)才值得提示音
+        // Only a TUI bell (claude rings when done) deserves a chime
         m.note_bell();
         assert_eq!(m.refresh(tui(at(t0, 12.5)), SILENCE), (true, true));
     }
@@ -514,12 +514,12 @@ mod tests {
         let t0 = Instant::now();
         m.note_command_start();
         let tui = |now| Observation::new(now, true);
-        // 刚启动 claude:半秒内画完欢迎屏,之后安静 —— 不转红,也不变黄绿交替闪
+        // claude just started: welcome screen drawn within half a second, then quiet - no red, no yellow/green blinking
         work(&mut m, t0, 0.0, 0.5);
         assert_eq!(m.refresh(tui(at(t0, 0.5)), SILENCE), (false, false));
         assert_eq!(m.refresh(tui(at(t0, 6.0)), SILENCE), (false, false));
         assert_eq!(m.status, SessionStatus::Normal);
-        // 空闲时隔几秒冒一条提示 / 用量通知
+        // While idle, a hint / usage notice pops up every few seconds
         for s in [10.0, 18.0, 26.0] {
             m.note_output(at(t0, s));
             m.refresh(tui(at(t0, s)), SILENCE);
@@ -534,7 +534,7 @@ mod tests {
         let t0 = Instant::now();
         m.note_command_start();
         let tui = |now| Observation::new(now, true);
-        // 在 claude 输入框里连续打字 3 秒:每次输出都紧跟着按键
+        // Typing continuously in claude's input box for 3 seconds: every output closely follows a keypress
         let mut t = 0.0;
         while t <= 3.0 {
             m.note_input(at(t0, t));
@@ -543,7 +543,7 @@ mod tests {
             assert_eq!(m.status, SessionStatus::Normal, "typing at {t}s lit the light");
             t += 0.25;
         }
-        // 回车后 claude 开始干活,输出不再紧跟按键
+        // After Enter claude starts working; output no longer closely follows keypresses
         work(&mut m, t0, 4.0, 6.0);
         m.refresh(tui(at(t0, 6.0)), SILENCE);
         assert_eq!(m.status, SessionStatus::Busy);
@@ -556,18 +556,18 @@ mod tests {
         m.note_command_start();
         let tui = |now, prompt| Observation { now, interactive_app: true, prompt_visible: prompt };
         work(&mut m, t0, 0.0, 2.0);
-        assert_eq!(m.refresh(tui(at(t0, 2.0), true), SILENCE), (true, false)); // 刚有输出:忙,提示还不算
+        assert_eq!(m.refresh(tui(at(t0, 2.0), true), SILENCE), (true, false)); // just had output: busy, the prompt doesn't count yet
         assert_eq!(m.status, SessionStatus::Busy);
-        // 安静 2 秒就认出提问(不等 TUI 的做完阈值),只闪不响
+        // Recognizes the question after 2 s of quiet (without waiting for the TUI done threshold); blinks only, no chime
         assert_eq!(m.refresh(tui(at(t0, 5.0), true), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Waiting);
-        // 再安静下去也一直是等待,不会被当成做完
+        // Staying quiet longer remains waiting, never treated as done
         assert_eq!(m.refresh(tui(at(t0, 8.0), true), SILENCE), (false, false));
-        // 你回答了,程序又开始输出
+        // You answered and the program starts outputting again
         m.note_output(at(t0, 8.5));
         assert_eq!(m.refresh(tui(at(t0, 8.5), false), SILENCE), (true, false));
         assert_eq!(m.status, SessionStatus::Busy);
-        // 普通命令(非 raw)安静 + 提示 → 同样等待
+        // Plain command (not raw) quiet + prompt -> waiting as well
         let mut m2 = StatusMachine::default();
         m2.note_command_start();
         m2.note_output(t0);
@@ -585,7 +585,7 @@ mod tests {
         assert!(looks_like_prompt(&lines(&["是否继续?(是/否)"])));
         assert!(!looks_like_prompt(&lines(&["Compiling vg-core v0.1.0", "Finished dev profile"])));
         assert!(!looks_like_prompt(&lines(&["$ "])));
-        // 只看最后 8 行:老早的提问不算
+        // Only the last 8 lines are checked: an old question doesn't count
         let mut old: Vec<String> = lines(&["Do you want to continue?"]);
         old.extend((0..9).map(|i| format!("line {i}")));
         assert!(!looks_like_prompt(&old));
@@ -611,9 +611,9 @@ mod tests {
         m.note_command_end();
         assert!(m.refresh_watched(obs(t0), SILENCE));
         assert_eq!(m.status, SessionStatus::Normal);
-        // 做完的那一下已经被你看到了:之后切走也不会补亮绿灯
+        // The moment it finished was already seen by you: switching away afterwards won't light green again
         assert_eq!(m.refresh(obs(t0), SILENCE), (false, false));
-        // TUI:持续输出 → 忙,安静 → 回到平常;在提问也不亮黄
+        // TUI: sustained output -> busy, quiet -> back to normal; a question doesn't light yellow either
         m.note_command_start();
         let tui = |now| Observation { now, interactive_app: true, prompt_visible: true };
         work(&mut m, t0, 0.0, 2.0);
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(slot.as_ref().unwrap().text, "git push -u origin main");
         LastCommand::absorb(&mut slot, &d);
         assert_eq!(slot.as_ref().unwrap().exit_code, Some(1));
-        // 序号对不上的退出码不乱认
+        // An exit code with a mismatched sequence number isn't misattributed
         LastCommand::absorb(&mut slot, &StateFile::parse("D 9 0").unwrap());
         assert_eq!(slot.as_ref().unwrap().exit_code, Some(1));
     }
@@ -658,7 +658,7 @@ mod tests {
         let mut m = StatusMachine::default();
         let mut t = ShellMarkTracker::default();
         t.apply(ShellMark::Prompt(0), &mut m);
-        // 一条命令整个在两次轮询之间跑完:只看到 D 1
+        // A command runs entirely between two polls: only D 1 is seen
         t.apply(ShellMark::Prompt(1), &mut m);
         assert_eq!(m.refresh(obs(Instant::now()), SILENCE), (true, true));
         assert_eq!(m.status, SessionStatus::Done);
@@ -672,7 +672,7 @@ mod tests {
         t.apply(ShellMark::Started(1), &mut m);
         m.refresh(obs(Instant::now()), SILENCE);
         assert_eq!(m.status, SessionStatus::Busy);
-        t.apply(ShellMark::Started(1), &mut m); // 重复读到同一内容:无事发生
+        t.apply(ShellMark::Started(1), &mut m); // same content read again: nothing happens
         t.apply(ShellMark::Prompt(1), &mut m);
         assert_eq!(m.refresh(obs(Instant::now()), SILENCE), (true, true));
     }

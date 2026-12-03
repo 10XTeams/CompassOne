@@ -1,10 +1,10 @@
-//! 终端配色主题:前景/背景/光标 + 16 色 ANSI 调色板。与 Swift 版 Theme.swift 的四套内置主题一致。
+//! Terminal color themes: foreground/background/cursor + 16-color ANSI palette. Matches the four built-in themes of the Swift version's Theme.swift.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
 impl Rgb {
-    /// 解析 "#rrggbb" / "rrggbb";非法输入返回 None
+    /// Parse "#rrggbb" / "rrggbb"; invalid input returns None
     pub fn parse(raw: &str) -> Option<Rgb> {
         let s = raw.trim().trim_start_matches('#');
         if s.len() != 6 {
@@ -21,7 +21,7 @@ impl Rgb {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
-    /// 同时也是配置文件里 `theme =` 的取值
+    /// Also the value of `theme =` in the config file
     pub id: &'static str,
     pub display_name: &'static str,
     pub foreground: Rgb,
@@ -98,7 +98,7 @@ impl Theme {
         &Theme::DRACULA,
     ];
 
-    /// 按 id 查找,找不到回退到 dark
+    /// Look up by id, falling back to dark if not found
     pub fn named(id: &str) -> Theme {
         Theme::ALL
             .iter()
@@ -107,7 +107,7 @@ impl Theme {
             .unwrap_or(Theme::DARK)
     }
 
-    /// 配置文件显式指定 foreground/background 时覆盖
+    /// Overrides when the config file explicitly sets foreground/background
     pub fn overriding(mut self, fg: Option<Rgb>, bg: Option<Rgb>) -> Theme {
         if let Some(fg) = fg {
             self.foreground = fg;

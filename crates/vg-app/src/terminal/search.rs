@@ -1,5 +1,5 @@
-//! ⌘F:在滚动历史里搜索(回车下一个,⇧回车上一个)。按字面文本搜;全小写时忽略大小写。
-//! 命中项用选区标出来并滚动到可见,所以 ⌘C 能直接复制它。
+//! ⌘F: search the scrollback (Enter for next, ⇧Enter for previous). Literal text search; case-insensitive when all lowercase.
+//! The match is marked with the selection and scrolled into view, so ⌘C copies it directly.
 
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Boundary, Direction, Point, Side};
@@ -24,12 +24,12 @@ pub enum SearchResult {
 }
 
 impl SearchState {
-    /// 换查询词时从头(底部)开始找
+    /// When the query changes, start over from the top (bottom)
     pub fn reset(&mut self) {
         self.last = None;
     }
 
-    /// `forward`:向下(回车)还是向上(⇧回车)。首次搜索从最新的输出往上找——你要找的多半是刚才看到的
+    /// `forward`: down (Enter) or up (⇧Enter). The first search goes upward from the newest output -- what you're after is most likely what you just saw
     pub fn step(&mut self, session: &TerminalSession, forward: bool) -> SearchResult {
         if self.query.is_empty() {
             return SearchResult::Empty;
@@ -45,7 +45,7 @@ impl SearchState {
         let (direction, origin, side) = match (&self.last, forward) {
             (Some(m), true) => (Direction::Right, *m.end(), Side::Right),
             (Some(m), false) => (Direction::Left, *m.start(), Side::Left),
-            // 第一次:从屏幕最底部向上
+            // First time: upward from the very bottom of the screen
             (None, _) => (
                 Direction::Left,
                 Point::new(term.grid().bottommost_line(), term.grid().last_column()),
@@ -53,7 +53,7 @@ impl SearchState {
             ),
         };
         let found = term.search_next(regex, origin, direction, side, None);
-        // 从当前命中项出发时,search_next 可能又返回它自己:再走一步
+        // Starting from the current match, search_next may return the same match again: step once more
         let found = match (found, &self.last) {
             (Some(m), Some(last)) if m == *last => {
                 let next_origin = if forward { *m.end() } else { *m.start() };
@@ -78,7 +78,7 @@ impl SearchState {
     }
 }
 
-/// 把用户输入当字面文本:转义正则元字符
+/// Treats user input as literal text: escapes regex metacharacters
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {

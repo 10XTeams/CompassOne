@@ -1,7 +1,7 @@
-//! 一个终端会话 = 一个 PTY + 一个 shell + 一个 alacritty 终端状态机。
-//! PTY 读写在 alacritty 自己的 IO 线程里跑;UI 线程只在绘制时短暂加锁读网格。
-//! 状态灯、会话记录、claude 用量这些"每隔一会儿看一眼"的事放在 [`PaneShared`] 里,由后台监视线程推进
-//! (见 `monitor.rs`),这样窗口在后台、不重绘时提示音也照样会响。
+//! A terminal session = one PTY + one shell + one alacritty terminal state machine.
+//! PTY reads/writes run on alacritty's own IO thread; the UI thread only locks briefly to read the grid while drawing.
+//! "Check every so often" work such as status lights, session history, and claude usage lives in [`PaneShared`] and is driven by a background monitor thread
+//! (see `monitor.rs`), so the alert sound still plays when the window is in the background and not repainting.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -28,12 +28,12 @@ use vg_core::{paths, shell, SessionStatus, Settings, StatusMachine, Theme};
 use super::history::{line_text, SessionLogger};
 use super::proc::{self, PtyProbe};
 
-/// PTY IO 线程写、监视线程读的原子信号(不加锁,值幂等,竞争无害)
+/// Atomic signals written by the PTY IO thread and read by the monitor thread (lock-free; values are idempotent, races are harmless)
 pub struct Signals {
     epoch: Instant,
     last_output_ms: AtomicU64,
     output_seq: AtomicU64,
-    /// 最近一次往 PTY 写按键 / 文本的时刻(epoch 起的毫秒,+1 以便 0 表示从没写过)
+    /// When keys / text were last written to the PTY (ms since epoch, +1 so that 0 means never written)
     last_input_ms: AtomicU64,
     bell: AtomicBool,
 }
@@ -61,7 +61,7 @@ impl Signals {
     }
 }
 
-/// 把终端事件转回 UI 线程,并唤醒 egui 重绘
+/// Forwards terminal events back to the UI thread and wakes egui to repaint
 #[derive(Clone)]
 pub struct EventProxy {
     tx: Sender<Event>,
@@ -72,7 +72,7 @@ pub struct EventProxy {
 impl EventListener for EventProxy {
     fn send_event(&self, event: Event) {
         match event {
-            // 每读到一批 PTY 输出发一次
+            // Sent once per batch of PTY output read
             Event::Wakeup => self.signals.note_output(),
             Event::Bell => self.signals.bell.store(true, Ordering::Relaxed),
             other => {
@@ -107,23 +107,23 @@ struct StatusState {
     machine: StatusMachine,
     marks: ShellMarkTracker,
     seen_output_seq: u64,
-    /// shell 集成报告的最近一条命令及其退出码(喂给自然语言模式)
+    /// The most recent command and its exit code reported by shell integration (fed to natural-language mode)
     last_command: Option<LastCommand>,
-    /// 从哪一刻起你一直盯着这个窗格(`neutral` 连续为真);满 [`SEEN_AFTER`] 才算看过
+    /// Since when you've been watching this pane (`neutral` continuously true); counts as seen after [`SEEN_AFTER`]
     watched_since: Option<Instant>,
 }
 
-/// 状态机"安静多久算做完"
+/// How long the state machine must be quiet before it counts as done
 const SILENCE: Duration = Duration::from_secs(2);
-/// claude 用量每 4 次(约 2 秒)读一次。会话记录的写盘间隔在设置里调(`history_every`)
+/// claude usage is read every 4 ticks (about 2 seconds). The session history write interval is set in settings (`history_every`)
 const USAGE_EVERY: u64 = 4;
 
-/// 设置里的写盘秒数 → 监视线程的 tick 数(每 tick 0.5 秒)
+/// Write interval in seconds from settings -> monitor thread ticks (0.5 s per tick)
 fn history_ticks(seconds: u32) -> u64 {
     u64::from(seconds.clamp(*HISTORY_SAVE_RANGE.start(), *HISTORY_SAVE_RANGE.end())) * 2
 }
 
-/// 窗格里 UI 线程与监视线程共享的部分
+/// The part of a pane shared between the UI thread and the monitor thread
 pub struct PaneShared {
     pub term: Arc<FairMutex<Term<EventProxy>>>,
     signals: Arc<Signals>,
@@ -136,19 +136,19 @@ pub struct PaneShared {
     shell_pid: Option<u32>,
     state_file: PathBuf,
     scrollback: AtomicUsize,
-    /// 会话记录每隔多少个 tick 写一次盘
+    /// Write session history to disk every this many ticks
     history_every: AtomicU64,
-    /// UI 设置:这是你正盯着的那个窗格(窗口在前台、它持有焦点)。盯满 [`SEEN_AFTER`] 算看过:
-    /// 忙照常转红风扇,但不闪、不响,不拿自己的灯烦自己
+    /// Set by the UI: this is the pane you're watching (window in front, pane has focus). Counts as seen after [`SEEN_AFTER`]:
+    /// busy still spins the red fan, but no blinking or sound; your own light shouldn't nag you
     pub neutral: AtomicBool,
 }
 
-/// 一次监视 tick 的结果
+/// Result of one monitor tick
 #[derive(Default)]
 pub struct TickResult {
     pub changed: bool,
     pub chime: bool,
-    /// 这一 tick 灯变成了「值得你过去看」的状态(黄绿 / 黄红交替),带上状态与窗格名,供系统通知用
+    /// This tick the light switched to a "worth going to look" state (yellow-green / yellow-red alternating), with status and pane name, for system notifications
     pub attention: Option<(SessionStatus, String)>,
 }
 
@@ -165,17 +165,17 @@ impl PaneShared {
         self.cwd.lock().unwrap().clone()
     }
 
-    /// shell 正停在提示符上(zsh 集成下才知道);点击移动光标只在这时做
+    /// The shell is sitting at a prompt (only known with zsh integration); click-to-move-cursor only happens then
     pub fn at_prompt(&self) -> bool {
         self.status.lock().unwrap().machine.at_prompt()
     }
 
-    /// 最近一条经 shell 集成看到的命令(没有 zsh 集成时为 None)
+    /// The most recent command seen via shell integration (None without zsh integration)
     pub fn last_command(&self) -> Option<LastCommand> {
         self.status.lock().unwrap().last_command.clone()
     }
 
-    /// 监视线程每 0.5 秒调一次
+    /// Called by the monitor thread every 0.5 seconds
     pub fn tick(&self, n: u64) -> TickResult {
         let mut result = TickResult::default();
         {
@@ -186,7 +186,7 @@ impl PaneShared {
                 st.marks.apply(file.mark, &mut st.machine);
                 LastCommand::absorb(&mut st.last_command, &file);
             }
-            // 先记按键再记输出:同一个 tick 里的回显要能认出来
+            // Record keys before output: echoes within the same tick must be recognizable
             let input_ms = self.signals.last_input_ms.load(Ordering::Relaxed);
             if input_ms > 0 {
                 st.machine.note_input(self.signals.epoch + Duration::from_millis(input_ms - 1));
@@ -201,7 +201,7 @@ impl PaneShared {
                 st.machine.note_bell();
             }
             let interactive_app = self.probe.as_ref().and_then(PtyProbe::is_raw_mode) == Some(true);
-            // 只在命令还在跑时才去读屏幕判断是否在提问(每 0.5 s 一次,十来行,很便宜)
+            // Only read the screen to check for a question while a command is still running (every 0.5 s, a dozen lines, very cheap)
             let prompt_visible = st.machine.is_command_running() && self.screen_looks_like_prompt();
             let now = Instant::now();
             let obs = Observation { now, interactive_app, prompt_visible };
@@ -214,16 +214,16 @@ impl PaneShared {
                 let old = st.machine.status;
                 let (changed, chime) = st.machine.refresh(obs, SILENCE);
                 let new = st.machine.status;
-                // 刚切过来、还没盯满一秒的窗格照常推进,但你人已经在这儿了:不响、不发通知
+                // A pane you just switched to and haven't watched for a full second still advances, but you're already here: no sound, no notification
                 let chime = chime && !watched;
-                // 系统通知:做完(该响的那种)或刚开始等你输入。等你输入不响,但窗口在后台时仍值得一条通知
+                // System notification: done (the kind that plays a sound) or just started waiting for input. Waiting for input is silent, but still worth a notification when the window is in the background
                 let notify = !watched && (chime || (new == SessionStatus::Waiting && old != SessionStatus::Waiting));
                 let attention = notify.then(|| (new, self.folder_name()));
                 result = TickResult { changed, chime, attention };
             }
         }
 
-        // 当前目录:问操作系统,不依赖 shell 集成。拿不到时保留上次的值,别让标签名闪回
+        // Current directory: ask the OS, don't rely on shell integration. If unavailable, keep the last value so the tab name doesn't flicker back
         if let Some(dir) = self.shell_pid.and_then(proc::process_cwd) {
             let mut cwd = self.cwd.lock().unwrap();
             if cwd.as_ref() != Some(&dir) {
@@ -250,7 +250,7 @@ impl PaneShared {
         result
     }
 
-    /// 窗格所在目录的文件夹名(家目录为 ~),通知里用
+    /// Folder name of the pane's directory (~ for home), used in notifications
     fn folder_name(&self) -> String {
         match self.cwd() {
             Some(dir) if dir == paths::home_dir() => "~".into(),
@@ -259,12 +259,12 @@ impl PaneShared {
         }
     }
 
-    /// 屏幕最后几行像不像一个等待回答的提示(权限确认、y/n、密码)
+    /// Whether the last few lines of the screen look like a prompt waiting for an answer (permission confirmation, y/n, password)
     fn screen_looks_like_prompt(&self) -> bool {
         let term = self.term.lock();
         let rows = term.grid().screen_lines();
         let cursor_row = term.grid().cursor.point.line.0.max(0) as usize;
-        // 看光标所在行往上十来行:提问总在光标附近,屏幕更下面是空的
+        // Look at a dozen lines up from the cursor line: questions are always near the cursor, and the screen below it is empty
         let end = (cursor_row + 1).min(rows);
         let start = end.saturating_sub(12);
         let lines: Vec<String> = (start..end).map(|i| line_text(&term, Line(i as i32))).collect();
@@ -285,8 +285,8 @@ impl PaneShared {
     }
 }
 
-/// 窗格的输入口:往 PTY 写字节、读当前屏幕。可以克隆到别的线程(手机输入的服务线程),
-/// 这样 Mac 不重绘(锁屏、窗口最小化)时手机发来的输入照样能写进去
+/// A pane's input handle: write bytes to the PTY, read the current screen. Can be cloned to other threads (the phone input server thread),
+/// so input from the phone still gets written even when the Mac isn't repainting (locked screen, minimized window)
 #[derive(Clone)]
 pub struct PaneHandle {
     pub shared: Arc<PaneShared>,
@@ -311,7 +311,7 @@ impl PaneHandle {
             *term.mode()
         };
         if mode.contains(TermMode::BRACKETED_PASTE) {
-            // 去掉内容里的结束标记,防止粘贴内容"逃出"括号模式直接执行
+            // Strip the end marker from the content so pasted content can't "escape" bracketed paste mode and execute directly
             let clean = text.replace("\x1b[201~", "");
             self.write(format!("\x1b[200~{clean}\x1b[201~").into_bytes());
         } else {
@@ -319,7 +319,7 @@ impl PaneHandle {
         }
     }
 
-    /// 程序开着应用光标模式(方向键要发 `ESC O x`)
+    /// The program has application cursor mode on (arrow keys must send `ESC O x`)
     pub fn app_cursor(&self) -> bool {
         self.shared.term.lock().mode().contains(TermMode::APP_CURSOR)
     }
@@ -347,8 +347,8 @@ pub struct TerminalSession {
 }
 
 impl TerminalSession {
-    /// `cwd`:shell 的起始目录。分屏时传入原窗格的目录,新格就接着在同一处干活;
-    /// None、或目录已经不存在时回到家目录。
+    /// `cwd`: the shell's starting directory. When splitting, pass the original pane's directory so the new pane keeps working in the same place;
+    /// None, or a directory that no longer exists, falls back to the home directory.
     pub fn spawn(
         ctx: &egui::Context,
         size: GridSize,
@@ -366,7 +366,7 @@ impl TerminalSession {
         let term = Term::new(config, &TermSize::new(size.cols as usize, size.rows as usize), proxy.clone());
         let term = Arc::new(FairMutex::new(term));
 
-        // 状态文件按 App 进程 + 窗格编号区分;先清掉可能的残留
+        // State files are keyed by App process + pane number; clear any leftovers first
         let state_file = paths::run_dir().join(format!("{}-{id}.state", std::process::id()));
         let _ = std::fs::create_dir_all(paths::run_dir());
         let _ = std::fs::remove_file(&state_file);
@@ -419,33 +419,33 @@ impl TerminalSession {
         self.io.write(bytes);
     }
 
-    /// 只把文本打到光标处,不回车(语音上屏的唯一入口,执行永远由用户按回车)
+    /// Only types text at the cursor, without Enter (the sole entry point for voice input; execution is always triggered by the user pressing Enter)
     pub fn type_text(&self, text: &str) {
         self.io.type_text(text);
     }
 
-    /// 按粘贴的方式写入:程序开着括号粘贴就包起来(内容里的换行不会逐行执行),否则把换行转成回车
+    /// Write as a paste: wrap it if the program has bracketed paste on (newlines in the content won't execute line by line), otherwise convert newlines to carriage returns
     pub fn paste(&self, text: &str) {
         self.io.paste(text);
     }
 
-    /// 能在别的线程里写入、读屏幕的把手(手机输入的服务线程用)
+    /// A handle that can write and read the screen from other threads (used by the phone input server thread)
     pub fn handle(&self) -> PaneHandle {
         self.io.clone()
     }
 
-    /// 改这个窗格保留的历史行数,立即生效(缩小会马上丢掉最老的行)
+    /// Change how many history lines this pane keeps, effective immediately (shrinking drops the oldest lines right away)
     pub fn set_scrollback(&self, lines: usize) {
         self.shared.scrollback.store(lines, Ordering::Relaxed);
         self.term.lock().set_options(TermConfig { scrolling_history: lines, ..TermConfig::default() });
     }
 
-    /// 改会话记录的写盘间隔(秒),下一个 tick 起生效
+    /// Change the session history write interval (seconds), effective from the next tick
     pub fn set_history_interval(&self, seconds: u32) {
         self.shared.history_every.store(history_ticks(seconds), Ordering::Relaxed);
     }
 
-    /// ⌘K:发 Ctrl-L,shell 重绘并清屏
+    /// Cmd-K: send Ctrl-L so the shell redraws and clears the screen
     pub fn clear_screen(&self) {
         self.write(&b"\x0c"[..]);
     }
@@ -459,7 +459,7 @@ impl TerminalSession {
         let _ = self.io.sender.send(Msg::Resize(size.window_size()));
     }
 
-    /// 处理终端发回来的事件(标题、需要回写 PTY 的查询应答…)
+    /// Handle events sent back by the terminal (title, query replies that need writing back to the PTY...)
     pub fn pump_events(&mut self, theme: &Theme, clipboard_out: &mut Option<String>) {
         while let Ok(event) = self.events.try_recv() {
             match event {
@@ -483,18 +483,18 @@ impl TerminalSession {
         }
     }
 
-    /// shell 当前所在目录(喂给命令生成)。不依赖 shell 集成,直接问操作系统。
+    /// The shell's current directory (fed to command generation). Doesn't rely on shell integration; asks the OS directly.
     pub fn current_directory(&self) -> Option<PathBuf> {
         self.shared.shell_pid.and_then(proc::process_cwd)
     }
 
-    /// 屏幕可见区域最后 `max_lines` 行非空内容(不含滚出去的历史),喂给自然语言模式当现场。
-    /// 不管当前滚到哪,看的都是实时屏幕;末尾的空行去掉。
+    /// The last `max_lines` non-empty lines of the visible screen (excluding scrolled-out history), fed to natural-language mode as context.
+    /// Always looks at the live screen regardless of scroll position; trailing blank lines are removed.
     pub fn screen_tail(&self, max_lines: usize) -> String {
         self.io.screen_tail(max_lines)
     }
 
-    /// 标签页显示名:当前目录的文件夹名(家目录显示 ~),拿不到时用终端标题
+    /// Tab display name: folder name of the current directory (~ for home), falling back to the terminal title
     pub fn display_name(&self) -> String {
         match self.shared.cwd() {
             Some(dir) if dir == paths::home_dir() => "~".into(),
@@ -506,7 +506,7 @@ impl TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
-        // 窗格关闭前把屏幕上剩下的行也写进记录
+        // Before the pane closes, also write the lines remaining on screen into the history
         self.shared.flush_history(true);
         let _ = std::fs::remove_file(&self.shared.state_file);
         let _ = self.io.sender.send(Msg::Shutdown);
@@ -520,7 +520,7 @@ fn short_name(program: &str) -> String {
         .unwrap_or_else(|| program.to_string())
 }
 
-/// 类 Unix 下以登录 shell 启动(读 .zprofile / .bash_profile,拿到完整 PATH)
+/// On Unix-like systems, start as a login shell (reads .zprofile / .bash_profile to get the full PATH)
 fn login_args(program: &str) -> Vec<String> {
     if cfg!(windows) {
         return vec!["-NoLogo".into()];
@@ -536,7 +536,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
-    /// 测试别往真实的 history 目录里写
+    /// Tests must not write into the real history directory
     fn test_settings() -> Settings {
         Settings { save_history: false, ..Settings::default() }
     }
@@ -568,7 +568,7 @@ mod tests {
         false
     }
 
-    /// 分屏继承目录:传入的 cwd 就是 shell 的起始目录;不存在的目录回到家目录
+    /// Split inherits the directory: the given cwd is the shell's starting directory; a nonexistent directory falls back to home
     #[test]
     fn spawn_starts_in_given_directory() {
         let ctx = egui::Context::default();
@@ -594,7 +594,7 @@ mod tests {
         assert_eq!(s.shared.cwd(), Some(paths::home_dir()));
     }
 
-    /// 端到端:真 shell + PTY + 模拟器。typed 文本不带回车,不会执行;回车后才执行
+    /// End to end: real shell + PTY + emulator. Typed text has no Enter and doesn't run; it only runs after Enter
     #[test]
     fn runs_a_real_shell() {
         let ctx = egui::Context::default();
@@ -630,7 +630,7 @@ mod tests {
         assert!(s.exited, "exit not detected");
     }
 
-    /// 一帧 headless egui 渲染:终端控件能布局、resize、出图元且不 panic
+    /// One frame of headless egui rendering: the terminal widget can lay out, resize, and emit primitives without panicking
     #[test]
     fn view_renders_headless() {
         use crate::terminal::view::{self, InputState, ViewOptions};
@@ -652,17 +652,17 @@ mod tests {
             assert!(out.actions.is_empty());
         });
         assert!(!out.shapes.is_empty());
-        out.textures_delta.clear(); // headless:没有渲染器消费纹理更新
+        out.textures_delta.clear(); // headless: no renderer consumes texture updates
         use alacritty_terminal::grid::Dimensions;
         let term = s.term.lock();
         assert!(term.grid().columns() > 80, "view should resize the grid to the available width");
     }
 
-    /// 状态灯端到端:真 zsh 的钩子写状态文件 → 监视 tick → 红 → 黄绿交替闪 + 该响提示音
+    /// Status light end to end: real zsh hooks write the state file -> monitor tick -> red -> yellow-green alternating blink + alert sound due
     #[test]
     fn status_follows_shell_integration() {
         if !shell::default_shell().ends_with("zsh") {
-            return; // 命令边界集成目前只装在 zsh 上
+            return; // command-boundary integration is currently only installed for zsh
         }
         let ctx = egui::Context::default();
         let size = GridSize { cols: 100, rows: 30, cell_w: 8, cell_h: 16 };
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(s.shared.status(), SessionStatus::Done);
         assert!(chimed, "command end should earn the chime");
 
-        // 你盯着的窗格:刚切过来还在闪,盯满一秒才算看过,交替闪变常亮绿
+        // The pane you're watching: still blinking right after switching; only after a full second does it count as seen, and the alternating blink becomes steady green
         s.shared.neutral.store(true, Ordering::Relaxed);
         s.shared.tick(n);
         assert_eq!(s.shared.status(), SessionStatus::Done);
@@ -705,7 +705,7 @@ mod tests {
         s.pump_events(&Theme::DARK, &mut clip);
     }
 
-    /// 输入法组字残留:组字时窗格失焦(结束通知落到别处),或之后直接来了普通文字,残留的拼音都要清掉
+    /// IME composition leftovers: if the pane loses focus mid-composition (the end notification lands elsewhere), or plain text arrives next, leftover pinyin must be cleared
     #[test]
     fn stale_preedit_is_cleared() {
         use crate::terminal::view::{self, InputState, ViewOptions};
@@ -729,13 +729,13 @@ mod tests {
         let preedit = || egui::Event::Ime(egui::ImeEvent::Preedit { text: "OPERA".into(), active_range_chars: None });
         frame(vec![], true, &mut s, &mut state);
 
-        // 组字中来了普通文字
+        // Plain text arrives mid-composition
         frame(vec![preedit()], true, &mut s, &mut state);
         assert_eq!(state.preedit, "OPERA");
         frame(vec![egui::Event::Text("x".into())], true, &mut s, &mut state);
         assert_eq!(state.preedit, "");
 
-        // 组字中焦点被别的控件拿走
+        // Focus taken by another widget mid-composition
         frame(vec![preedit()], true, &mut s, &mut state);
         assert_eq!(state.preedit, "OPERA");
         frame(vec![], false, &mut s, &mut state);
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(state.preedit, "");
     }
 
-    /// 选择 + 复制端到端:真实 egui 指针事件双击一个词,再发复制事件,检查剪贴板输出
+    /// Select + copy end to end: real egui pointer events double-click a word, then send a copy event and check clipboard output
     #[test]
     fn double_click_selects_word_and_copies() {
         use crate::terminal::view::{self, InputState, ViewOptions};
@@ -765,15 +765,15 @@ mod tests {
             out.textures_delta.clear();
             out.platform_output.commands
         };
-        frame(vec![], &mut s, &mut state); // 首帧:布局、获得焦点
+        frame(vec![], &mut s, &mut state); // first frame: layout, gain focus
 
-        // 找到词的位置,算出屏幕坐标
+        // Find the word's position and compute screen coordinates
         let font = egui::FontId::monospace(13.0);
         let (cw, ch) = ctx.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font)));
         let text = screen_text(&s);
         let (row, line) = text.lines().enumerate().find(|(_, l)| l.contains("vgword")).unwrap();
         let byte = line.find("vgword").unwrap();
-        let col = line[..byte].chars().count() + 2; // 点在词中间
+        let col = line[..byte].chars().count() + 2; // click in the middle of the word
         let pos = egui::pos2((col as f32 + 0.5) * cw, (row as f32 + 0.5) * ch);
 
         let click = |pressed| egui::Event::PointerButton {
@@ -800,8 +800,8 @@ mod tests {
         );
     }
 
-    /// 链接端到端:⌘+悬停在 URL 上光标变手形,⌘+点击把地址(去掉句尾标点)交给 App 打开且不动选区;
-    /// 不按 ⌘ 点击还是普通选区;⌘+点在非链接文字上也不打开
+    /// Links end to end: Cmd+hover over a URL turns the cursor into a hand, Cmd+click hands the address (trailing punctuation stripped) to the App to open without touching the selection;
+    /// clicking without Cmd still makes a normal selection; Cmd+click on non-link text doesn't open anything
     #[test]
     fn cmd_click_opens_link() {
         use crate::terminal::view::{self, InputState, ViewOptions};
@@ -816,7 +816,7 @@ mod tests {
         let opts = ViewOptions { theme: &theme, font_size: 13.0, hold: Duration::from_millis(250), ptt_enabled: true, ptt_key: egui::Key::Space, grab_focus: true };
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0));
         let frame = |mut events: Vec<egui::Event>, modifiers: egui::Modifiers, s: &mut TerminalSession, state: &mut InputState| {
-            // egui 从 ModifiersChanged 事件里记住当前按着的修饰键
+            // egui remembers the currently held modifiers from ModifiersChanged events
             events.insert(0, egui::Event::ModifiersChanged(modifiers));
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let mut open_url = None;
@@ -836,33 +836,33 @@ mod tests {
         let at = |col: usize| egui::pos2((col as f32 + 0.5) * cw, (row as f32 + 0.5) * ch);
         let press = |pos, modifiers, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
         let on_link = at(link_col + 10);
-        let off_link = at(link_col.saturating_sub(3)); // "see" 这个词上
+        let off_link = at(link_col.saturating_sub(3)); // on the word "see"
 
-        // ⌘+悬停:手形光标,还没打开
+        // Cmd+hover: hand cursor, not opened yet
         let (url, icon) = frame(vec![egui::Event::PointerMoved(on_link)], egui::Modifiers::COMMAND, &mut s, &mut state);
         assert_eq!(url, None);
         assert_eq!(icon, egui::CursorIcon::PointingHand);
 
-        // ⌘+点击:交出去掉句尾句号的地址,选区不动
+        // Cmd+click: hands over the address with the trailing period stripped; selection unchanged
         let (url, _) = frame(vec![press(on_link, egui::Modifiers::COMMAND, true)], egui::Modifiers::COMMAND, &mut s, &mut state);
         assert_eq!(url.as_deref(), Some("https://example.com/vg?x=1"));
         frame(vec![press(on_link, egui::Modifiers::COMMAND, false)], egui::Modifiers::COMMAND, &mut s, &mut state);
         assert!(s.term.lock().selection.is_none());
 
-        // ⌘+点在普通文字上:不打开,按普通点击处理
+        // Cmd+click on plain text: doesn't open, handled as a normal click
         let (url, icon) = frame(vec![egui::Event::PointerMoved(off_link), press(off_link, egui::Modifiers::COMMAND, true)], egui::Modifiers::COMMAND, &mut s, &mut state);
         assert_eq!(url, None);
         assert_ne!(icon, egui::CursorIcon::PointingHand);
         frame(vec![press(off_link, egui::Modifiers::COMMAND, false)], egui::Modifiers::COMMAND, &mut s, &mut state);
 
-        // 不按 ⌘ 点链接:不打开
+        // Clicking a link without Cmd: doesn't open
         let (url, icon) = frame(vec![egui::Event::PointerMoved(on_link), press(on_link, egui::Modifiers::NONE, true)], egui::Modifiers::NONE, &mut s, &mut state);
         assert_eq!(url, None);
         assert_ne!(icon, egui::CursorIcon::PointingHand);
         frame(vec![press(on_link, egui::Modifiers::NONE, false)], egui::Modifiers::NONE, &mut s, &mut state);
     }
 
-    /// 搜索端到端:输出两处标记,⌘F 先命中最新的,再往上是更早的,再往下回到最新的;找不到的报 NotFound
+    /// Search end to end: output two markers; Cmd-F hits the newest first, going up finds the older one, going down returns to the newest; not found reports NotFound
     #[test]
     fn search_walks_matches() {
         use crate::terminal::search::{SearchResult, SearchState};
@@ -870,7 +870,7 @@ mod tests {
         let size = GridSize { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
         let s = TerminalSession::spawn(&ctx, size, 1000, &test_settings(), 95, None).unwrap();
         s.write(&b"printf 'vgfind-one\\nfiller\\nvgfind-two\\n'\r"[..]);
-        // 标记出现两次:一次在敲进去的命令里,一次在输出里
+        // The marker appears twice: once in the typed command, once in the output
         let deadline = Instant::now() + Duration::from_secs(15);
         while screen_text(&s).matches("vgfind-two").count() < 2 {
             assert!(Instant::now() < deadline, "{}", screen_text(&s));
@@ -899,7 +899,7 @@ mod tests {
         assert_eq!(missing.step(&s, false), SearchResult::NotFound);
     }
 
-    /// 分屏:两个窗格并排渲染,只有当前窗格拿键盘焦点;点另一个窗格会报告 clicked
+    /// Split: two panes render side by side, only the current pane gets keyboard focus; clicking the other pane reports clicked
     #[test]
     fn split_panes_focus_and_click() {
         use crate::split::{Axis, Node};
@@ -941,7 +941,7 @@ mod tests {
         let focused = ctx.memory(|m| m.focused());
         assert!(focused.is_some(), "active pane should own keyboard focus");
 
-        // 点右半边
+        // Click the right half
         let pos = egui::pos2(600.0, 200.0);
         let press = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let clicked = frame(vec![egui::Event::PointerMoved(pos), press(true)]);

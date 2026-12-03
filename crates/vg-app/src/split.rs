@@ -1,16 +1,16 @@
-//! 标签页的分屏布局:一个终端(叶子),或一行/一列子节点(分支)。分支可嵌套,所以能拼出任意排布。
-//! 纯数据 + 纯函数,规则与 Swift 版 `SplitNode` 一致。
+//! A tab's split layout: one terminal (leaf), or a row/column of children (branch). Branches can nest, so any arrangement can be built.
+//! Pure data + pure functions; the rules match the Swift version's `SplitNode`.
 //!
-//! 分支给每个孩子一个**权重**,尺寸按权重比例分配;权重全相等就是等分。拖动分隔线只改相邻两个孩子的权重
-//! (两者之和不变,其余兄弟不动)。
+//! A branch gives each child a **weight**, and sizes are distributed in proportion to the weights; equal weights mean an even split. Dragging a divider only changes the weights of the two adjacent children
+//! (their sum stays the same; other siblings don't move).
 
 use egui::{pos2, Rect};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Axis {
-    /// 左右排列(⌘D)
+    /// Side by side (Cmd-D)
     Horizontal,
-    /// 上下排列(⌘⇧D)
+    /// Stacked top to bottom (Cmd-Shift-D)
     Vertical,
 }
 
@@ -38,28 +38,28 @@ impl Dir {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node<Id> {
     Leaf(Id),
-    /// 方向、孩子、各孩子的权重(与孩子一一对应,只看比例)
+    /// Direction, children, and each child's weight (one per child; only the ratios matter)
     Branch(Axis, Vec<Node<Id>>, Vec<f32>),
 }
 
-/// 两个相邻孩子之间的分隔线,拖它就调整这两个孩子的比例
+/// The divider between two adjacent children; dragging it adjusts the ratio of those two children
 #[derive(Debug, Clone, PartialEq)]
 pub struct Divider {
-    /// 从根到该分支每层走第几个孩子
+    /// Which child to take at each level from the root to this branch
     pub path: Vec<usize>,
-    /// 分隔线在第 `index` 与第 `index + 1` 个孩子之间
+    /// The divider is between child `index` and child `index + 1`
     pub index: usize,
     pub axis: Axis,
-    /// 间隙本身(1 pt 宽),鼠标判定区由调用方外扩
+    /// The gap itself (1 pt wide); the caller expands the mouse hit area
     pub rect: Rect,
-    /// 这两个孩子合起来沿 `axis` 的起止坐标(含中间的间隙)
+    /// Start and end coordinates along `axis` of the two children combined (including the gap between them)
     pub span: (f32, f32),
 }
 
-/// 每个窗格沿拖动方向至少保留这么多点,拖不到看不见
+/// Each pane keeps at least this many points along the drag direction, so it can't be dragged out of sight
 pub const MIN_PANE: f32 = 60.0;
 
-/// 沿 `axis` 把 `rect` 按权重切成若干格,格间留 `gap`。最后一格贴齐末端,避免浮点误差留缝
+/// Split `rect` along `axis` into cells by weight, leaving `gap` between cells. The last cell snaps to the end to avoid gaps from floating-point error
 fn slots(rect: Rect, axis: Axis, weights: &[f32], gap: f32) -> Vec<Rect> {
     let n = weights.len();
     let total: f32 = weights.iter().sum::<f32>().max(f32::EPSILON);
@@ -85,13 +85,13 @@ fn slots(rect: Rect, axis: Axis, weights: &[f32], gap: f32) -> Vec<Rect> {
 }
 
 impl<Id: Copy + PartialEq> Node<Id> {
-    /// 等分的分支
+    /// An evenly split branch
     pub fn branch(axis: Axis, children: Vec<Node<Id>>) -> Node<Id> {
         let weights = vec![1.0; children.len()];
         Node::Branch(axis, children, weights)
     }
 
-    /// 所有终端,按视觉顺序(左→右 / 上→下)
+    /// All terminals, in visual order (left -> right / top -> bottom)
     pub fn leaves(&self) -> Vec<Id> {
         match self {
             Node::Leaf(id) => vec![*id],
@@ -103,7 +103,7 @@ impl<Id: Copy + PartialEq> Node<Id> {
         self.leaves().contains(&id)
     }
 
-    /// 每个窗格在 `rect` 里的位置,兄弟之间留 `gap`(间隙露出底色,就是分隔线)。顺序与 `leaves` 一致
+    /// Each pane's position within `rect`, with `gap` between siblings (the gap shows the background, which is the divider). Same order as `leaves`
     pub fn frames(&self, rect: Rect, gap: f32) -> Vec<(Id, Rect)> {
         match self {
             Node::Leaf(id) => vec![(*id, rect)],
@@ -115,7 +115,7 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 所有分隔线(与 `frames` 用同一套几何)
+    /// All dividers (same geometry as `frames`)
     pub fn dividers(&self, rect: Rect, gap: f32) -> Vec<Divider> {
         let mut out = vec![];
         self.collect_dividers(rect, gap, &mut vec![], &mut out);
@@ -152,8 +152,8 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 拖动分隔线:把它移到坐标 `pos`(沿分隔线的方向)。只改两侧两个孩子的权重,两者之和不变;
-    /// 两边都至少留 `MIN_PANE`,空间本来就不够时不动
+    /// Drag a divider: move it to coordinate `pos` (along the divider's direction). Only changes the weights of the two children on either side, keeping their sum;
+    /// both sides keep at least `MIN_PANE`; does nothing if there isn't enough space to begin with
     pub fn drag_divider(&mut self, d: &Divider, pos: f32, gap: f32) {
         let (start, end) = d.span;
         let usable = end - start - gap;
@@ -170,14 +170,14 @@ impl<Id: Copy + PartialEq> Node<Id> {
         w[d.index + 1] = pair - w[d.index];
     }
 
-    /// 把 `path` 处这个分支的孩子恢复等分(双击分隔线)
+    /// Restore an even split for the children of the branch at `path` (double-click a divider)
     pub fn equalize_at(&mut self, path: &[usize]) {
         if let Some(w) = self.weights_at_mut(path) {
             w.iter_mut().for_each(|x| *x = 1.0);
         }
     }
 
-    /// 整棵树恢复等分
+    /// Restore an even split for the whole tree
     pub fn equalize(&mut self) {
         if let Node::Branch(_, children, weights) = self {
             weights.iter_mut().for_each(|x| *x = 1.0);
@@ -185,10 +185,10 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 在 `target` 旁边插入 `new`。沿窗格所在的同一方向再分,是加一个**兄弟**——连按三次 ⌘D 得到三等分,
-    /// 而不是 ½ + ¼ + ¼ 的歪嵌套;垂直方向分则把叶子换成两个孩子的分支,网格就是这样形成的。
-    /// 尺寸:这一排还是等分的,就继续等分;拖过了,新窗格从 `target` 的那一份里对半分走,别的兄弟不受影响。
-    /// 找不到 `target` 时原样返回。
+    /// Insert `new` next to `target`. Splitting again in the same direction the pane is already laid out in adds a **sibling**: pressing Cmd-D three times gives three equal parts,
+    /// not a lopsided 1/2 + 1/4 + 1/4 nesting; splitting in the perpendicular direction replaces the leaf with a two-child branch, which is how grids form.
+    /// Sizing: if this row is still evenly split, keep it even; if it has been dragged, the new pane takes half of `target`'s share and other siblings are unaffected.
+    /// Returns unchanged if `target` isn't found.
     pub fn inserting(&self, new: Id, target: Id, axis: Axis) -> Node<Id> {
         match self {
             Node::Leaf(id) if *id == target => Node::branch(axis, vec![Node::Leaf(*id), Node::Leaf(new)]),
@@ -217,7 +217,7 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 交换两个窗格的位置(布局不变,只是谁在哪个格子里换了)
+    /// Swap the positions of two panes (layout unchanged; only which pane sits in which cell changes)
     pub fn swapping(&self, a: Id, b: Id) -> Node<Id> {
         match self {
             Node::Leaf(id) if *id == a => Node::Leaf(b),
@@ -229,8 +229,8 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 移除一个终端。只剩一个孩子的分支收缩成那个孩子,关窗格不会留下空架子。子树空了返回 None。
-    /// 被关掉的那一份还给紧挨着的前一个兄弟(它是第一个时给后一个),其余兄弟大小不变
+    /// Remove a terminal. A branch left with only one child collapses into that child, so closing a pane never leaves an empty shell. Returns None if the subtree becomes empty.
+    /// The closed pane's share goes to the immediately preceding sibling (or the next one if it was first); other siblings keep their size
     pub fn removing(&self, target: Id) -> Option<Node<Id>> {
         match self {
             Node::Leaf(id) => (*id != target).then(|| self.clone()),
@@ -260,8 +260,8 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// `target` 在 `dir` 方向上相邻的窗格:向上找最近的沿该方向排列、且那一侧还有兄弟的祖先,
-    /// 跨到兄弟,再下到它朝向来处的边缘
+    /// The pane adjacent to `target` in direction `dir`: walk up to the nearest ancestor laid out along that direction that still has a sibling on that side,
+    /// cross to the sibling, then descend to its edge facing where we came from
     pub fn neighbor(&self, target: Id, dir: Dir) -> Option<Id> {
         let path = self.chain(target)?;
         for (branch, index) in path.into_iter().rev() {
@@ -277,7 +277,7 @@ impl<Id: Copy + PartialEq> Node<Id> {
         None
     }
 
-    /// 从这里到 `target` 经过的分支,以及每层走的是第几个孩子
+    /// The branches passed through from here to `target`, and which child is taken at each level
     fn chain(&self, target: Id) -> Option<Vec<(&Node<Id>, usize)>> {
         match self {
             Node::Leaf(id) => (*id == target).then(Vec::new),
@@ -289,7 +289,7 @@ impl<Id: Copy + PartialEq> Node<Id> {
         }
     }
 
-    /// 进入相邻子树时落在离来处最近的窗格:向左移动从右侧进入,以此类推
+    /// When entering an adjacent subtree, land on the pane closest to where we came from: moving left enters from the right side, and so on
     fn edge_leaf(&self, dir: Dir) -> Id {
         match self {
             Node::Leaf(id) => *id,
@@ -353,10 +353,10 @@ mod tests {
         assert_eq!(t.neighbor(3, Dir::Up), Some(2));
         assert_eq!(t.neighbor(1, Dir::Left), None);
         assert_eq!(t.neighbor(1, Dir::Up), None);
-        // [[1 / 2] | 3]:从 3 向左进入左列,落在第一个
+        // [[1 / 2] | 3]: moving left from 3 enters the left column and lands on the first
         let t = Node::Leaf(1).inserting(3, 1, Axis::Horizontal).inserting(2, 1, Axis::Vertical);
         assert_eq!(t.neighbor(3, Dir::Left), Some(1));
-        // [1 | 2 | 3] 从 1 向右到 2,不跳到 3
+        // [1 | 2 | 3]: moving right from 1 goes to 2, not skipping to 3
         let t = Node::Leaf(1).inserting(2, 1, Axis::Horizontal).inserting(3, 2, Axis::Horizontal);
         assert_eq!(t.neighbor(1, Dir::Right), Some(2));
         assert_eq!(t.neighbor(3, Dir::Left), Some(2));
@@ -368,20 +368,20 @@ mod tests {
 
     #[test]
     fn dragging_a_divider_moves_only_its_two_neighbours() {
-        // [1 | 2 | 3],301 宽、间隙 1:各 99.67
+        // [1 | 2 | 3], 301 wide, gap 1: 99.67 each
         let mut t = Node::Leaf(1).inserting(2, 1, Axis::Horizontal).inserting(3, 2, Axis::Horizontal);
         let r = screen(301.0, 100.0);
         let d = t.dividers(r, 1.0);
         assert_eq!(d.len(), 2);
         assert_eq!((d[0].index, d[1].index), (0, 1));
         let width3 = t.frames(r, 1.0)[2].1.width();
-        // 把 1|2 之间的线拖到 x = 120
+        // Drag the line between 1|2 to x = 120
         t.drag_divider(&d[0], 120.0, 1.0);
         let f = t.frames(r, 1.0);
         assert!((f[0].1.max.x - 119.5).abs() < 0.01, "{:?}", f[0].1);
         assert!((f[1].1.min.x - 120.5).abs() < 0.01);
         assert!((f[2].1.width() - width3).abs() < 0.01, "第三格不该动");
-        // 拖过头:夹在最小尺寸
+        // Dragged too far: clamped to the minimum size
         t.drag_divider(&t.dividers(r, 1.0)[0], -500.0, 1.0);
         assert!((t.frames(r, 1.0)[0].1.width() - MIN_PANE).abs() < 0.01);
     }
@@ -408,16 +408,16 @@ mod tests {
     fn splitting_a_resized_pane_halves_its_share() {
         let mut t = Node::Leaf(1).inserting(2, 1, Axis::Horizontal);
         let r = screen(401.0, 100.0);
-        t.drag_divider(&t.dividers(r, 1.0)[0], 300.0, 1.0); // 1 占 3/4
+        t.drag_divider(&t.dividers(r, 1.0)[0], 300.0, 1.0); // 1 takes 3/4
         let t = t.inserting(3, 1, Axis::Horizontal);
         let f = t.frames(r, 1.0);
         assert!((f[0].1.width() - f[1].1.width()).abs() < 0.01, "1 和 3 对半");
         assert!((f[2].1.width() - 100.0).abs() < 0.5, "2 不受影响:{:?}", f[2].1);
-        // 关掉 3:它那份还给前一个兄弟(1),2 仍不动
+        // Close 3: its share goes back to the preceding sibling (1); 2 still doesn't move
         let t = t.removing(3).unwrap();
         let f = t.frames(r, 1.0);
         assert!((f[0].1.width() - 299.5).abs() < 0.01, "{:?}", f[0].1);
-        // 关掉第一个:那份给后一个
+        // Close the first: its share goes to the next one
         let t = Node::Leaf(1).inserting(2, 1, Axis::Horizontal).inserting(3, 2, Axis::Horizontal).removing(1).unwrap();
         assert_eq!(t, Node::Branch(Axis::Horizontal, vec![Node::Leaf(2), Node::Leaf(3)], vec![2.0, 1.0]));
     }

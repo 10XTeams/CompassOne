@@ -1,6 +1,6 @@
 #!/bin/bash
-# 由 packaging/macos/AppIcon.svg(图标唯一源文件)生成 AppIcon.icns 和 README 用的 AppIcon.png。
-# 需要 rsvg-convert(brew install librsvg)和系统自带的 iconutil。
+# Generate AppIcon.icns and the AppIcon.png used by the README from packaging/macos/AppIcon.svg (the single source file for the icon).
+# Requires rsvg-convert (brew install librsvg) and the system's built-in iconutil.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 SRC=packaging/macos/AppIcon.svg
