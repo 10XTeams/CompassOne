@@ -109,7 +109,9 @@ pub struct Settings {
     pub quick_buttons: Vec<QuickButton>,
     /// 手机输入:允许局域网内扫码的设备向终端发文字和按键。默认关,在「手机输入」浮窗里手动打开
     pub remote_enabled: bool,
-    /// 手机输入的 token(扫码链接里带的那串);空 = 还没生成。作废时换新
+    /// 手机输入的 token(扫码链接里带的那串);空 = 还没生成。作废、关掉功能时换新。
+    /// 2.6.0 改走 HTTPS 时换了键名:以前的 token 走过明文 HTTP,升级后自动作废、重新生成
+    #[serde(rename = "remote-token-https")]
     pub remote_token: String,
     /// 手机输入监听的端口
     pub remote_port: u16,

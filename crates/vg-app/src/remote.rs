@@ -123,20 +123,26 @@ impl Host for RemoteHost {
 /// 服务没起来时隔多久重试
 const RETRY_AFTER: Duration = Duration::from_secs(3);
 
+/// 服务要用的 token、监听地址、端口:任何一项变了就重启服务
+type Want = (String, Ipv4Addr, u16);
+
 /// 「手机输入」的运行状态
 pub(crate) struct Remote {
     pub host: Arc<RemoteHost>,
     pub server: Option<Server>,
     /// 服务起不来的原因(端口被占用等)
     pub error: Option<String>,
-    /// 正在用的 token 与端口,设置变了就重启服务
-    running: Option<(String, u16)>,
-    /// 上次没起来的 token / 端口和时间:隔一会儿再试,端口空出来后自己恢复
-    failed: Option<((String, u16), Instant)>,
-    /// 本机局域网地址(两秒刷新一次)与选中的那个
+    running: Option<Want>,
+    /// 上次没起来的设置和时间:隔一会儿再试,端口空出来后自己恢复
+    failed: Option<(Want, Instant)>,
+    /// 本机局域网地址(两秒刷新一次)与用户选的那个;没选或选的不在了就用第一个
     addrs: Vec<(String, Ipv4Addr)>,
     addrs_at: Option<Instant>,
-    pub addr_choice: usize,
+    pub addr_choice: Option<Ipv4Addr>,
+    /// HTTPS 证书;换了地址且不在证书里时重新生成
+    identity: Option<vg_remote::tls::Identity>,
+    /// 测试用:只在 127.0.0.1 上监听,证书只放内存
+    pub loopback_only: bool,
 }
 
 impl Remote {
@@ -149,20 +155,28 @@ impl Remote {
             failed: None,
             addrs: Vec::new(),
             addrs_at: None,
-            addr_choice: 0,
+            addr_choice: None,
+            identity: None,
+            loopback_only: false,
         }
     }
 
-    /// 让服务和设置一致:关着就停;开着且 token / 端口变了就重启
+    fn stop(&mut self) {
+        // drop 时会等正在执行的指令做完,之后到的请求都被拒绝
+        self.server = None;
+        self.running = None;
+    }
+
+    /// 让服务和设置一致:关着或没有局域网地址就停;开着且 token / 地址 / 端口变了就重启
     pub fn apply(&mut self, enabled: bool, token: &str, port: u16) {
-        if !enabled {
-            self.server = None;
-            self.running = None;
+        let ip = if self.loopback_only { Some(Ipv4Addr::LOCALHOST) } else { self.chosen_ip() };
+        let (true, Some(ip)) = (enabled, ip) else {
+            self.stop();
             self.failed = None;
             self.error = None;
             return;
-        }
-        let want = (token.to_string(), port);
+        };
+        let want = (token.to_string(), ip, port);
         if self.running.as_ref() == Some(&want) {
             return;
         }
@@ -170,9 +184,8 @@ impl Remote {
             return;
         }
         // 先停旧的,释放端口
-        self.server = None;
-        self.running = None;
-        match Server::start(port, token, self.host.clone()) {
+        self.stop();
+        match self.tls_for(ip).and_then(|tls| Server::start(ip, port, token, self.host.clone(), tls)) {
             Ok(s) => {
                 self.server = Some(s);
                 self.running = Some(want);
@@ -183,7 +196,7 @@ impl Remote {
                 self.error = Some(if e.kind() == std::io::ErrorKind::AddrInUse {
                     vg_core::tr!("端口 {port} 已被占用,换一个端口再试", "Port {port} is already in use. Try another port")
                 } else {
-                    vg_core::tr!("无法开始监听:{e}", "Couldn't start listening: {e}")
+                    vg_core::tr!("无法开始监听 {ip}:{e}", "Couldn't start listening on {ip}: {e}")
                 });
                 self.failed = Some((want, Instant::now()));
                 self.host.ctx.request_repaint_after(RETRY_AFTER);
@@ -199,14 +212,34 @@ impl Remote {
         }
     }
 
+    /// 证书要覆盖 `ip`;顺带把本机其他局域网地址也放进去,切地址时不用每次换证书
+    fn tls_for(&mut self, ip: Ipv4Addr) -> std::io::Result<Arc<vg_remote::TlsConfig>> {
+        if !self.identity.as_ref().is_some_and(|id| id.covers(ip)) {
+            let mut ips: Vec<Ipv4Addr> = self.addrs.iter().map(|(_, a)| *a).collect();
+            if !ips.contains(&ip) {
+                ips.push(ip);
+            }
+            self.identity = Some(if self.loopback_only {
+                vg_remote::tls::generate(&ips)?
+            } else {
+                vg_remote::tls::load_or_create(&vg_core::paths::config_dir(), &ips)?
+            });
+        }
+        self.identity.as_ref().expect("just set").server_config()
+    }
+
     pub fn addresses(&mut self) -> &[(String, Ipv4Addr)] {
         if self.addrs_at.is_none_or(|t| t.elapsed() > Duration::from_secs(2)) {
             self.addrs = vg_remote::lan_addresses();
             self.addrs_at = Some(Instant::now());
-            if self.addr_choice >= self.addrs.len() {
-                self.addr_choice = 0;
-            }
         }
         &self.addrs
+    }
+
+    /// 二维码上的、也是服务监听的地址
+    pub fn chosen_ip(&mut self) -> Option<Ipv4Addr> {
+        let choice = self.addr_choice;
+        let addrs = self.addresses();
+        choice.filter(|c| addrs.iter().any(|(_, a)| a == c)).or_else(|| addrs.first().map(|(_, a)| *a))
     }
 }

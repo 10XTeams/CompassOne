@@ -7,6 +7,18 @@
 
 ## [未发布]
 
+## [2.6.0] — 2026-12-02
+
+### 变更
+- 手机输入改走 HTTPS(本机生成的自签证书,存在配置目录的 `remote-tls.json`,只有本人可读):token、验证码、屏幕内容和发出的命令不再明文过网。手机第一次打开会提示证书不受信任,点「访问此网站」继续;手输 `http://` 地址会自动跳到 https。
+- 升级后旧的手机输入链接自动作废(它走过明文),已连过的手机要重新扫码或输验证码。
+- 扫码地址里的 token 改放在 `#` 后面,不会发给服务器;页面读到后立刻从地址栏抹掉,只存在本机浏览器里,复制地址、截图都带不走。服务端不再接受地址里的 token。
+- 只在二维码所选的地址上监听(以前是所有网卡);换地址或换了 Wi-Fi 会自动换过去。
+- 关掉「手机输入」再打开会换新链接,以前连过的设备要重新配对。
+
+### 修复
+- 「作废链接」后,作废前已经连上、还没发完的请求也会被拒绝;正在执行的那一条做完后,不会再有指令落进终端。
+
 ## [2.5.0] — 2026-12-01
 
 ### 新增
@@ -194,7 +206,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.5.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.6.0...HEAD
+[2.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.0
 [2.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.5.0
 [2.4.2]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.2
 [2.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.4.1

@@ -133,12 +133,13 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「手机输入」,输入那里显示的 6 位验证码。", "Open Phone input in CompassOne on your computer and enter the 6-digit code shown there.");
   $("pair-go").textContent = t("连接", "Connect");
 
-  // token 来自扫码的地址,或输验证码换来的(存在 localStorage,并写进地址:刷新、加到主屏幕后还能用);作废后失效
-  var token = new URLSearchParams(location.search).get("t") || localStorage.getItem("vg-token") || "";
+  // token 来自扫码地址 # 后面的部分(不会发给服务器),或输验证码换来的。只存在本机 localStorage(刷新、加到主屏幕后还能用),
+  // 不留在地址栏:读到就立刻抹掉,复制地址、截图都带不走。作废后失效
+  var token = new URLSearchParams(location.hash.slice(1)).get("t") || localStorage.getItem("vg-token") || "";
+  if (location.hash || location.search) history.replaceState(null, "", "/");
   function setToken(tok) {
     token = tok;
     if (tok) localStorage.setItem("vg-token", tok); else localStorage.removeItem("vg-token");
-    history.replaceState(null, "", tok ? "/?t=" + encodeURIComponent(tok) : "/");
   }
 
   // 没有 token 或 token 已作废:显示验证码输入框

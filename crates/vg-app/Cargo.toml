@@ -32,6 +32,7 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSMenu", "NSMen
 objc2-foundation = { version = "0.3", features = ["NSString", "NSGeometry"] }
 
 [dev-dependencies]
+vg-remote = { workspace = true, features = ["test-client"] }
 tempfile = "3"
 egui_kittest = { version = "0.36", features = ["wgpu", "snapshot", "eframe"] }
 

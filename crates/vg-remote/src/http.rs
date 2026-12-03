@@ -97,7 +97,7 @@ pub fn respond(stream: &mut impl Write, status: u16, content_type: &str, body: &
         429 => "Too Many Requests",
         _ => "Service Unavailable",
     };
-    // no-referrer:页面地址里带着 token,不能顺着 Referer 带出去
+    // no-referrer:扫码地址的 # 后面带着 token,不能顺着 Referer 带出去(浏览器本不该带 #,多一层保险)
     let head = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n\
@@ -106,6 +106,16 @@ pub fn respond(stream: &mut impl Write, status: u16, content_type: &str, body: &
     );
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
+    stream.flush()
+}
+
+/// 301 跳转(明文 HTTP → https)
+pub fn redirect(stream: &mut impl Write, location: &str) -> io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 301 Moved Permanently\r\nLocation: {location}\r\nContent-Length: 0\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes())?;
     stream.flush()
 }
 

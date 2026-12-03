@@ -477,6 +477,8 @@ fn remote_app(h_size: [f32; 2]) -> Harness<'static, CompassOneApp> {
             app.settings.remote_token = "0123456789abcdef0123456789abcdef".into();
             // 系统挑一个空闲端口,不和真在跑的 CompassOne 抢 8787
             app.settings.remote_port = 0;
+            // 只在 127.0.0.1 上监听,证书只放内存,不碰真实配置目录
+            app.remote.loopback_only = true;
             app.sync_remote();
             app
         });
@@ -485,13 +487,8 @@ fn remote_app(h_size: [f32; 2]) -> Harness<'static, CompassOneApp> {
 }
 
 fn phone_post(port: u16, token: &str, body: &str) -> String {
-    use std::io::{Read, Write};
-    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     let req = format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-    s.write_all(req.as_bytes()).unwrap();
-    let mut out = String::new();
-    s.read_to_string(&mut out).unwrap();
-    out
+    vg_remote::test_client::request(std::net::SocketAddr::from(([127, 0, 0, 1], port)), &req).unwrap()
 }
 
 /// 手机发来的文字要落进指定窗格;token 不对的什么也写不进去

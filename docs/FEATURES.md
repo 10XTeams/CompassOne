@@ -540,7 +540,7 @@ Source: `crates/vg-core/src/settings.rs` (`QuickButton`), `crates/vg-app/src/chr
 Type into a pane from your phone when you're away from the Mac. The phone icon in the status bar opens the "Phone input" window: turn on
 "Allow devices on the local network to send commands to the terminal" (**off by default**), scan the QR code with the phone camera, and a web
 page opens in the phone browser — no app to install. While it's on, the icon carries a small green dot.
-If scanning isn't convenient (another computer, a tablet), open the address shown in the window, `http://<LAN IP>:<port>/`, in any browser and
+If scanning isn't convenient (another computer, a tablet), open the address shown in the window, `https://<LAN IP>:<port>/` (typing `http://` redirects to https), in any browser and
 enter the 6-digit code shown there; from then on it works the same as scanning.
 
 - **What the page does**: lists panes (tab number, name, status light, tagged `claude` when claude runs there); shows the selected pane's screen
@@ -548,19 +548,25 @@ enter the 6-digit code shown there; from then on it works the same as scanning.
   sent 120 ms later so claude doesn't take it as a newline inside a paste); multi-line text is written as a paste; keys Return / Esc / ⌃C / arrows /
   Tab / ⇧Tab / Backspace, plus 1 / 2 / 3 for answering claude's choices (typed, no Return); "Switch on Mac" focuses that pane on the Mac.
 - **Doesn't depend on the Mac redrawing**: reading the screen and writing input happen on the server thread, so it keeps working while the Mac is locked or the window is minimized.
-- **Address**: the QR code holds `http://<LAN IP>:<port>/?t=<token>`. The IP prefers a private address on the Wi-Fi / Ethernet interface and skips
-  198.18/15 (TUN proxies); with several addresses you can switch in the window. Port 8787 by default, editable (avoid 5000 / 7000).
+- **Address**: the QR code holds `https://<LAN IP>:<port>/#t=<token>`. The token sits after `#`, so the browser never sends it to the server; the
+  page wipes it from the address bar as soon as it reads it. The IP prefers a private address on the Wi-Fi / Ethernet interface and skips
+  198.18/15 (TUN proxies); with several addresses you can switch in the window. The server **listens only on the selected address** (never
+  0.0.0.0) and follows it when you switch or change Wi-Fi. Port 8787 by default, editable (avoid 5000 / 7000).
 - **Code**: 6 digits, kept in memory only and replaced when the server restarts; each code works once, and "New code" replaces it by hand.
   5 wrong tries replace the code and pause checking for 60 seconds (the window shows a countdown). The code trades for the same token, which the
-  page keeps in localStorage and in its address, so a reload doesn't ask again; after "Revoke link" you scan or enter a code again.
+  page keeps only in local storage (never in its address), so a reload or a home-screen shortcut doesn't ask again; after "Revoke link" you scan or enter a code again.
 - **Security**: the page itself holds no secrets and anyone can open it; apart from `/api/pair` (code for token), every request without the token
-  gets 403; there is no unauthenticated mode. The token is 128 random bits, stored as `remote-token` in
-  `settings.json`; "Revoke link" issues a new one and connected phones stop working at once. No third-party server is involved. It's **plain HTTP**:
-  anyone on the same network can sniff the link and terminal contents, so don't enable it on office or public Wi-Fi; the link and the code equal control of
-  the terminal, don't share them. The window lists devices that polled in the last 6 seconds.
+  gets 403; there is no unauthenticated mode. The token is accepted only in the `X-VG-Token` header, never in the address. It is 128 random bits, stored as `remote-token-https` in
+  `settings.json` (renamed in 2.6.0, so the old token that travelled over plain HTTP is dropped on upgrade). "Revoke link" or turning the feature off issues
+  a new one: stopping the server refuses every request that arrives afterwards and waits for the one already running, so no command lands after that.
+  No third-party server is involved. **HTTPS**: a self-signed ECDSA P-256 certificate generated on this Mac (valid one year, covering its LAN IPs,
+  replaced when the address changes or it nears expiry), stored in `remote-tls.json` in the config directory (mode 600). The phone warns that the
+  certificate isn't trusted the first time; tap "visit this website". It stops eavesdropping on the network but not an active attacker impersonating
+  this computer, so still don't enable it on office or public Wi-Fi. Plain HTTP on the same port gets only a 301 to the https home page — no token is read and no pane is touched.
+  The link and the code equal control of the terminal, don't share them. The window lists devices that polled in the last 6 seconds.
 - **If the phone can't connect**: both must be on the same Wi-Fi; routers with "AP isolation" block it; the first time, the macOS firewall may ask whether to allow incoming connections (possibly again after a rebuild).
 
-Source: `crates/vg-remote/` (HTTP server, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)
+Source: `crates/vg-remote/` (HTTPS server and self-signed certificate `tls.rs`, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)
 
 ## 15. Settings panel (⚙️)
 

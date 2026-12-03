@@ -23,7 +23,7 @@
 - 🚦 **See who's waiting on you** — a light per pane: a spinning red fan while running, yellow ↔ red when it **needs your answer** (Claude asking for permission, `[y/N]`), yellow ↔ green when it's done and unseen — blinking yellow means your turn, steady green once you've looked. A chime when it finishes, a notification when you're away.
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save; sticky headers and resizable columns. Local only, no API calls.
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot.
-- 📱 **Type from your phone** — scan the QR code, or open the address in any browser and enter the code; away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only, off by default.
+- 📱 **Type from your phone** — scan the QR code, or open the address in any browser and enter the code; away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only over HTTPS, off by default.
 - 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons.
 - 📁 **Your folder, right beside the terminal** — in a single-pane tab, one click opens a folder tree and file list on the left that follows your `cd`; system file icons, list / icon / preview view (large preview plus a thumbnail strip for images and txt / md), sortable with resizable columns, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
 

@@ -3803,6 +3803,7 @@ version = "0.23.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634"
 dependencies = [
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -4612,7 +4613,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-app"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4635,7 +4636,7 @@ dependencies = [
 
 [[package]]
 name = "vg-core"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4649,12 +4650,15 @@ dependencies = [
 
 [[package]]
 name = "vg-remote"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
  "log",
  "qrcode",
+ "ring",
+ "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "vg-core",
@@ -4662,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "vg-voice"
-version = "2.5.0"
+version = "2.6.0"
 dependencies = [
  "anyhow",
  "cpal",

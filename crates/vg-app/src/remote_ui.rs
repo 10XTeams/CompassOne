@@ -24,11 +24,11 @@ impl CompassOneApp {
 
     /// 每帧:刷新交给服务线程的窗格列表,处理手机上点的「在电脑上切过去」
     pub(super) fn pump_remote(&mut self) {
+        if self.settings.remote_enabled {
+            // 没起来(比如端口被占)时 apply 自己限频重试;换了 Wi-Fi、地址变了也在这里重新监听
+            self.sync_remote();
+        }
         if self.remote.server.is_none() {
-            // 开着却没起来(比如端口被占):apply 自己限频重试
-            if self.settings.remote_enabled {
-                self.sync_remote();
-            }
             return;
         }
         if let Some(id) = self.remote.host.take_focus() {
@@ -74,6 +74,10 @@ impl CompassOneApp {
                     |ui| {
                         if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
                             changed = true;
+                            // 关掉就作废 token:下次打开是新链接,以前连过的设备要重新配对
+                            if !self.settings.remote_enabled {
+                                self.settings.remote_token.clear();
+                            }
                         }
                     },
                 );
@@ -104,12 +108,16 @@ impl CompassOneApp {
                     "The first time, macOS may ask whether to allow incoming connections. Choose Allow.",
                 ),
                 t(
-                    "链接走明文 HTTP,同一网络里的人能截获链接和终端内容:不要在公司或公共 Wi-Fi 上开启。",
-                    "The link uses plain HTTP, so others on the network can intercept it and the terminal contents. Don't turn this on at work or on public Wi-Fi.",
+                    "连接用 HTTPS 加密,但证书是这台电脑自己签的:手机第一次打开会提示「连接不是私密连接」,点「显示详细信息」→「访问此网站」即可。",
+                    "The connection is encrypted with HTTPS, but the certificate is self-signed: the first time, your phone warns the connection isn't private. Tap Show Details → visit this website.",
                 ),
                 t(
-                    "链接和验证码等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。验证码用过一次或连错 5 次就会换。",
-                    "The link and the code give control of this computer's terminal. Don't share them; if you think one leaked, click Revoke link. The code changes after one use or 5 wrong tries.",
+                    "自签证书挡得住偷听,挡不住有人冒充这台电脑:不要在公司或公共 Wi-Fi 上开启。",
+                    "A self-signed certificate stops eavesdropping but not someone impersonating this computer. Don't turn this on at work or on public Wi-Fi.",
+                ),
+                t(
+                    "链接和验证码等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。关掉再打开也会换新链接。验证码用过一次或连错 5 次就会换。",
+                    "The link and the code give control of this computer's terminal. Don't share them; if you think one leaked, click Revoke link. Turning this off and on also makes a new link. The code changes after one use or 5 wrong tries.",
                 ),
             ] {
                 ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
@@ -135,7 +143,8 @@ impl CompassOneApp {
         }
         let Some(port) = self.remote.server.as_ref().map(|s| s.port()) else { return };
         let addrs = self.remote.addresses().to_vec();
-        let Some((_, ip)) = addrs.get(self.remote.addr_choice).cloned() else {
+        // 用正在监听的地址,二维码和实际监听永远一致
+        let Some(std::net::IpAddr::V4(ip)) = self.remote.server.as_ref().map(|s| s.ip()) else {
             ui.label(RichText::new(t("没找到局域网地址:连上 Wi-Fi 后再打开这里", "No local network address found. Connect to Wi-Fi, then open this again")).color(p.text2));
             return;
         };
@@ -153,16 +162,20 @@ impl CompassOneApp {
                 )).font(style::small()).color(p.text3));
                 if addrs.len() > 1 {
                     let label = |(name, ip): &(String, std::net::Ipv4Addr)| format!("{ip}  ({name})");
+                    let current = addrs.iter().find(|(_, a)| *a == ip).map(label).unwrap_or_else(|| ip.to_string());
                     egui::ComboBox::from_id_salt("remote-addr")
-                        .selected_text(label(&addrs[self.remote.addr_choice]))
+                        .selected_text(current)
                         .width(190.0)
                         .show_ui(ui, |ui| {
-                            for (i, a) in addrs.iter().enumerate() {
-                                ui.selectable_value(&mut self.remote.addr_choice, i, label(a));
+                            for a in &addrs {
+                                ui.selectable_value(&mut self.remote.addr_choice, Some(a.1), label(a));
                             }
                         })
                         .response
-                        .on_hover_text(t("手机连不上时换一个地址试试", "If your phone can't connect, try another address"));
+                        .on_hover_text(t(
+                            "只在选中的地址上接受连接;手机连不上时换一个试试",
+                            "Only accepts connections on the selected address. If your phone can't connect, try another",
+                        ));
                 }
                 let clients = self.remote.server.as_ref().map(|s| s.clients()).unwrap_or_default();
                 let who = if clients.is_empty() {
@@ -182,8 +195,8 @@ impl CompassOneApp {
                     }
                     if kit::button(ui, t("作废链接", "Revoke link"), Kind::Danger, true)
                         .on_hover_text(t(
-                            "换一个新 token:已经连上的手机立即失效,要重新扫码",
-                            "Generates a new token. Connected phones are cut off immediately and must scan again",
+                            "换一个新 token:已经连上的手机立即失效(正在执行的那一条会先做完),要重新扫码",
+                            "Generates a new token. Connected phones are cut off immediately (a command already running finishes first) and must scan again",
                         ))
                         .clicked()
                     {
