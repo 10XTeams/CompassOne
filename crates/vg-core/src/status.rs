@@ -331,8 +331,7 @@ impl ShellMark {
 }
 
 /// The full contents of the status file. The first line `C <n>` is followed by the command text (possibly multi-line); `D <n> <exit>` carries the previous command's exit code
-/// (older hooks have no exit code and still parse). The command text and exit code are fed to the natural-language-mode LLM so that phrases like "why did that just fail"
-/// have something to refer to.
+/// (older hooks have no exit code and still parse).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateFile {
     pub mark: ShellMark,

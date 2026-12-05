@@ -11,7 +11,6 @@ use vg_core::{tr, SessionStatus, VoiceEngineKind};
 use super::{CompassOneApp, VoiceUi};
 use crate::icons::{self, Icon};
 use crate::kit;
-use crate::pipeline::VoiceMode;
 use crate::ptt::PttAction;
 use crate::shortcuts::{self, Action, KeyToken};
 use crate::style::{self, alpha, mix, palette, Palette};
@@ -299,18 +298,6 @@ impl CompassOneApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
             ui.set_clip_rect(left.intersect(ui.clip_rect()));
             ui.spacing_mut().item_spacing.x = 10.0;
-            let modes = [VoiceMode::Dictation, VoiceMode::NaturalLanguage];
-            let current = modes.iter().position(|m| *m == self.mode).unwrap_or(0);
-            let seg = ui.scope(|ui| kit::segmented(ui, &[modes[0].label(), modes[1].label()], current));
-            seg.response.on_hover_text(tr!(
-                "听写:原样上屏\n自然语言:说要做什么,生成 shell 命令\n切换  {}",
-                "Dictation: insert what you say as is\nAI: say what you want, get a shell command\nToggle  {}",
-                Action::ToggleMode.label()
-            ));
-            if let Some(i) = seg.inner {
-                self.set_mode(modes[i]);
-            }
-
             self.voice_capsule(ui, &p, compact);
             self.live_caption(ui, &p);
             self.status_message(ui, &p);
@@ -1206,7 +1193,7 @@ fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
             }
         }
         ui.label(
-            RichText::new(t("左边是语音:点「听写 / 自然语言」切模式,点麦克风胶囊开始录音;底部的 claude 用量条可以点开看这个项目的用量", "On the left is voice: click Dictation / AI to switch modes, click the mic capsule to record; click the claude usage bar to see this project's usage"))
+            RichText::new(t("左边是语音:点麦克风胶囊开始录音;底部的 claude 用量条可以点开看这个项目的用量", "On the left is voice: click the mic capsule to record; click the claude usage bar to see this project's usage"))
                 .font(style::small())
                 .color(p.text3),
         );

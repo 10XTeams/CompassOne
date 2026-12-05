@@ -5,7 +5,7 @@
 //! - **Input highlighting**: a `line-pre-redraw` hook colors the command line being typed, reading the color file with the builtin `read` on every redraw (no subprocess),
 //!   so color changes in settings apply to all tabs immediately
 //! - **Command boundaries**: `preexec`/`precmd` write `C <n>` (followed by the command text on the next line) / `D <n> <exit code>` to `$VG_STATE_FILE`
-//!   (zsh builtin redirection, no subprocess); the App polls it to drive accurate status lights, and the command text and exit code are also fed to the natural-language mode LLM.
+//!   (zsh builtin redirection, no subprocess); the App polls it to drive accurate status lights.
 //!   alacritty_terminal drops OSCs it doesn't recognize, so we can't use OSC 133 like the Swift version; OSC 133 is still emitted so other terminals work too
 //!
 //! The wrapper directory is `shell-rs/` rather than the Swift version's `shell/`: both Apps rewrite their own version every time a pane opens, so sharing would make them overwrite each other.

@@ -7,6 +7,14 @@
 
 ## [未发布]
 
+## [3.0.0] — 2026-12-04
+
+### 移除
+- 去掉自然语言模式(说意图 → 生成 shell 命令),语音只剩听写:识别结果经个人词典、语音命令、口述符号处理后原样上屏。Claude API 和本地 Ollama 两条后端、转写纠错、启动时预热 Ollama 一并删除。
+- 状态栏左侧的「听写 / 自然语言」切换、快捷键 <kbd>⌘⇧N</kbd>(Linux / Windows 为 Ctrl+Shift+N)、语音命令「听写模式 / 自然语言模式」、设置里的「自然语言」页随之移除。
+- 配置文件的 `llm-provider`、`llm-model`、`llm-api-key`、`llm-local-model`、`llm-local-url`、`correction`、`llm-screen-context` 不再生效(写着也不报错,直接忽略);settings.json 里对应的项下次保存设置时清掉,其中包括存过的 Claude API Key。
+- README 演示动图去掉自然语言一段,缩短到约 24 秒。
+
 ## [2.7.0] — 2026-12-04
 
 ### 新增
@@ -216,7 +224,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.7.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.0.0
 [2.7.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.7.0
 [2.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.1
 [2.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.0

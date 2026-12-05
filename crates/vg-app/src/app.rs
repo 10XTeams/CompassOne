@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 
 use vg_core::i18n::t;
-use vg_core::nl2command::TerminalContext;
 use vg_core::tr;
 use vg_core::voice_commands::VoiceCommand;
 use vg_core::{Config, Settings, VoiceEngineKind};
@@ -19,7 +18,7 @@ use crate::insights_panel::{InsightsPanel, Tab as InsightsTab};
 use crate::agent_docs_panel::AgentDocsPanel;
 use crate::loader_panel::LoaderPanel;
 use crate::monitor::Monitor;
-use crate::pipeline::{Pipeline, PipelineEvent, VoiceMode};
+use crate::pipeline::{Pipeline, PipelineEvent};
 use crate::ptt::PttAction;
 use crate::shortcuts::Action;
 use crate::split::{Axis, Dir};
@@ -46,8 +45,6 @@ pub(crate) struct Status {
 const SPLIT_GAP: f32 = 1.0;
 /// How far the drag hit area extends on each side of a divider. Must be smaller than the terminal padding (TERM_PAD) so it doesn't fight the pane's own clicks and drag-selection
 const DIVIDER_HIT: f32 = 4.0;
-/// Number of screen lines natural language mode sends to the LLM
-const SCREEN_CONTEXT_LINES: usize = 40;
 const FONT_MIN: f32 = *vg_core::settings::FONT_SIZE_RANGE.start();
 const FONT_MAX: f32 = *vg_core::settings::FONT_SIZE_RANGE.end();
 
@@ -83,7 +80,6 @@ pub struct CompassOneApp {
     pub(crate) config: Config,
     pub(crate) settings: Settings,
     pub(crate) ws: Workspace<Pane>,
-    mode: VoiceMode,
     pipeline: Pipeline,
     status: Status,
     pub(crate) font_size: f32,
@@ -175,11 +171,6 @@ impl CompassOneApp {
         style::apply(&cc.egui_ctx, &config.theme());
 
         vg_voice::preload(&config.voice);
-        // Move Ollama's cold load to before the user starts talking; if the service isn't running it fails immediately, no side effects
-        if config.correction_enabled {
-            let (model, url) = (config.llm_local_model.clone(), config.llm_local_url.clone());
-            std::thread::spawn(move || vg_core::ollama::warm_up(&model, &url));
-        }
 
         // Tests (screenshots) don't scan real records in the background; the data is injected by the test
         let insights = Insights::start(cc.egui_ctx.clone(), settings.insights_scan_minutes, settings.insights_enabled && !cfg!(test));
@@ -195,7 +186,6 @@ impl CompassOneApp {
             config,
             settings,
             ws: Workspace::default(),
-            mode: VoiceMode::Dictation,
             pipeline: Pipeline::new(),
             status: Status::default(),
             show_settings: false,
@@ -302,38 +292,6 @@ impl CompassOneApp {
 
     pub(crate) fn set_status(&mut self, text: impl Into<String>, is_error: bool) {
         self.status = Status { text: text.into(), is_error, at: Some(Instant::now()) };
-    }
-
-    /// Switch voice mode. When switching to natural language, first check the model is configured: say what's missing right away, not after you've finished talking
-    pub(crate) fn set_mode(&mut self, mode: VoiceMode) {
-        let switched = self.mode != mode;
-        self.mode = mode;
-        if !switched || mode != VoiceMode::NaturalLanguage {
-            return;
-        }
-        let has_key = vg_core::nl2command::resolve_api_key(&self.config).is_some();
-        match self.config.llm_provider {
-            vg_core::LlmProvider::Claude if !has_key => {
-                self.set_status(
-                    t(
-                        "自然语言要用 Claude,但还没填 API Key:去设置 › 自然语言",
-                        "AI mode uses Claude, but no API key is set. Go to Settings › AI",
-                    ),
-                    true,
-                );
-            }
-            vg_core::LlmProvider::Auto | vg_core::LlmProvider::Ollama if !has_key => {
-                self.set_status(
-                    tr!(
-                        "自然语言将用本机 Ollama({}),请确认它开着;也可以去设置 › 自然语言 填 Claude API Key",
-                        "AI mode will use local Ollama ({}); make sure it's running. Or add a Claude API key in Settings › AI",
-                        self.config.llm_local_model
-                    ),
-                    false,
-                );
-            }
-            _ => {}
-        }
     }
 
     pub(crate) fn reload_config(&mut self, ctx: &egui::Context) {
@@ -476,13 +434,6 @@ impl CompassOneApp {
             let action = if self.pipeline.is_recording() { PttAction::StopRecording } else { PttAction::StartRecording };
             self.on_ptt(action);
         }
-        if ToggleMode.consume(ctx) {
-            let next = match self.mode {
-                VoiceMode::Dictation => VoiceMode::NaturalLanguage,
-                VoiceMode::NaturalLanguage => VoiceMode::Dictation,
-            };
-            self.set_mode(next);
-        }
         if UndoVoice.consume(ctx) {
             if self.undo_voice() {
                 self.set_status(t("已撤销上一次语音输入", "Undid the last voice input"), false);
@@ -599,7 +550,7 @@ impl CompassOneApp {
                         self.caption = Some(text);
                     }
                 }
-                PipelineEvent::Insert { text, explanation } => {
+                PipelineEvent::Insert(text) => {
                     self.pipeline.finished();
                     self.caption = None;
                     match self.voice_target {
@@ -622,8 +573,7 @@ impl CompassOneApp {
                             }
                         }
                     }
-                    let note = explanation.unwrap_or_else(|| tr!("已上屏:{text}", "Inserted: {text}"));
-                    self.set_status(note, false);
+                    self.set_status(tr!("已上屏:{text}", "Inserted: {text}"), false);
                 }
                 PipelineEvent::Action(cmd) => {
                     self.pipeline.finished();
@@ -661,8 +611,7 @@ impl CompassOneApp {
                 Err(e) => self.set_status(e, true),
             },
             PttAction::StopRecording => {
-                let context = self.terminal_context();
-                self.pipeline.stop(&self.config, self.mode, context);
+                self.pipeline.stop(&self.config);
             }
             _ => {}
         }
@@ -694,8 +643,6 @@ impl CompassOneApp {
                 self.search_open = true;
                 self.search_focus = true;
             }
-            VoiceCommand::Dictation => self.set_mode(VoiceMode::Dictation),
-            VoiceCommand::NaturalLanguage => self.set_mode(VoiceMode::NaturalLanguage),
             VoiceCommand::Insights => {
                 if !self.show_insights {
                     self.toggle_insights(InsightsTab::Advice, false);
@@ -733,17 +680,6 @@ impl CompassOneApp {
     fn hotwords(&self) -> Vec<String> {
         let cwd = self.active_session().and_then(|s| s.current_directory()).or_else(|| self.active_cwd());
         vg_core::hotwords::collect(cwd.as_deref(), &self.config.voice.hotwords, self.config.voice.hotwords_auto)
-    }
-
-    /// The active pane's terminal context: working directory, and (with `llm-screen-context` on) the tail of the screen and the last command
-    fn terminal_context(&self) -> TerminalContext {
-        let Some(session) = self.active_session() else { return TerminalContext::default() };
-        let mut ctx = TerminalContext::cwd(session.current_directory().map(|p| p.to_string_lossy().into_owned()));
-        if self.config.llm_screen_context {
-            ctx.screen_tail = Some(session.screen_tail(SCREEN_CONTEXT_LINES));
-            ctx.last_command = session.shared.last_command();
-        }
-        ctx
     }
 
     pub(crate) fn toggle_sidebar(&mut self) {

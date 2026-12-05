@@ -1,8 +1,7 @@
 //! User configuration, read from `~/.config/compassone/config` (before the rename it lived in `~/.config/voiceghostty/` and is moved over automatically at startup).
 //! Minimal `key = value`; lines starting with `#` are comments; unknown keys and malformed lines are ignored.
 //!
-//! Terminal/LLM: font-family, font-size, theme, foreground, background, scrollback,
-//!           llm-provider, llm-model, llm-api-key, llm-local-model, llm-local-url, correction,
+//! Terminal: font-family, font-size, theme, foreground, background, scrollback,
 //!           skill-library-dir
 //! Voice (new in the Rust version, pluggable recognition engines):
 //!           voice-engine, voice-language, voice-punctuation, voice-api-url, voice-api-key,
@@ -12,35 +11,6 @@ use std::path::PathBuf;
 
 use crate::paths::{config_file, expand_tilde};
 use crate::theme::{Rgb, Theme};
-use crate::{claude, ollama};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LlmProvider {
-    /// Use Claude if there's a Claude key, otherwise local Ollama
-    #[default]
-    Auto,
-    Claude,
-    /// `apple` in old configs also maps here: Apple's on-device model isn't cross-platform
-    Ollama,
-}
-
-impl LlmProvider {
-    pub fn parse(v: &str) -> LlmProvider {
-        match v.to_ascii_lowercase().as_str() {
-            "claude" => LlmProvider::Claude,
-            "ollama" | "local" | "apple" => LlmProvider::Ollama,
-            _ => LlmProvider::Auto,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            LlmProvider::Auto => "auto",
-            LlmProvider::Claude => "claude",
-            LlmProvider::Ollama => "ollama",
-        }
-    }
-}
 
 /// Speech recognition engine. The implementations live in the vg-voice crate; this only describes "what the user picked".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -203,19 +173,6 @@ pub struct Config {
     /// How many lines of scrolled-off history each pane keeps
     pub scrollback: usize,
 
-    pub llm_provider: LlmProvider,
-    pub llm_model: String,
-    /// When empty, falls back to the ANTHROPIC_API_KEY environment variable
-    pub llm_api_key: String,
-
-    /// Transcription correction (natural-language mode only; dictation mode is always verbatim)
-    pub correction_enabled: bool,
-    /// Natural-language mode feeds the last few dozen screen lines and the previous command (with exit code) to the LLM,
-    /// so things like "why did that just fail" or "delete that file above" have a referent. When off, only the working directory is given
-    pub llm_screen_context: bool,
-    pub llm_local_model: String,
-    pub llm_local_url: String,
-
     /// Source folders for the loader, one set per folder. Empty by default: `~/.claude/` is the global directory Claude itself loads everywhere,
     /// not an asset library to copy into projects
     pub skill_library_dirs: Vec<PathBuf>,
@@ -232,13 +189,6 @@ impl Default for Config {
             foreground_override: None,
             background_override: None,
             scrollback: 10_000,
-            llm_provider: LlmProvider::Auto,
-            llm_model: claude::DEFAULT_MODEL.into(),
-            llm_api_key: String::new(),
-            correction_enabled: true,
-            llm_screen_context: true,
-            llm_local_model: ollama::DEFAULT_MODEL.into(),
-            llm_local_url: ollama::DEFAULT_BASE_URL.into(),
             skill_library_dirs: vec![],
             voice: VoiceConfig::default(),
         }
@@ -289,13 +239,6 @@ impl Config {
                         config.scrollback = n;
                     }
                 }
-                "llm-provider" => config.llm_provider = LlmProvider::parse(value),
-                "llm-model" => config.llm_model = value.into(),
-                "llm-api-key" => config.llm_api_key = value.into(),
-                "llm-local-model" => config.llm_local_model = value.into(),
-                "llm-local-url" => config.llm_local_url = value.into(),
-                "correction" => config.correction_enabled = parse_bool(value),
-                "llm-screen-context" => config.llm_screen_context = parse_bool(value),
                 "skill-library-dir" => {
                     let dirs: Vec<PathBuf> = value
                         .split(',')
@@ -356,17 +299,14 @@ mod tests {
              font-size = 15\n\
              theme = dracula\n\
              background = #000000\n\
-             llm-provider = apple\n\
-             correction = off\n\
              garbage line\n\
              unknown-key = 1\n\
+             llm-provider = ollama\n\
              scrollback = -3\n",
         );
         assert_eq!(c.font_size, 15.0);
         assert_eq!(c.theme().id, "dracula");
         assert_eq!(c.theme().background, Rgb(0, 0, 0));
-        assert_eq!(c.llm_provider, LlmProvider::Ollama);
-        assert!(!c.correction_enabled);
         assert_eq!(c.scrollback, 10_000);
     }
 

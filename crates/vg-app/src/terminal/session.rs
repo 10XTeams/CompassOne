@@ -107,7 +107,7 @@ struct StatusState {
     machine: StatusMachine,
     marks: ShellMarkTracker,
     seen_output_seq: u64,
-    /// The most recent command and its exit code reported by shell integration (fed to natural-language mode)
+    /// The most recent command and its exit code reported by shell integration
     last_command: Option<LastCommand>,
     /// Since when you've been watching this pane (`neutral` continuously true); counts as seen after [`SEEN_AFTER`]
     watched_since: Option<Instant>,
@@ -175,11 +175,6 @@ impl PaneShared {
     /// The shell is sitting at a prompt (only known with zsh integration); click-to-move-cursor only happens then
     pub fn at_prompt(&self) -> bool {
         self.status.lock().unwrap().machine.at_prompt()
-    }
-
-    /// The most recent command seen via shell integration (None without zsh integration)
-    pub fn last_command(&self) -> Option<LastCommand> {
-        self.status.lock().unwrap().last_command.clone()
     }
 
     /// Which coding agent (claude / codex) is running in the foreground, and its working directory.
@@ -512,8 +507,9 @@ impl TerminalSession {
         self.shared.shell_pid.and_then(proc::process_cwd)
     }
 
-    /// The last `max_lines` non-empty lines of the visible screen (excluding scrolled-out history), fed to natural-language mode as context.
+    /// The last `max_lines` non-empty lines of the visible screen (excluding scrolled-out history); used by the screenshot tests.
     /// Always looks at the live screen regardless of scroll position; trailing blank lines are removed.
+    #[cfg(test)]
     pub fn screen_tail(&self, max_lines: usize) -> String {
         self.io.screen_tail(max_lines)
     }

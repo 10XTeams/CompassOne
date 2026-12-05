@@ -2,7 +2,7 @@
 //!
 //! Only **exact whole-utterance matches** (compared to the word list after removing punctuation, spaces and case), never keyword search within a sentence:
 //! 「帮我清屏之前先保存」 ("save before clearing the screen for me") is a sentence to type, not a command. The word list is deliberately short, all terminal-level actions;
-//! anything that needs the shell to do work goes through natural language mode. Both voice modes pass through this layer first (`voice-commands = off` disables it).
+//! anything else is typed as dictated. Every utterance passes through this layer first (`voice-commands = off` disables it).
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VoiceCommand {
@@ -18,8 +18,6 @@ pub enum VoiceCommand {
     SplitRight,
     SplitDown,
     Find,
-    Dictation,
-    NaturalLanguage,
     /// Undo the text typed by the last voice input
     UndoVoice,
     /// Open usage insights
@@ -40,8 +38,6 @@ impl VoiceCommand {
             VoiceCommand::SplitRight => crate::i18n::t("向右分屏", "Split right").into(),
             VoiceCommand::SplitDown => crate::i18n::t("向下分屏", "Split down").into(),
             VoiceCommand::Find => crate::i18n::t("搜索", "Search").into(),
-            VoiceCommand::Dictation => crate::i18n::t("听写模式", "Dictation mode").into(),
-            VoiceCommand::NaturalLanguage => crate::i18n::t("自然语言模式", "AI mode").into(),
             VoiceCommand::UndoVoice => crate::i18n::t("撤销上次语音输入", "Undo last voice input").into(),
             VoiceCommand::Insights => crate::i18n::t("用量洞察", "Usage insights").into(),
         }
@@ -59,8 +55,6 @@ impl VoiceCommand {
                 ("last tab", "Last tab"),
                 ("split right / split down", "Split"),
                 ("search / find", "Open history search"),
-                ("dictation mode", "Switch to Dictation"),
-                ("natural language mode", "Switch to AI mode"),
                 ("undo", "Undo the last voice input"),
                 ("usage", "Open usage insights"),
             ];
@@ -74,7 +68,6 @@ impl VoiceCommand {
             ("最后一个标签", "最后一个标签页"),
             ("向右分屏 / 向下分屏", "分屏"),
             ("搜索", "打开历史搜索"),
-            ("听写模式 / 自然语言模式", "切换语音模式"),
             ("撤销", "撤销上一次语音上屏"),
             ("用量 / 省钱建议", "打开用量洞察"),
         ]
@@ -144,16 +137,6 @@ const FIXED: &[(&str, VoiceCommand)] = &[
     ("打开搜索", VoiceCommand::Find),
     ("find", VoiceCommand::Find),
     ("search", VoiceCommand::Find),
-    ("听写模式", VoiceCommand::Dictation),
-    ("切换到听写模式", VoiceCommand::Dictation),
-    ("切到听写模式", VoiceCommand::Dictation),
-    ("听写", VoiceCommand::Dictation),
-    ("dictationmode", VoiceCommand::Dictation),
-    ("自然语言模式", VoiceCommand::NaturalLanguage),
-    ("切换到自然语言模式", VoiceCommand::NaturalLanguage),
-    ("切到自然语言模式", VoiceCommand::NaturalLanguage),
-    ("自然语言", VoiceCommand::NaturalLanguage),
-    ("naturallanguagemode", VoiceCommand::NaturalLanguage),
     ("撤销", VoiceCommand::UndoVoice),
     ("撤回", VoiceCommand::UndoVoice),
     ("撤销刚才的", VoiceCommand::UndoVoice),

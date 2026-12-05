@@ -16,12 +16,11 @@
 
 </div>
 
-<p align="center"><img src="docs/demo.gif" width="860" alt="CompassOne demo: push-to-talk dictation, AI mode, status lights, usage insights, file panel" /></p>
+<p align="center"><img src="docs/demo.gif" width="860" alt="CompassOne demo: push-to-talk dictation, status lights, usage insights, file panel" /></p>
 
 ## Highlights
 
 - 🎙 **Hold Space to talk** — offline whisper recognition with live captions; text lands at the cursor. **Never auto-presses Enter** — you decide what runs.
-- 🧠 **Say what you want, get the command** — *"undo the last commit but keep the changes"* → `git reset --soft HEAD~1`, with a one-line explanation. Claude API or local Ollama.
 - 🚦 **See who's waiting on you** — a light per pane: a spinning red fan while running, yellow ↔ red when it **needs your answer** (Claude asking for permission, `[y/N]`), yellow ↔ green when it's done and unseen — blinking yellow means your turn, steady green once you've looked. A chime when it finishes, a notification when you're away.
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save; sticky headers and resizable columns. Local only, no API calls.
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot. Edit the CLAUDE.md / AGENTS.md of whichever CLI is running, and save your usual rules as templates to load in one click.
@@ -53,7 +52,6 @@ cargo run --release -p vg-app --features whisper    # Linux / Windows
 | | macOS |
 |---|---|
 | Talk | Hold <kbd>Space</kbd> |
-| Dictation / natural-language mode | <kbd>⌘⇧N</kbd> |
 | Undo last voice input | <kbd>⌘Z</kbd> |
 | Split | <kbd>⌘D</kbd> / <kbd>⌘⇧D</kbd> |
 | Pane list · loader · usage insights | <kbd>⌘B</kbd> · <kbd>⌘L</kbd> · <kbd>⌘I</kbd> |

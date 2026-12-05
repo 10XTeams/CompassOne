@@ -38,7 +38,6 @@ pub enum Action {
     Find,
     SelectAll,
     ToggleRecording,
-    ToggleMode,
     /// Undo the text from the last voice input
     UndoVoice,
     Loader,
@@ -124,7 +123,6 @@ impl Action {
             Find => pick(m(CMD, Key::F), m(CS, Key::F)),
             SelectAll => pick(m(CMD, Key::A), m(CS, Key::A)),
             ToggleRecording => pick(m(CMD_SHIFT, Key::M), m(CS, Key::M)),
-            ToggleMode => pick(m(CMD_SHIFT, Key::N), m(CS, Key::N)),
             UndoVoice => pick(m(CMD, Key::Z), m(CS, Key::Z)),
             Loader => pick(m(CMD, Key::L), m(CS, Key::L)),
             Insights => pick(m(CMD, Key::I), m(CS, Key::I)),
@@ -224,7 +222,6 @@ pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<HelpSect
     let mut voice = vec![
         (vec![text(t("按住", "Hold")), KeyToken::Cap(ptt_key.to_string())], t("说话,松开结束", "Talk; release to finish")),
         row(ToggleRecording, t("开始 / 停止录音", "Start / stop recording")),
-        row(ToggleMode, t("切换听写 / 自然语言", "Toggle Dictation / AI")),
         row(UndoVoice, t("撤销上一次语音上屏(之后没再敲过键才行)", "Undo the last voice input (if nothing was typed since)")),
     ];
     if let Some(g) = global_hotkey {
@@ -312,7 +309,7 @@ mod tests {
         let mut all: Vec<Action> = vec![
             NewTab, Close, SplitRight, SplitDown, NextTab, PrevTab, LastTab, FocusLeft, FocusRight, FocusUp,
             FocusDown, SwapLeft, SwapRight, SwapUp, SwapDown, MoveToNewTab, MoveToPrevTab, MoveToNextTab, ToggleZoom, EqualizeSplits, FontBigger, FontSmaller, FontReset,
-            ClearScreen, Find, SelectAll, ToggleRecording, ToggleMode, UndoVoice, Loader, Insights, Settings, Help, Sidebar,
+            ClearScreen, Find, SelectAll, ToggleRecording, UndoVoice, Loader, Insights, Settings, Help, Sidebar,
         ];
         all.extend((1..=8).map(Tab));
         all.extend((1..=8).map(MoveToTab));

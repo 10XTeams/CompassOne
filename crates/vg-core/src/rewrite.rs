@@ -1,8 +1,8 @@
-//! Text rewriting of transcription results: personal dictionary replacement, and in dictation mode turning spoken symbol names into symbols.
+//! Text rewriting of transcription results: personal dictionary replacement, and turning spoken symbol names into symbols.
 //!
-//! - **Personal dictionary** (`voice-replace = misheard => wanted`, active in both modes): Whisper keeps mishearing project and tool names as
+//! - **Personal dictionary** (`voice-replace = misheard => wanted`): Whisper keeps mishearing project and tool names as
 //!   homophones; a user-maintained table is the most direct fix. Longer patterns first, matched verbatim (no case folding, to avoid collateral hits).
-//! - **Spoken symbols** (`voice-spoken-symbols`, dictation mode only): when dictating shell commands, 「cargo 点 toml」 「横杠 v」
+//! - **Spoken symbols** (`voice-spoken-symbols`): when dictating shell commands, 「cargo 点 toml」 「横杠 v」
 //!   「src 斜杠 main」 should become `cargo.toml` `-v` `src/main`. But words like 「点」 「杠」 are too common in Chinese sentences
 //!   (「帮我点一下」), so a symbol word is converted only when it's **directly adjacent** (ignoring spaces) to an ASCII letter/digit, another symbol, or another symbol word;
 //!   with Chinese characters on both sides it's left as is. Each symbol has its own joining rule: `.` `_` `/` keep no spaces on either side, `-` `~` only eat
@@ -226,9 +226,24 @@ fn is_symbol_char(c: char) -> bool {
     c.is_ascii_punctuation()
 }
 
+/// Safety floor: strip CR/LF from recognition results before they are typed, so a single newline can't trigger execution
+pub fn strip_newlines(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_newlines_blocks_execution() {
+        assert_eq!(strip_newlines("rm -rf x\n"), "rm -rf x");
+        assert_eq!(strip_newlines("a\r\nb"), "a  b");
+    }
 
     #[test]
     fn joins_file_names_and_flags() {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::{normalize_language, Config, LlmProvider, VoiceEngineKind};
+use crate::config::{normalize_language, Config, VoiceEngineKind};
 use crate::paths::{config_dir, settings_file};
 
 pub const SCROLLBACK_RANGE: std::ops::RangeInclusive<usize> = 500..=200_000;
@@ -93,16 +93,6 @@ pub struct Settings {
     pub voice_api_model: Option<String>,
     /// External recognition command, overrides voice-command
     pub voice_command: Option<String>,
-    /// Natural language mode: overrides llm-provider / llm-model / llm-api-key / llm-local-model / llm-local-url
-    pub llm_provider: Option<String>,
-    pub llm_model: Option<String>,
-    pub llm_api_key: Option<String>,
-    pub llm_local_model: Option<String>,
-    pub llm_local_url: Option<String>,
-    /// Overrides correction
-    pub llm_correction: Option<bool>,
-    /// Overrides llm-screen-context
-    pub llm_screen_context: Option<bool>,
     /// Price overrides: model id → [input, 5-minute cache write, 1-hour cache write, cache read, output] (USD per million tokens)
     pub insights_prices: std::collections::BTreeMap<String, [f64; 5]>,
     /// Quick buttons on the status bar; one set for the whole app, independent of windows / tabs
@@ -197,13 +187,6 @@ impl Default for Settings {
             voice_api_key: None,
             voice_api_model: None,
             voice_command: None,
-            llm_provider: None,
-            llm_model: None,
-            llm_api_key: None,
-            llm_local_model: None,
-            llm_local_url: None,
-            llm_correction: None,
-            llm_screen_context: None,
         }
     }
 }
@@ -297,19 +280,6 @@ impl Settings {
         set(&mut config.voice.api_key, &self.voice_api_key);
         set(&mut config.voice.api_model, &self.voice_api_model);
         set(&mut config.voice.command, &self.voice_command);
-        if let Some(p) = &self.llm_provider {
-            config.llm_provider = LlmProvider::parse(p);
-        }
-        set(&mut config.llm_model, &self.llm_model);
-        set(&mut config.llm_api_key, &self.llm_api_key);
-        set(&mut config.llm_local_model, &self.llm_local_model);
-        set(&mut config.llm_local_url, &self.llm_local_url);
-        if let Some(c) = self.llm_correction {
-            config.correction_enabled = c;
-        }
-        if let Some(c) = self.llm_screen_context {
-            config.llm_screen_context = c;
-        }
     }
 }
 
@@ -366,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn overrides_appearance_and_llm() {
+    fn overrides_appearance_and_voice() {
         let mut c = Config::default();
         let s = Settings {
             theme: Some("dracula".into()),
@@ -374,9 +344,6 @@ mod tests {
             font_size: Some(200.0), // Out of range: ignored
             voice_api_url: Some("http://127.0.0.1:8000/v1/audio/transcriptions".into()),
             voice_command: Some("whisper-cli -f {wav}".into()),
-            llm_provider: Some("ollama".into()),
-            llm_api_key: Some("k".into()),
-            llm_correction: Some(false),
             ..Settings::default()
         };
         s.apply_to(&mut c);
@@ -384,10 +351,6 @@ mod tests {
         assert_eq!(c.font_size, 13.0);
         assert_eq!(c.voice.api_url, "http://127.0.0.1:8000/v1/audio/transcriptions");
         assert_eq!(c.voice.command, "whisper-cli -f {wav}");
-        assert_eq!(c.llm_provider, LlmProvider::Ollama);
-        assert_eq!(c.llm_api_key, "k");
-        assert!(!c.correction_enabled);
-        assert_eq!(c.llm_model, Config::default().llm_model);
     }
 
     #[test]

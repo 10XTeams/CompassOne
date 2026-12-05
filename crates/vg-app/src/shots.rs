@@ -9,7 +9,6 @@ use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
 
 use super::{CompassOneApp, VoiceUi};
-use crate::pipeline::VoiceMode;
 
 const SIZE: [f32; 2] = [1120.0, 700.0];
 
@@ -84,7 +83,6 @@ fn shots() {
         (Tab::Terminal, "03a-settings-terminal"),
         (Tab::Appearance, "03b-settings-appearance"),
         (Tab::Voice, "03c-settings-voice"),
-        (Tab::Llm, "03d-settings-llm"),
         (Tab::Loader, "03d2-settings-loader"),
         (Tab::Data, "03e-settings-data"),
     ] {
@@ -1026,33 +1024,10 @@ fn demo_frames() {
     run_in(&h, first, "");
     reel.hold(&mut h, 1.0);
 
-    // 2. AI mode: say the intent, get the command plus a one-line explanation
-    run_in(&h, first, "clear && git log --oneline -3");
-    {
-        let app = h.state_mut();
-        app.set_mode(VoiceMode::NaturalLanguage);
-        app.set_status("", false);
-    }
-    reel.caption("AI mode: say what you want, get the command");
-    reel.hold(&mut h, 0.6);
-    reel.speak(&mut h, &["undo", "the", "last", "commit", "but", "keep", "the", "changes"], 2.8);
-    h.state_mut().preview_voice = Some(VoiceUi::Working("Generating command…".into()));
-    reel.hold(&mut h, 0.9);
-    {
-        let app = h.state_mut();
-        app.preview_voice = Some(idle_voice());
-        app.caption = None;
-        app.active_session().unwrap().type_text("git reset --soft HEAD~1");
-        app.set_status("\"undo the last commit but keep the changes\" → soft reset; changes stay staged", false);
-    }
-    reel.caption("Claude API or local Ollama · comes with a one-line explanation");
-    reel.hold(&mut h, 2.8);
-
-    // 3. Status lights: four agents in a 2x2 split; who is working, who is waiting for you, who is done
+    // 2. Status lights: four agents in a 2x2 split; who is working, who is waiting for you, who is done
     {
         let ctx = h.ctx.clone();
         let app = h.state_mut();
-        app.set_mode(VoiceMode::Dictation);
         app.set_status("", false);
         app.new_tab(&ctx);
         app.settings.show_sidebar = true;
@@ -1081,7 +1056,7 @@ fn demo_frames() {
     reel.caption("Blinking yellow means it's your turn");
     reel.hold(&mut h, 2.6);
 
-    // 4. Usage insights (⌘I)
+    // 3. Usage insights (⌘I)
     let now = vg_core::insights::time::now_ms();
     h.state().insights.replace(crate::insights_panel::sample_snapshot(now));
     {
@@ -1094,7 +1069,7 @@ fn demo_frames() {
     h.state_mut().insights_panel.open(crate::insights_panel::Tab::Advice, None);
     reel.hold(&mut h, 2.0);
 
-    // 5. Folder beside the terminal, following cd, with a preview view
+    // 4. Folder beside the terminal, following cd, with a preview view
     {
         let app = h.state_mut();
         app.show_insights = false;

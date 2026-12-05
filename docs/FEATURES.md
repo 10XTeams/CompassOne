@@ -8,7 +8,7 @@ implements it, so this doubles as a map of the codebase.
 **Stack:** Rust. UI in [egui](https://github.com/emilk/egui) / eframe, terminal emulation by
 [alacritty_terminal](https://github.com/alacritty/alacritty), audio capture and the chime through
 [cpal](https://github.com/RustAudio/cpal), optional in-process [whisper-rs](https://github.com/tazz4843/whisper-rs)
-(whisper.cpp), HTTP via reqwest (rustls, no system OpenSSL). Three crates: `vg-core` (config, themes, LLM, shell
+(whisper.cpp), HTTP via reqwest (rustls, no system OpenSSL). Three crates: `vg-core` (config, themes, text rewriting, shell
 integration, loader — no GUI dependency), `vg-voice` (recording, preprocessing, recognition engines) and `vg-app`
 (window, terminal widget, pipeline). ~9.9k lines of Rust in 46 files (~8.4k without unit tests). Cross-platform
 (macOS / Linux / Windows); no external service is required to run — with the built-in whisper engine compiled in,
@@ -54,60 +54,32 @@ The recognition language is `voice-language` / "Recognition language" in Setting
 `en-US` are accepted and reduced to the part before the dash). There is **no** bilingual arbitration with a fallback
 rerun as in the old app: one recording is recognized once, in whatever language is set.
 
-## 3. Two voice modes
+## 3. Dictation
 
-Switched with the segmented control at the left of the status bar, or <kbd>⌘⇧N</kbd> (`crates/vg-app/src/pipeline.rs`, `VoiceMode`).
-
-### Dictation
-
-Recognized text lands at the cursor **without any model rewriting**. Dictation is mostly command fragments, paths and filenames, where a small model is likelier to damage the text than improve it — so this path deliberately skips the LLM. Only two deterministic text passes apply, both in `vg-core/src/rewrite.rs`:
+Recognized text lands at the cursor **without any model rewriting**. Dictation is mostly command fragments, paths and filenames, where a small model is likelier to damage the text than improve it — so no LLM is involved. Only two deterministic text passes apply, both in `vg-core/src/rewrite.rs`:
 
 | Feature | Detail | Source |
 |---|---|---|
-| Personal dictionary | `voice-replace = heard => wanted` (repeatable; `->` also accepted), or maintained under "Voice dictionary" in Settings. Whisper keeps mishearing project and tool names as homophones; a table you own is the most direct fix. Longest pattern first, literal replacement, **applied in both modes before anything else**. | `crates/vg-core/src/rewrite.rs` (`apply_dictionary`), `crates/vg-core/src/config.rs`, `crates/vg-app/src/settings_ui.rs` |
-| Spoken symbols | `voice-spoken-symbols` / "Spoken symbols" in Settings, on by default, **dictation mode only**. "cargo dot toml" → `cargo.toml`, "ls dash l" → `ls -l`, "src slash main" → `src/main`, "double dash force" → `--force`, plus underscore, colon, pipe, tilde, star, brackets and more; the Chinese names (点、横杠、斜杠、下划线…) work too. Words like 点 ("dot", also "a bit"/"click") are everywhere in Chinese prose, so a symbol word is converted only when it is **adjacent** (ignoring spaces) to ASCII alphanumerics, another symbol or another symbol word; 「帮我点一下」 stays as is. English words also need non-alphanumeric boundaries (dotfiles is untouched). Each symbol carries its own spacing rule: `.` `_` `/` `:` glue both sides, `-` `~` `*` swallow only the following space, `,` `;` only the preceding one, `|` `>` `<` keep both. | `crates/vg-core/src/rewrite.rs` (`spoken_symbols`) |
+| Personal dictionary | `voice-replace = heard => wanted` (repeatable; `->` also accepted), or maintained under "Voice dictionary" in Settings. Whisper keeps mishearing project and tool names as homophones; a table you own is the most direct fix. Longest pattern first, literal replacement, **applied before anything else**. | `crates/vg-core/src/rewrite.rs` (`apply_dictionary`), `crates/vg-core/src/config.rs`, `crates/vg-app/src/settings_ui.rs` |
+| Spoken symbols | `voice-spoken-symbols` / "Spoken symbols" in Settings, on by default. "cargo dot toml" → `cargo.toml`, "ls dash l" → `ls -l`, "src slash main" → `src/main`, "double dash force" → `--force`, plus underscore, colon, pipe, tilde, star, brackets and more; the Chinese names (点、横杠、斜杠、下划线…) work too. Words like 点 ("dot", also "a bit"/"click") are everywhere in Chinese prose, so a symbol word is converted only when it is **adjacent** (ignoring spaces) to ASCII alphanumerics, another symbol or another symbol word; 「帮我点一下」 stays as is. English words also need non-alphanumeric boundaries (dotfiles is untouched). Each symbol carries its own spacing rule: `.` `_` `/` `:` glue both sides, `-` `~` `*` swallow only the following space, `,` `;` only the preceding one, `|` `>` `<` keep both. | `crates/vg-core/src/rewrite.rs` (`spoken_symbols`) |
 
 Newlines are then replaced with spaces (see § 4, Safety model) and the text is typed. The status bar reads "typed: …".
-
-### Natural language
-
-Speak an intent, get a shell command plus a one-sentence explanation (the status bar shows "『what you said』 → explanation").
-
-The transcript goes through a **local correction pass** before reaching the LLM — filler words and homophone typos are cleaned up first, so the LLM receives a clean intent.
-
-| Feature | Detail | Source |
-|---|---|---|
-| Local small model | Ollama `/api/chat`, default `http://127.0.0.1:11434` and `qwen3:1.7b`, `temperature 0`. Removes filler words and stutters, best-effort homophone fixes. Few-shot prompted — rules alone make a 1.7B model delete content words. | `crates/vg-core/src/ollama.rs` |
-| Never blocks | Service down, timeout (15 s), HTTP failure, unparseable reply → silently passes the raw transcript to the LLM. Correction is a nice-to-have and must never lose your words. `correction = off` disables it entirely. | `crates/vg-core/src/ollama.rs`, `crates/vg-app/src/pipeline.rs` |
-| Safety valve | Echoed `/no_think` / `/think` tokens are stripped first; if the corrected text shrinks below 50 % of the original (checked only when the original is longer than 6 characters — "um ls" is supposed to shrink a lot) or balloons past 150 %, the model is assumed to have gone off the rails and the original is kept. | `crates/vg-core/src/ollama.rs` (`sanitize`) |
-| Warm-up | With correction enabled, app launch fires a background `/api/generate` that loads the model (`keep_alive: 30m`, also sent with every request), moving the ~10 s cold load ahead of your first sentence. Failures are ignored. | `crates/vg-app/src/app.rs`, `crates/vg-core/src/ollama.rs` |
-| Proxy bypass | The reqwest client is built with `.no_proxy()` so a system proxy (Clash/Surge…) cannot intercept the loopback request — through a proxy the model's output was observed to ramble until the timeout. | `crates/vg-core/src/ollama.rs` |
-| Structured output | Ollama `format` JSON-schema grammar constrains the reply to a single `text` field — which is also what reliably suppresses qwen3's thinking output (the think switch is unreliable under the chatml template). | `crates/vg-core/src/ollama.rs` |
-
-| Backend | Detail | Source |
-|---|---|---|
-| Claude API | Direct `POST /v1/messages` (no official Rust SDK), default model `claude-opus-5-5`, `max_tokens 1024`, 30 s timeout. Uses **structured outputs** (`output_config.format: json_schema`) so the `{command, explanation}` shape is guaranteed by the API, and `effort: low` to keep voice latency down. Sends `fallbacks: "default"` with the matching beta header, so when the safety classifier refuses, the server reruns the request on another model within the same call — which is why parsing takes the **last** text block. HTTP 401 / 403 / 429 / 5xx and `stop_reason: refusal` are each turned into a readable one-line message. | `crates/vg-core/src/claude.rs` |
-| Local Ollama | The cross-platform, offline fallback when there is no Claude key (replacing the old app's Apple on-device model): the same `/api/chat` with a JSON-schema constraint, 60 s timeout, and the reply parsed leniently with `parse_loose` — the outermost `{…}` is extracted, and if no JSON is found the whole reply is treated as the command; an empty `command` is an error, with the `explanation` as the reason. If the service is unreachable the message points at Ollama and the model. | `crates/vg-core/src/ollama.rs`, `crates/vg-core/src/nl2command.rs` |
-| Selection | `llm-provider = auto` (Claude when a key exists, else Ollama) / `claude` (an error without a key) / `ollama`. The API key resolves from the config file first, then `$ANTHROPIC_API_KEY` — an app launched from Finder or the Start menu does not see shell environment variables, so the config file is the primary path. | `crates/vg-core/src/nl2command.rs` |
-| Context | The system prompt names the operating system (macOS / Linux / Windows), the user's shell (last segment of `$SHELL`; PowerShell on Windows) and the active pane's working directory to improve command accuracy; it asks that dangerous operations be flagged in the explanation, and that `command` be left empty with a reason when the request cannot be done safely. | `crates/vg-core/src/nl2command.rs` (`instructions`) |
-| Terminal scene | With `llm-screen-context` (on by default) the prompt also carries the **last 40 visible screen lines** (trailing whitespace and empty lines dropped, capped at 3000 characters from the end) and the **last command and its exit code** as seen by the zsh integration (the state file's `C <n>` is followed by the command text; `D <n> <exit>`). That is what makes "why did that fail", "delete the file above" or "run it again" refer to something. Screen text is sent along with the request to the Claude API or local Ollama; turn it off and only the working directory goes. | `crates/vg-core/src/nl2command.rs` (`TerminalContext`), `crates/vg-app/src/terminal/session.rs` (`screen_tail`, `last_command`), `crates/vg-core/src/status.rs` (`StateFile`, `LastCommand`) |
 
 ### Voice commands and undo
 
 | Feature | Detail | Source |
 |---|---|---|
-| Voice commands | `voice-commands` / "Voice commands" in Settings, on by default, **checked first in both modes**. When the whole utterance is exactly one action it runs directly, with nothing typed and no LLM call: "清屏 / clear screen", "新标签 / new tab", "关闭标签 / close tab", "下一个标签 / next tab", "第二个标签 / tab 3 / go to tab three", "最后一个标签 / last tab", "向右分屏 / split right", "向下分屏 / split down", "搜索 / search", "听写模式 / 自然语言模式", "撤销 / undo". **Exact whole-utterance match only** (punctuation, spaces and case stripped, then compared to the table); keywords inside a sentence are never picked out, so 「帮我清屏之前先保存」 is still typed. The status bar reports "ran: …"; the shortcut help (<kbd>⌘/</kbd>) lists every phrase. | `crates/vg-core/src/voice_commands.rs`, `crates/vg-app/src/app.rs` (`run_voice_command`) |
+| Voice commands | `voice-commands` / "Voice commands" in Settings, on by default, **checked first**. When the whole utterance is exactly one action it runs directly, with nothing typed: "清屏 / clear screen", "新标签 / new tab", "关闭标签 / close tab", "下一个标签 / next tab", "第二个标签 / tab 3 / go to tab three", "最后一个标签 / last tab", "向右分屏 / split right", "向下分屏 / split down", "搜索 / search", "撤销 / undo". **Exact whole-utterance match only** (punctuation, spaces and case stripped, then compared to the table); keywords inside a sentence are never picked out, so 「帮我清屏之前先保存」 is still typed. The status bar reports "ran: …"; the shortcut help (<kbd>⌘/</kbd>) lists every phrase. | `crates/vg-core/src/voice_commands.rs`, `crates/vg-app/src/app.rs` (`run_voice_command`) |
 | Undo voice insertion | <kbd>⌘Z</kbd> (<kbd>Ctrl+Shift+Z</kbd> on Linux / Windows) or say "undo": sends as many backspaces as the last voice insertion had characters, to the pane it landed in. Only when **nothing has been typed in that pane since** and the pane still exists, otherwise backspaces would eat your own typing; each insertion can be undone once. | `crates/vg-app/src/app.rs` (`undo_voice`), `crates/vg-app/src/terminal/view.rs` (`typed_seq`) |
 
 ## 4. Safety model
 
 - **Never auto-executes.** Every recognized result is *typed* at the terminal cursor (`type_text`: scroll to the bottom, then write the bytes to the pty with no carriage return). You press <kbd>Return</kbd>.
-- **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution. Both the dictation and the natural-language path go through this.
+- **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution.
 - **Empty results are reported**, not silently dropped ("didn't hear anything").
-- **Explanation first.** Natural-language mode surfaces "『intent』 → explanation" in the status bar, with dangerous operations flagged by the prompt contract.
 - Only four paths in the whole app press Return, and all are explicit clicks: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
 
-Source: `crates/vg-core/src/nl2command.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
+Source: `crates/vg-core/src/rewrite.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
 
 ## 5. Terminal core
 
@@ -292,7 +264,7 @@ overwrites the one the old Swift app wrote.)
   the colour in Settings applies live in every open tab; when the file is unreadable the default `#5CC8FF` is used.
   Past output and full-screen TUIs like `claude` are untouched.
 - **Command boundaries** — `preexec` / `precmd` hooks write `C <n>` (followed by the command text on the next line) / `D <n> <exit code>` into `$VG_STATE_FILE` with a zsh builtin
-  redirect (no subprocess), driving the precise status lights; the command text and exit code also feed the natural-language LLM (see § 3 "Terminal scene"). They still emit **OSC 133** `C` / `D` markers and an
+  redirect (no subprocess), driving the precise status lights. They still emit **OSC 133** `C` / `D` markers and an
   **OSC 7** working-directory report — CompassOne itself does not use them, but the same `.zshrc` keeps working in
   other terminals.
 - **`COLORTERM=truecolor`** is exported.
@@ -590,7 +562,7 @@ Source: `crates/vg-remote/` (HTTPS server and self-signed certificate `tls.rs`, 
 
 ## 15. Settings panel (⚙️)
 
-<kbd>⌘,</kbd> or the gear in the status bar; a centred window whose subtitle says changes apply immediately. Tabs are Voice / Natural language /
+<kbd>⌘,</kbd> or the gear in the status bar; a centred window whose subtitle says changes apply immediately. Tabs are Voice /
 Terminal / Appearance / Loader / Data, opening on Voice; reopening returns to the last tab. The width follows the window; in short windows the footer
 moves into the scroll area. Each row's hint wraps to the left of its control instead of running underneath it.
 
@@ -612,8 +584,6 @@ moves into the scroll area. Each row's hint wraps to the left of its control ins
 | Appearance | Command input colour | Colour picker; mirrored to `~/.config/compassone/input-color` and picked up live by the zsh hook in every open tab. |
 | Voice | API URL / key / model | Shown when the engine is "HTTP"; the key is a password field. |
 | Voice | Recognition command | Shown when the engine is "External command"; `{wav}` / `{lang}` placeholders. |
-| Natural language | Provider, screen context, correction | Map to `llm-provider`, `llm-screen-context`, `correction`. |
-| Natural language | Claude API key / model, Ollama URL / model | Map to `llm-api-key`, `llm-model`, `llm-local-url`, `llm-local-model`. |
 | Data | History save interval, runtime data locations, usage insights | Interval 1–300 s (default 5), applied to open panes immediately; each data folder opens in one click. |
 | Loader | Load folders | The source directories the 🧩 panel reads. **Add folder…** takes several at once; hovering a row reveals "move up (higher priority)" and "remove"; the index is the priority for duplicate names; adding a folder immediately reports how many of its items collide with the folders above. Removing every row is allowed and sticks — with no folders, the 🧩 panel lists only what is already loaded in the project. |
 
@@ -624,7 +594,7 @@ the version and commit (`CompassOne v1.0.0 (abc1234+)`, see § 18), with the bui
 Settings made here are stored in `~/.config/compassone/settings.json` (keys: `default-language`, `voice-engine`,
 `adds-punctuation`, `scrollback`, `save-history`, `input-color`, `done-sound`, `skill-library-dirs`,
 `loader-groups-collapsed`, `claude-dirs`, `default-dir`, `projects-dir`, `history-save-seconds`, `theme`, `font-family`,
-`font-size`, `voice-api-url`, `voice-api-key`, `voice-api-model`, `voice-command`, `voice-device`, `llm-*`, `quick-buttons`). Text fields commit on blur; clearing one falls back to the config file / default. For the keys it shares with the config file the GUI setting wins; a key never
+`font-size`, `voice-api-url`, `voice-api-key`, `voice-api-model`, `voice-command`, `voice-device`, `quick-buttons`). Text fields commit on blur; clearing one falls back to the config file / default. For the keys it shares with the config file the GUI setting wins; a key never
 set in the GUI (`null`) falls back to the config file, which remains the power-user / fallback path. Saving settings also
 rewrites the `input-color` file.
 
@@ -645,12 +615,11 @@ bilingual so you can find it whichever language is showing):
 
 Switching takes effect immediately, no restart; status messages already on screen keep their language. The phone-input web
 page follows the desktop UI language (after a page reload). The voice-commands section of the shortcut sheet lists the
-phrasings recognised in the current UI language. Low-level errors (microphone permission, API key, Ollama unreachable…)
+phrasings recognised in the current UI language. Low-level errors (microphone permission, API key…)
 come in both languages too.
 
 "Recognition language" is a separate thing: it only decides which language speech recognition listens for
-(`voice-language`) and does not affect the UI. The LLM prompts are English but ask for the explanation in the language the
-user spoke.
+(`voice-language`) and does not affect the UI.
 
 Implementation: strings are written inline at the call site as zh/en pairs — `t("设置", "Settings")` returns a
 `&'static str`, and `tr!("已上屏:{text}", "Inserted: {text}")` formats with arguments; the current language is a
@@ -676,13 +645,6 @@ false, anything else is true. **23 keys:**
 | `foreground` | — | `#rrggbb` override on top of the theme |
 | `background` | — | `#rrggbb` override on top of the theme |
 | `scrollback` | `10000` | Lines kept per pane; Settings overrides this |
-| `llm-provider` | `auto` | `auto` / `claude` / `ollama` (the old spellings `local` and `apple` also map to `ollama`) |
-| `llm-model` | `claude-opus-5-5` | Claude model ID |
-| `llm-api-key` | — | Falls back to `$ANTHROPIC_API_KEY` |
-| `correction` | `on` | `off` disables the natural-language correction pass (dictation is always verbatim) |
-| `llm-screen-context` | `on` | Natural-language mode sends the last 40 screen lines and the last command (with exit code) to the LLM; `off` sends only the working directory |
-| `llm-local-model` | `qwen3:1.7b` | Ollama model, for correction and for command generation without a Claude key |
-| `llm-local-url` | `http://127.0.0.1:11434` | Ollama endpoint |
 | `skill-library-dir` | empty | Loader sources (tilde expanded). Several folders: comma-separate them, or repeat the key (each line appends) — the order is the 🧩 panel's group order and the priority for duplicate names; the Settings list overrides this |
 | `voice-engine` | `auto` | `auto` / `whisper` / `http` / `command` / `off` (aliases: `local` = whisper, `api` / `openai` = http, `cmd` / `exec` = command, `none` / `disabled` = off); Settings overrides this |
 | `voice-language` | `zh` | `zh` / `en` / `auto`; spellings like `zh-CN` keep the part before the dash; Settings overrides this |
@@ -723,7 +685,7 @@ Source: `crates/vg-core/src/config.rs`, `crates/vg-core/src/paths.rs`
 - On exit: each pane writes its final log and sends Shutdown to its pty; then the built-in whisper model is released
   (without this, ggml's Metal device is torn down first at `exit` and aborts).
 - Startup order: clean stale state files → load `settings.json` on top of the config file → install fonts → apply the
-  theme → preload the whisper model in the background → (with correction on) warm up Ollama in the background → open
+  theme → preload the whisper model in the background → open
   the first tab. `alacritty_terminal::tty::setup_env()` lets the shell inherit a correct locale.
 - Logging goes through `env_logger`, `RUST_LOG` defaulting to `warn`; whisper.cpp / ggml logs are routed into the same
   sink instead of flooding stderr.
@@ -759,7 +721,6 @@ the terminal (Ctrl+T / W / D all mean something in a shell), so most shortcuts u
 | Talk (release to stop; a quick tap types a space) | Hold <kbd>Space</kbd> | Hold <kbd>Space</kbd> |
 | Start / stop recording | <kbd>⌘⇧M</kbd> | <kbd>Ctrl+Shift+M</kbd> |
 | Undo the last voice insertion | <kbd>⌘Z</kbd> | <kbd>Ctrl+Shift+Z</kbd> |
-| Toggle dictation / natural language | <kbd>⌘⇧N</kbd> | <kbd>Ctrl+Shift+N</kbd> |
 | New tab | <kbd>⌘T</kbd> | <kbd>Ctrl+Shift+T</kbd> |
 | Close split, else close tab | <kbd>⌘W</kbd> | <kbd>Ctrl+Shift+W</kbd> |
 | Next / previous tab | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> | <kbd>Ctrl+PageDown</kbd> / <kbd>Ctrl+PageUp</kbd> |

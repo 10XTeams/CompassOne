@@ -110,7 +110,7 @@ impl SpeechEngine for HttpEngine {
         }
 
         let mut builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60));
-        // Local services must bypass the system proxy (see the notes in vg-core::ollama)
+        // Local services must bypass the system proxy: Clash/Surge-style system proxies forward requests to 127.0.0.1 too
         if self.is_local() {
             builder = builder.no_proxy();
         }

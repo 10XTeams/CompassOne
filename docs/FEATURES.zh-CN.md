@@ -7,7 +7,7 @@
 **技术栈:** Rust。界面 [egui](https://github.com/emilk/egui) / eframe,终端模拟
 [alacritty_terminal](https://github.com/alacritty/alacritty),录音与提示音 [cpal](https://github.com/RustAudio/cpal),
 可选的进程内 [whisper-rs](https://github.com/tazz4843/whisper-rs)(whisper.cpp),HTTP 走 reqwest(rustls,无系统 OpenSSL 依赖)。
-三个 crate:`vg-core`(配置、主题、LLM、shell 集成、加载器 —— 不依赖 GUI)、`vg-voice`(录音、预处理、识别引擎)、
+三个 crate:`vg-core`(配置、主题、文本处理、shell 集成、加载器 —— 不依赖 GUI)、`vg-voice`(录音、预处理、识别引擎)、
 `vg-app`(窗口、终端控件、流水线)。约 9.9k 行 Rust、46 个文件(去掉单元测试约 8.4k 行)。
 跨平台(macOS / Linux / Windows);开箱不依赖任何外部服务 —— 编进内置 whisper 时连语音识别也完全离线。
 
@@ -49,60 +49,32 @@
 识别语言 `voice-language` / 设置里的「识别语言」:`zh` / `en` / `auto`(也接受 `zh-CN`、`en-US` 写法,取横线前的部分)。
 **没有**旧版那套中英双语仲裁重跑:一次录音只跑一次识别,语言是什么就按什么识别。
 
-## 3. 两种语音模式
+## 3. 听写
 
-由状态栏左侧的分段控件切换,<kbd>⌘⇧N</kbd> 也能切(`crates/vg-app/src/pipeline.rs`,`VoiceMode`)。
-
-### 听写
-
-识别结果**不经过模型改写**落到光标处。听写要敲的多半是命令片段、路径、文件名,小模型在这类文本上改坏的概率高于改对,所以这条链路刻意不过 LLM。只有两种确定性的文本处理,都在 `vg-core/src/rewrite.rs`:
+识别结果**不经过模型改写**落到光标处。听写要敲的多半是命令片段、路径、文件名,小模型在这类文本上改坏的概率高于改对,所以不经过任何 LLM。只有两种确定性的文本处理,都在 `vg-core/src/rewrite.rs`:
 
 | 功能 | 说明 | 源文件 |
 |---|---|---|
-| 个人词典 | `voice-replace = 听成的 => 想要的`(可多行;也接受 `->`),或设置面板「语音词典」里维护。Whisper 老把项目名、工具名听成同音别字,一张自己维护的表最直接。长模式优先,原样替换,**两种模式都先过它**。 | `crates/vg-core/src/rewrite.rs`(`apply_dictionary`)、`crates/vg-core/src/config.rs`、`crates/vg-app/src/settings_ui.rs` |
-| 口述符号 | `voice-spoken-symbols` / 设置里的「口述符号」,默认开,**只在听写模式**。「cargo 点 toml」→ `cargo.toml`,「ls 横杠 l」→ `ls -l`,「src 斜杠 main」→ `src/main`,「双横杠 force」→ `--force`,还有下划线、冒号、竖线、波浪号、星号、各种括号等,英文说法(dot、dash、slash、underscore…)也认。「点」「横线」在中文句子里太常见,所以符号词只在**紧挨着**(忽略空格)ASCII 字母数字、另一个符号或另一个符号词时才转换,「帮我点一下」原样保留;英文词还要求前后不是字母数字(dotfiles 不受影响)。每种符号自带粘合规则:`.` `_` `/` `:` 两边都不留空格,`-` `~` `*` 只吃掉后面的,`,` `;` 只吃掉前面的,`|` `>` `<` 两边都保留。 | `crates/vg-core/src/rewrite.rs`(`spoken_symbols`) |
+| 个人词典 | `voice-replace = 听成的 => 想要的`(可多行;也接受 `->`),或设置面板「语音词典」里维护。Whisper 老把项目名、工具名听成同音别字,一张自己维护的表最直接。长模式优先,原样替换,**最先执行**。 | `crates/vg-core/src/rewrite.rs`(`apply_dictionary`)、`crates/vg-core/src/config.rs`、`crates/vg-app/src/settings_ui.rs` |
+| 口述符号 | `voice-spoken-symbols` / 设置里的「口述符号」,默认开。「cargo 点 toml」→ `cargo.toml`,「ls 横杠 l」→ `ls -l`,「src 斜杠 main」→ `src/main`,「双横杠 force」→ `--force`,还有下划线、冒号、竖线、波浪号、星号、各种括号等,英文说法(dot、dash、slash、underscore…)也认。「点」「横线」在中文句子里太常见,所以符号词只在**紧挨着**(忽略空格)ASCII 字母数字、另一个符号或另一个符号词时才转换,「帮我点一下」原样保留;英文词还要求前后不是字母数字(dotfiles 不受影响)。每种符号自带粘合规则:`.` `_` `/` `:` 两边都不留空格,`-` `~` `*` 只吃掉后面的,`,` `;` 只吃掉前面的,`|` `>` `<` 两边都保留。 | `crates/vg-core/src/rewrite.rs`(`spoken_symbols`) |
 
 之后把换行替换成空格(见第 4 节安全模型)上屏。状态栏显示「已上屏:…」。
-
-### 自然语言
-
-说意图,得到一条 shell 命令 + 一句解释(状态栏显示「『你说的话』→ 解释」)。
-
-识别文本先过一遍**本地矫正**,再送给 LLM —— 口水词和同音错字先清掉,LLM 拿到的是干净意图。
-
-| 功能 | 说明 | 源文件 |
-|---|---|---|
-| 本地小模型 | Ollama `/api/chat`,默认 `http://127.0.0.1:11434`、`qwen3:1.7b`,`temperature 0`。去语气词、去结巴重复,尽力纠正同音错字。用 few-shot 示例约束 —— 只给规则的话,1.7B 级模型会随机删实词。 | `crates/vg-core/src/ollama.rs` |
-| 绝不阻塞 | 服务没起、超时(15 秒)、HTTP 失败、解析失败 → 静默使用原文,直接送 LLM。矫正只能是锦上添花,绝不能吞掉用户说的话。`correction = off` 可整体关掉。 | `crates/vg-core/src/ollama.rs`、`crates/vg-app/src/pipeline.rs` |
-| 安全阀 | 先去掉模型回显的 `/no_think`、`/think`;矫正后文本相对原文缩到 50% 以下(原文超过 6 个字时才查,「嗯 ls」这种本来就该大幅压缩)或膨胀超过 150%,判定模型跑飞,回退原文。 | `crates/vg-core/src/ollama.rs`(`sanitize`) |
-| 预热 | 开着矫正时 App 启动后台发一次 `/api/generate` 把模型载入内存(`keep_alive: 30m`,每次请求也都带),把十几秒的冷加载挪到你开口之前;失败静默忽略。 | `crates/vg-app/src/app.rs`、`crates/vg-core/src/ollama.rs` |
-| 绕过系统代理 | reqwest 客户端 `.no_proxy()`,防止系统代理(Clash/Surge 等)劫持本机回环请求 —— 实测经代理后模型输出异常冗长直到超时。 | `crates/vg-core/src/ollama.rs` |
-| 结构化输出 | Ollama `format` JSON Schema 语法约束,回复只含一个 `text` 字段 —— 这也是真正压住 qwen3 思考输出的手段(chatml 模板下的 think 开关不可靠)。 | `crates/vg-core/src/ollama.rs` |
-
-| 后端 | 说明 | 源文件 |
-|---|---|---|
-| Claude API | 直接 `POST /v1/messages`(无官方 Rust SDK),默认模型 `claude-opus-5-5`,`max_tokens 1024`,30 s 超时。用 **structured outputs**(`output_config.format: json_schema`)由 API 层保证 `{command, explanation}` 结构;`effort: low` 压低语音场景的延迟;带 `fallbacks: "default"` 与对应的 beta 头,安全分类器拒绝时服务端在同一次调用里换模型重跑,所以解析时取**最后一个** text 块。HTTP 401 / 403 / 429 / 5xx 与 `stop_reason: refusal` 都翻译成一句人话。 | `crates/vg-core/src/claude.rs` |
-| 本地 Ollama | 没有 Claude Key 时的跨平台离线兜底(取代旧版的 Apple 端侧模型):同一个 `/api/chat` + JSON Schema 约束,60 s 超时,输出用 `parse_loose` 容错解析 —— 从回复里取最外层 `{…}`,找不到 JSON 就把整段当命令;`command` 为空则报错并把 `explanation` 当原因。服务不可用时提示去检查 Ollama 和模型。 | `crates/vg-core/src/ollama.rs`、`crates/vg-core/src/nl2command.rs` |
-| 后端选择 | `llm-provider = auto`(有 Key 走 Claude,否则 Ollama)/ `claude`(没 Key 直接报错)/ `ollama`。API Key 优先读配置文件,其次 `$ANTHROPIC_API_KEY` —— 从 Finder / 开始菜单启动的 App 看不到 shell 环境变量,所以配置文件是主路径。 | `crates/vg-core/src/nl2command.rs` |
-| 上下文 | 系统提示词里写明操作系统(macOS / Linux / Windows)、用户的 shell(`$SHELL` 末段;Windows 为 PowerShell)和当前活动分屏的工作目录,提升命令准确率;要求危险操作在解释里标注,做不到就把 `command` 留空并说明原因。 | `crates/vg-core/src/nl2command.rs`(`instructions`) |
-| 终端现场 | `llm-screen-context`(默认开)时还带上:**屏幕可见区域最后 40 行**(去掉行尾空白和末尾空行,最多 3000 字符,从末尾往前截),以及 zsh 集成看到的**上一条命令原文与退出码**(状态文件 `C <n>` 的下一行是命令,`D <n> <退出码>`)。这样「刚才为什么报错」「把上面那个文件删掉」「重跑一遍」有所指。屏幕内容会随请求发给 Claude API 或本机 Ollama,介意就关掉,此时只给工作目录。 | `crates/vg-core/src/nl2command.rs`(`TerminalContext`)、`crates/vg-app/src/terminal/session.rs`(`screen_tail`、`last_command`)、`crates/vg-core/src/status.rs`(`StateFile`、`LastCommand`) |
 
 ### 语音命令与撤销
 
 | 功能 | 说明 | 源文件 |
 |---|---|---|
-| 语音命令 | `voice-commands` / 设置里的「语音命令」,默认开,**两种模式都先过这一层**。整句恰好是一条动作时直接执行、不敲字也不问 LLM:「清屏」「新标签 / 新建标签页」「关闭标签 / 关闭分屏」「下一个 / 上一个标签」「第二个标签 / 切到第三个标签页 / tab 3」「最后一个标签」「向右分屏 / 向下分屏」「搜索」「听写模式 / 自然语言模式」「撤销」,英文说法也认。只做**整句精确匹配**(去标点、空格、大小写后与词表比),绝不在句子里找关键词:「帮我清屏之前先保存」仍是要敲进去的话。执行后状态栏显示「已执行:…」;快捷键表(<kbd>⌘/</kbd>)里有完整列表。 | `crates/vg-core/src/voice_commands.rs`、`crates/vg-app/src/app.rs`(`run_voice_command`) |
+| 语音命令 | `voice-commands` / 设置里的「语音命令」,默认开,**最先过这一层**。整句恰好是一条动作时直接执行、不敲字:「清屏」「新标签 / 新建标签页」「关闭标签 / 关闭分屏」「下一个 / 上一个标签」「第二个标签 / 切到第三个标签页 / tab 3」「最后一个标签」「向右分屏 / 向下分屏」「搜索」「撤销」,英文说法也认。只做**整句精确匹配**(去标点、空格、大小写后与词表比),绝不在句子里找关键词:「帮我清屏之前先保存」仍是要敲进去的话。执行后状态栏显示「已执行:…」;快捷键表(<kbd>⌘/</kbd>)里有完整列表。 | `crates/vg-core/src/voice_commands.rs`、`crates/vg-app/src/app.rs`(`run_voice_command`) |
 | 撤销语音上屏 | <kbd>⌘Z</kbd>(Linux / Windows <kbd>Ctrl+Shift+Z</kbd>)或说「撤销」:往上次语音落入的窗格发同样多个退格。只在那个窗格**此后没再敲过键**、且它还在时才做,否则退格会吃掉你自己打的字;一次上屏只能撤一次。 | `crates/vg-app/src/app.rs`(`undo_voice`)、`crates/vg-app/src/terminal/view.rs`(`typed_seq`) |
 
 ## 4. 安全模型
 
 - **绝不自动执行。** 识别结果只是「敲」到终端光标处(`type_text`:先滚到底部,再原样写入 PTY,不带回车),回车由你来按。
-- **剥离换行。** 插入前把 `\r` / `\n` 替换成空格并去掉首尾空白,句子里混进的换行不会触发执行。听写和自然语言两条路径都过这一步。
+- **剥离换行。** 插入前把 `\r` / `\n` 替换成空格并去掉首尾空白,句子里混进的换行不会触发执行。
 - **空结果会提示**(「没听到声音」),不静默丢弃。
-- **先看解释。** 自然语言模式在状态栏给出「『意图』→ 解释」,提示词约定要求对危险操作做出标注。
 - 全 App 只有四处会真正回车,都是用户显式点击触发的:常用项目菜单的 `cd '<目录>' && claude`,勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
 
-源文件:`crates/vg-core/src/nl2command.rs`(`strip_newlines`)、`crates/vg-app/src/terminal/session.rs`(`type_text`)、`crates/vg-app/src/app.rs`(`pending_commands`)
+源文件:`crates/vg-core/src/rewrite.rs`(`strip_newlines`)、`crates/vg-app/src/terminal/session.rs`(`type_text`)、`crates/vg-app/src/app.rs`(`pending_commands`)
 
 ## 5. 终端内核
 
@@ -253,7 +225,7 @@
   `~/.config/compassone/input-color`(不起子进程),所以在设置里改颜色,所有已打开标签页立刻生效;文件读不到时用默认
   `#5CC8FF`。历史输出和 `claude` 这类全屏 TUI 完全不受影响。
 - **命令边界** —— `preexec` / `precmd` 钩子把 `C <n>`(下一行跟命令原文)/ `D <n> <退出码>` 用 zsh 内建重定向(无子进程)写进 `$VG_STATE_FILE`,驱动
-  精确状态灯;命令原文与退出码还喂给自然语言模式的 LLM(见第 3 节「终端现场」)。同时仍然发出 **OSC 133** `C` / `D` 标记和 **OSC 7** 当前目录 —— CompassOne 自己不用,但换到别的终端这份
+  精确状态灯。同时仍然发出 **OSC 133** `C` / `D` 标记和 **OSC 7** 当前目录 —— CompassOne 自己不用,但换到别的终端这份
   `.zshrc` 也能用。
 - 导出 **`COLORTERM=truecolor`**。
 - 状态文件在 `~/.config/compassone/run/<App 进程号>-<窗格号>.state`,窗格关闭时删除;App 启动时清掉进程号已不存在的
@@ -487,7 +459,7 @@
 
 ## 15. 设置面板(⚙️)
 
-<kbd>⌘,</kbd> 或状态栏齿轮按钮,居中浮窗,「改动立即生效」。页签依次为 语音 / 自然语言 / 终端 / 外观 / 加载器 / 数据,默认打开「语音」;
+<kbd>⌘,</kbd> 或状态栏齿轮按钮,居中浮窗,「改动立即生效」。页签依次为 语音 / 终端 / 外观 / 加载器 / 数据,默认打开「语音」;
 关掉再开停在上次那页。宽度随窗口变窄;窗口矮时页脚挪进滚动区。每行设置的说明只在右侧控件左边换行,不会钻到控件下面。
 
 | 分组 | 设置项 | 作用 |
@@ -512,8 +484,6 @@
 | 外观 | 命令输入颜色 | 取色器;写入 `~/.config/compassone/input-color`,由 zsh 钩子在所有已打开标签页实时读取生效。 |
 | 语音 | 接口地址 / API Key / 模型 | 引擎选「HTTP 接口」时出现;Key 用密码框。 |
 | 语音 | 识别命令 | 引擎选「外部命令」时出现,`{wav}` / `{lang}` 占位。 |
-| 自然语言 | 模型提供方、带上屏幕内容、转写纠错 | 对应 `llm-provider`、`llm-screen-context`、`correction`。 |
-| 自然语言 | Claude API Key / 模型,Ollama 地址 / 模型 | 对应 `llm-api-key`、`llm-model`、`llm-local-url`、`llm-local-model`。 |
 | 数据 | 会话记录写盘间隔、运行数据位置、用量洞察 | 写盘间隔 1–300 秒(默认 5),立即作用到已打开的窗格;各数据目录可一键打开。 |
 | 加载器 | 加载文件夹 | 🧩 面板的来源目录。**添加文件夹…** 可一次选多个;每行悬停出现「上移(优先级更高)」和「移除」;序号即重名时的优先级;添加当下提示新文件夹里有几项与上面的重名。可以全部移除且会记住 —— 没有文件夹时,🧩 面板只列出项目里已加载的条目。 |
 
@@ -521,7 +491,7 @@
 右下角显示版本与提交号(`CompassOne v1.0.0 (abc1234+)`,见第 18 节),悬停看构建时间。
 
 这里改的设置存 `~/.config/compassone/settings.json`(键:`default-language`、`voice-engine`、`adds-punctuation`、`scrollback`、
-`save-history`、`input-color`、`done-sound`、`skill-library-dirs`、`loader-groups-collapsed`、`claude-dirs`、`default-dir`、`projects-dir`、`history-save-seconds`、`theme`、`font-family`、`font-size`、`voice-api-url`、`voice-api-key`、`voice-api-model`、`voice-command`、`voice-device`、`llm-*`、`quick-buttons`)。文本框失焦才提交,清空即回退配置文件 / 默认值。与配置文件共有的键,
+`save-history`、`input-color`、`done-sound`、`skill-library-dirs`、`loader-groups-collapsed`、`claude-dirs`、`default-dir`、`projects-dir`、`history-save-seconds`、`theme`、`font-family`、`font-size`、`voice-api-url`、`voice-api-key`、`voice-api-model`、`voice-command`、`voice-device`、`quick-buttons`)。文本框失焦才提交,清空即回退配置文件 / 默认值。与配置文件共有的键,
 GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文件仍是进阶/兜底路径。每次保存设置也顺手把 `input-color` 文件写一遍。
 
 所有浮窗(设置、🧩 加载器、快捷键表、退出确认)都是 egui 的居中窗口:没有默认标题栏,自绘左对齐标题 + 右上角 ✕,
@@ -538,9 +508,9 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 - `中文` / `English`:固定。存为 settings.json 的 `ui-language`(`zh` / `en`,跟随系统时不写)。
 
 切换立即生效,不用重启;已经显示出来的状态消息保持原来的语言。手机输入的网页跟随电脑上的界面语言(刷新页面后生效)。
-快捷键表的语音命令一节按界面语言列出能识别的说法。底层报错(麦克风权限、API Key、Ollama 连不上等)也是中英两份。
+快捷键表的语音命令一节按界面语言列出能识别的说法。底层报错(麦克风权限、API Key 等)也是中英两份。
 
-「识别语言」是另一回事:只决定语音识别按哪种语言听(`voice-language`),不影响界面。LLM 提示词是英文,但要求解释用用户说话的语言。
+「识别语言」是另一回事:只决定语音识别按哪种语言听(`voice-language`),不影响界面。
 
 实现:文案直接写在调用处、中英成对 —— `t("设置", "Settings")` 返回 `&'static str`,带参数的用 `tr!("已上屏:{text}", "Inserted: {text}")`;
 当前语言是进程级全局量,后台线程也能读。没有字符串表,两种语言挨在一起不会漂移。快捷键表的按键用数据结构描述(键帽 / 文字),
@@ -563,13 +533,6 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 | `foreground` | — | `#rrggbb`,覆盖主题前景色 |
 | `background` | — | `#rrggbb`,覆盖主题背景色 |
 | `scrollback` | `10000` | 每个分屏保留的历史行数;设置面板的值优先 |
-| `llm-provider` | `auto` | `auto` / `claude` / `ollama`(旧写法 `local`、`apple` 也映射到 `ollama`) |
-| `llm-model` | `claude-opus-5-5` | Claude 模型 ID |
-| `llm-api-key` | — | 不填则读 `$ANTHROPIC_API_KEY` |
-| `correction` | `on` | 填 `off` 关闭自然语言模式的矫正(听写模式本来就逐字直出) |
-| `llm-screen-context` | `on` | 自然语言模式把屏幕最后 40 行和上一条命令(含退出码)一起给 LLM;`off` 只给工作目录 |
-| `llm-local-model` | `qwen3:1.7b` | Ollama 模型:矫正,以及没有 Claude Key 时生成命令 |
-| `llm-local-url` | `http://127.0.0.1:11434` | Ollama 服务地址 |
 | `skill-library-dir` | 空 | 加载器来源目录(支持 `~`)。多个目录:用英文逗号分隔,或重复写这个键(逐行追加)—— 顺序即 🧩 面板的分组顺序和重名优先级;设置面板的列表优先 |
 | `voice-engine` | `auto` | `auto` / `whisper` / `http` / `command` / `off`(别名:`local`=whisper,`api`/`openai`=http,`cmd`/`exec`=command,`none`/`disabled`=off);设置面板的值优先 |
 | `voice-language` | `zh` | `zh` / `en` / `auto`,`zh-CN` 这类写法取横线前的部分;设置面板的值优先 |
@@ -606,7 +569,7 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
 - 退出时:各窗格写完会话记录、向 PTY 发 Shutdown;然后释放内置 whisper 的模型(不释放的话 ggml 的 Metal 设备在 exit 时先析构
   会直接 abort)。
 - 启动顺序:清理残留状态文件 → 读 `settings.json` 叠加到配置文件之上 → 装字体 → 应用主题 → 后台预载 whisper 模型 →
-  (开着矫正时)后台预热 Ollama → 开第一个标签页。`alacritty_terminal::tty::setup_env()` 让 shell 继承正确的 locale。
+  开第一个标签页。`alacritty_terminal::tty::setup_env()` 让 shell 继承正确的 locale。
 - 日志走 `env_logger`,`RUST_LOG` 默认 `warn`;whisper.cpp / ggml 的日志被接进同一套,不刷 stderr。
 - **跨平台**:快捷键分 macOS 与 Linux/Windows 两套(第 19 节);Windows 上用 PowerShell,且没有 PTY 探测(`tcgetattr` /
   `tcgetpgrp`)和进程表查询,所以 TUI 识别、按进程查目录、claude 用量在 Windows 上缺席,标签标题退回终端标题。
@@ -633,7 +596,6 @@ macOS 用 ⌘ 系;Linux / Windows 上单 Ctrl 组合要留给终端(Ctrl+T / W /
 | 说话(松开停止;快速点按仍输入空格) | 按住 <kbd>空格</kbd> | 按住 <kbd>空格</kbd> |
 | 开始 / 停止录音 | <kbd>⌘⇧M</kbd> | <kbd>Ctrl+Shift+M</kbd> |
 | 撤销上一次语音上屏 | <kbd>⌘Z</kbd> | <kbd>Ctrl+Shift+Z</kbd> |
-| 切换听写 / 自然语言 | <kbd>⌘⇧N</kbd> | <kbd>Ctrl+Shift+N</kbd> |
 | 新建标签页 | <kbd>⌘T</kbd> | <kbd>Ctrl+Shift+T</kbd> |
 | 关闭分屏,无分屏则关标签页 | <kbd>⌘W</kbd> | <kbd>Ctrl+Shift+W</kbd> |
 | 下一个 / 上一个标签页 | <kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd> | <kbd>Ctrl+PageDown</kbd> / <kbd>Ctrl+PageUp</kbd> |

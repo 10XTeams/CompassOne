@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use egui::{pos2, vec2, Align2, Color32, Rect, RichText, Sense};
 
 use vg_core::settings::{clamp_scrollback, FONT_SIZE_RANGE, HISTORY_SAVE_RANGE, SCROLLBACK_RANGE};
-use vg_core::{LlmProvider, Theme, VoiceEngineKind};
+use vg_core::{Theme, VoiceEngineKind};
 
 use crate::app::CompassOneApp;
 use crate::icons::{self, Icon};
@@ -24,7 +24,6 @@ const WIDTH: f32 = 470.0;
 pub(crate) enum Tab {
     #[default]
     Voice,
-    Llm,
     Terminal,
     Appearance,
     Loader,
@@ -32,12 +31,11 @@ pub(crate) enum Tab {
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 6] = [Tab::Voice, Tab::Llm, Tab::Terminal, Tab::Appearance, Tab::Loader, Tab::Data];
+    pub(crate) const ALL: [Tab; 5] = [Tab::Voice, Tab::Terminal, Tab::Appearance, Tab::Loader, Tab::Data];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Voice => t("语音", "Voice"),
-            Tab::Llm => t("自然语言", "AI"),
             Tab::Terminal => t("终端", "Terminal"),
             Tab::Appearance => t("外观", "Appearance"),
             Tab::Loader => t("加载器", "Loader"),
@@ -88,7 +86,6 @@ impl CompassOneApp {
                     Tab::Terminal => self.terminal_tab(ui),
                     Tab::Appearance => self.appearance_tab(ui),
                     Tab::Voice => self.voice_tab(ui),
-                    Tab::Llm => self.llm_tab(ui),
                     Tab::Loader => self.loader_tab(ui),
                     Tab::Data => self.data_tab(ui),
                 };
@@ -574,78 +571,6 @@ impl CompassOneApp {
         changed
     }
 
-    /// "Natural language" tab: which model turns plain speech into commands
-    fn llm_tab(&mut self, ui: &mut egui::Ui) -> bool {
-        let mut changed = false;
-        let c = self.config.clone();
-        let defaults = vg_core::Config::default();
-        kit::card(ui, |ui| {
-            kit::setting_row(ui, t("模型提供方", "Model provider"), Some(provider_hint(c.llm_provider)), |ui| {
-                egui::ComboBox::from_id_salt("llm-provider").width(150.0).selected_text(provider_label(c.llm_provider)).show_ui(ui, |ui| {
-                    for p in [LlmProvider::Auto, LlmProvider::Claude, LlmProvider::Ollama] {
-                        if ui.selectable_label(c.llm_provider == p, provider_label(p)).clicked() {
-                            self.settings.llm_provider = Some(p.as_str().into());
-                            changed = true;
-                        }
-                    }
-                });
-            });
-            kit::hairline(ui);
-            kit::setting_row(ui, t("带上屏幕内容", "Include screen content"), Some(t("把屏幕最后几十行和上一条命令一起发给模型,「刚才为什么报错」才有所指", "Sends the last few dozen screen lines and the previous command to the model, so \"why did that fail\" has context")), |ui| {
-                let mut on = c.llm_screen_context;
-                if toggle(ui, &mut on).changed() {
-                    self.settings.llm_screen_context = Some(on);
-                    changed = true;
-                }
-            });
-            kit::hairline(ui);
-            kit::setting_row(ui, t("转写纠错", "Transcript correction"), Some(t("先用本地 Ollama 修正识别错字再转命令;听写模式不受影响", "Fixes recognition typos with local Ollama before converting to a command; dictation isn't affected")), |ui| {
-                let mut on = c.correction_enabled;
-                if toggle(ui, &mut on).changed() {
-                    self.settings.llm_correction = Some(on);
-                    changed = true;
-                }
-            });
-        });
-
-        ui.add_space(10.0);
-        kit::section(ui, "Claude");
-        kit::card(ui, |ui| {
-            kit::setting_row(ui, "API Key", Some(t("留空则用环境变量 ANTHROPIC_API_KEY", "Leave empty to use the ANTHROPIC_API_KEY environment variable")), |ui| {
-                if let Some(x) = text_field(ui, "llm-api-key", &c.llm_api_key, "sk-ant-…", true, 230.0) {
-                    self.settings.llm_api_key = non_empty(x);
-                    changed = true;
-                }
-            });
-            kit::hairline(ui);
-            kit::setting_row(ui, t("模型", "Model"), None, |ui| {
-                if let Some(x) = text_field(ui, "llm-model", &c.llm_model, &defaults.llm_model, false, 230.0) {
-                    self.settings.llm_model = non_empty(x);
-                    changed = true;
-                }
-            });
-        });
-
-        ui.add_space(10.0);
-        kit::section(ui, t("Ollama(本地)", "Ollama (local)"));
-        kit::card(ui, |ui| {
-            kit::setting_row(ui, t("地址", "Address"), None, |ui| {
-                if let Some(x) = text_field(ui, "llm-local-url", &c.llm_local_url, &defaults.llm_local_url, false, 230.0) {
-                    self.settings.llm_local_url = non_empty(x);
-                    changed = true;
-                }
-            });
-            kit::hairline(ui);
-            kit::setting_row(ui, t("模型", "Model"), Some(t("转命令和纠错都用它", "Used for both commands and correction")), |ui| {
-                if let Some(x) = text_field(ui, "llm-local-model", &c.llm_local_model, &defaults.llm_local_model, false, 230.0) {
-                    self.settings.llm_local_model = non_empty(x);
-                    changed = true;
-                }
-            });
-        });
-        changed
-    }
-
     /// Status-bar quick buttons: name + text to input + whether to press Enter. One set for the whole app
     fn quick_buttons_section(&mut self, ui: &mut egui::Ui) -> bool {
         let p = palette(ui.ctx());
@@ -714,7 +639,7 @@ impl CompassOneApp {
         kit::card(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 4.0;
             ui.label(
-                RichText::new(t("老被听错的词写在左边,想要的写在右边;长的先匹配,听写和自然语言都生效", "Put the misheard word on the left and what you want on the right; longer entries match first. Applies to dictation and AI commands"))
+                RichText::new(t("老被听错的词写在左边,想要的写在右边;长的先匹配", "Put the misheard word on the left and what you want on the right; longer entries match first"))
                     .font(style::small())
                     .color(p.text3),
             );
@@ -868,23 +793,6 @@ fn engine_hint(kind: VoiceEngineKind) -> &'static str {
 /// Talk keys selectable in settings (egui key names). All keys that don't produce characters, so re-sending a tap won't clash with text input
 const PTT_KEYS: &[&str] = &["Space", "Insert", "F13", "F14", "F15", "F16", "F17", "F18", "F19"];
 
-/// iOS-style toggle switch
-fn provider_label(p: LlmProvider) -> &'static str {
-    match p {
-        LlmProvider::Auto => t("自动", "Auto"),
-        LlmProvider::Claude => "Claude",
-        LlmProvider::Ollama => t("Ollama(本地)", "Ollama (local)"),
-    }
-}
-
-fn provider_hint(p: LlmProvider) -> &'static str {
-    match p {
-        LlmProvider::Auto => t("有 Claude API Key 用 Claude,否则用本地 Ollama", "Uses Claude if there's a Claude API key, otherwise local Ollama"),
-        LlmProvider::Claude => t("需要 API Key", "Requires an API key"),
-        LlmProvider::Ollama => t("不联网,需要本机开着 Ollama", "Offline; needs Ollama running on this computer"),
-    }
-}
-
 /// Single-line text setting: the text being edited lives in temp storage and is only committed on blur (or Enter),
 /// so the config isn't reloaded and the file saved on every keystroke. Returns Some(new value) to commit; an empty string means "back to config file / default"
 fn text_field(ui: &mut egui::Ui, key: &str, value: &str, placeholder: &str, password: bool, width: f32) -> Option<String> {
@@ -945,6 +853,7 @@ fn path_row(ui: &mut egui::Ui, title: &str, hint: &str, dir: &std::path::Path) {
     });
 }
 
+/// iOS-style toggle switch
 pub(crate) fn toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     let p = palette(ui.ctx());
     let size = vec2(34.0, 20.0);

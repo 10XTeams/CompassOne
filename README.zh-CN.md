@@ -16,12 +16,11 @@
 
 </div>
 
-<p align="center"><img src="docs/demo.gif" width="860" alt="CompassOne 演示:按住空格说话、自然语言生成命令、窗格状态灯、用量洞察、文件面板" /></p>
+<p align="center"><img src="docs/demo.gif" width="860" alt="CompassOne 演示:按住空格说话、窗格状态灯、用量洞察、文件面板" /></p>
 
 ## 亮点
 
 - 🎙 **按住空格说话** —— 离线 whisper 识别,边说边出字幕,结果落在光标处。**绝不自动回车**,执行永远由你决定。
-- 🧠 **说意图,拿命令** —— 「撤销上一次提交但保留改动」→ `git reset --soft HEAD~1`,附一句解释。支持 Claude API 或本地 Ollama。
 - 🚦 **一眼看出谁在等你** —— 每个窗格一盏灯:执行中转红色小风扇,**等你回答**(Claude 请求批准、`[y/N]`)黄红交替闪,做完未看黄绿交替闪 —— 闪着黄就是该你了,看过后变常亮绿。做完响一声,后台时发通知。
 - 📈 **看清 token 花在哪** —— <kbd>⌘I</kbd> 按模型、项目、会话看 Claude Code 的用量和费用,提示缓存倒计时,外加省钱建议;表头吸顶、列宽可拖。只读本机,不调 API。
 - 🧩 **一键加载技能、Agent、插件、MCP** —— 勾选即装进当前项目(`.claude/`、`.mcp.json`),技能和插件自动重载;CLAUDE.md / AGENTS.md 按当前跑的 CLI 直接打开编辑,常用写法存成模板一键载入。
@@ -53,7 +52,6 @@ cargo run --release -p vg-app --features whisper    # Linux / Windows
 | | macOS |
 |---|---|
 | 说话 | 按住 <kbd>空格</kbd> |
-| 听写 / 自然语言 切换 | <kbd>⌘⇧N</kbd> |
 | 撤销上一次语音输入 | <kbd>⌘Z</kbd> |
 | 分屏 | <kbd>⌘D</kbd> / <kbd>⌘⇧D</kbd> |
 | 窗格列表 · 加载器 · 用量洞察 | <kbd>⌘B</kbd> · <kbd>⌘L</kbd> · <kbd>⌘I</kbd> |
