@@ -505,6 +505,26 @@ silent coin toss, and nothing overwritten.
 
 Source: `crates/vg-core/src/loader.rs` (scanning, ownership, applying — pure logic with unit tests), `crates/vg-app/src/loader_panel.rs` (UI), `crates/vg-app/src/app.rs` (`loader_window`), `crates/vg-app/src/settings_ui.rs` (`library_section`)
 
+### 13.5 Agent instructions (CLAUDE.md / AGENTS.md)
+
+The 📄 icon in the status bar's bottom-right row opens an editor for the instruction file your agent reads:
+
+- **Picks the file for you**: if the current pane is running Claude Code in the foreground it opens `CLAUDE.md`; if it is
+  running Codex, `AGENTS.md` (judged by the foreground process's executable path; an npm install runs as node, so then by
+  the command zsh integration recorded). The picked tab is marked ●. Otherwise it keeps your last choice; switch by hand.
+- **Project / Global**: Project = the nearest file from the CLI's working folder up to the repository root (the folder
+  with `.git`); if none, a new one at the root. Global = `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`.
+- A missing file shows "new file, created on save"; <kbd>⌘S</kbd> or **Save** writes it (temp file + rename). If the file
+  changed on disk since it was read (claude itself, an editor, git), you choose **Overwrite** or **Load theirs**.
+- Unsaved edits are kept per file in memory: closing the window or switching tabs loses nothing until you save or
+  click the refresh button to reread.
+- **Templates**: the **Templates ▾** menu saves the current text as a template, loads one (replacing the editor text;
+  the file is written only when you Save) or deletes one. Templates live in
+  `~/.config/compassone/templates/agent-docs/<name>.md`, shared by CLAUDE.md and AGENTS.md.
+
+Source: `crates/vg-core/src/agent_docs.rs` (file choice, read/write, templates — unit tested), `crates/vg-app/src/agent_docs_panel.rs` (UI),
+`crates/vg-app/src/terminal/session.rs` (`foreground_agent`)
+
 ## 14. Claude quick-launch (✨ favourite projects)
 
 The ✨ button in the status bar opens a menu. Save frequently used project directories via a native folder picker

@@ -417,6 +417,23 @@
 
 源文件:`crates/vg-core/src/loader.rs`(扫描、归属、应用,纯逻辑、有单测)、`crates/vg-app/src/loader_panel.rs`(界面)、`crates/vg-app/src/app.rs`(`loader_window`)、`crates/vg-app/src/settings_ui.rs`(`library_section`)
 
+### 13.5 Agent 说明文件(CLAUDE.md / AGENTS.md)
+
+状态栏右下角的📄图标打开一个编辑窗口,查看、修改 agent 读的说明文件:
+
+- **自动选文件**:当前窗格前台在跑 Claude Code 就选 `CLAUDE.md`,在跑 Codex 就选 `AGENTS.md`(看前台进程的可执行文件路径;
+  npm 安装的跑在 node 里,就看 zsh 集成记下的那条命令),选中的页签带 ●。都不是就保持上次的选择,可手动切换。
+- **项目 / 全局**:项目 = 从 CLI 的工作目录往上到仓库根(含 `.git` 的目录)最近的那份,没有就在仓库根新建;
+  全局 = `~/.claude/CLAUDE.md` 或 `~/.codex/AGENTS.md`。
+- 文件不存在时显示「新文件,保存时创建」;<kbd>⌘S</kbd> 或「保存」写盘(先写临时文件再改名)。保存前发现文件被外部改过
+  (claude 自己、编辑器、git),会让你选「覆盖保存」或「读取外部版本」。
+- 未保存的修改按文件留在内存里:关窗口、切页签都不丢,直到你保存或点刷新按钮重新读取。
+- **模板**:「模板 ▾」菜单里可以把当前内容存为模板、载入模板(替换编辑器内容,点保存才写文件)、删除模板。
+  模板是 `~/.config/compassone/templates/agent-docs/<名字>.md`,CLAUDE.md 和 AGENTS.md 共用。
+
+源文件:`crates/vg-core/src/agent_docs.rs`(选文件、读写、模板,有单测)、`crates/vg-app/src/agent_docs_panel.rs`(界面)、
+`crates/vg-app/src/terminal/session.rs`(`foreground_agent`)
+
 ## 14. Claude 快捷启动(✨ 常用项目)
 
 状态栏的 ✨ 按钮弹出菜单。用原生目录选择器(rfd)保存常用项目目录;点一下即在**当前活动分屏**执行 `cd '<目录>' && claude`

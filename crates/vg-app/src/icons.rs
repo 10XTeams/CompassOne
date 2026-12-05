@@ -41,6 +41,8 @@ pub enum Icon {
     FolderTree,
     /// File: a page with a folded corner
     File,
+    /// Agent instructions: a page with lines of text
+    Notes,
     /// Icon view: 2×2 squares
     Grid,
     /// List view: one item per row
@@ -166,6 +168,13 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
         Icon::File => {
             pen.closed(&[(3.5, 1.8), (9.6, 1.8), (12.5, 4.7), (12.5, 14.2), (3.5, 14.2)]);
             pen.line(&[(9.6, 1.8), (9.6, 4.7), (12.5, 4.7)]);
+        }
+        Icon::Notes => {
+            pen.closed(&[(3.5, 1.8), (9.6, 1.8), (12.5, 4.7), (12.5, 14.2), (3.5, 14.2)]);
+            pen.line(&[(9.6, 1.8), (9.6, 4.7), (12.5, 4.7)]);
+            for y in [7.4, 9.6, 11.8] {
+                pen.line(&[(5.6, y), (10.4, y)]);
+            }
         }
         Icon::Grid => {
             pen.rect(2.5, 2.5, 4.6, 4.6, 1.0);

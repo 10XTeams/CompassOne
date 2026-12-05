@@ -16,6 +16,7 @@ use vg_core::{Config, Settings, VoiceEngineKind};
 use crate::hotkey::{GlobalHotkey, HotkeyEvent};
 use crate::insights::Insights;
 use crate::insights_panel::{InsightsPanel, Tab as InsightsTab};
+use crate::agent_docs_panel::AgentDocsPanel;
 use crate::loader_panel::LoaderPanel;
 use crate::monitor::Monitor;
 use crate::pipeline::{Pipeline, PipelineEvent, VoiceMode};
@@ -96,6 +97,8 @@ pub struct CompassOneApp {
     pub(crate) monitor: Monitor,
     loader: LoaderPanel,
     show_loader: bool,
+    agent_docs: AgentDocsPanel,
+    show_agent_docs: bool,
     /// Usage insights: background ledger thread + panel
     pub(crate) insights: Insights,
     pub(crate) insights_panel: InsightsPanel,
@@ -201,6 +204,8 @@ impl CompassOneApp {
             model_download: None,
             loader: LoaderPanel::default(),
             show_loader: false,
+            agent_docs: AgentDocsPanel::default(),
+            show_agent_docs: false,
             pending_commands: VecDeque::new(),
             library_notice: None,
             search_open: false,
@@ -758,6 +763,33 @@ impl CompassOneApp {
         }
     }
 
+    /// Open / close the CLAUDE.md / AGENTS.md editor for the CLI running in the current pane
+    pub(crate) fn toggle_agent_docs(&mut self) {
+        self.show_agent_docs = !self.show_agent_docs;
+        if self.show_agent_docs {
+            let detected = self.active_session().and_then(|s| s.shared.foreground_agent());
+            self.agent_docs.open(detected, self.active_cwd());
+        }
+    }
+
+    fn agent_docs_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_agent_docs;
+        let width = 680.0_f32.min(ctx.content_rect().width() - 48.0).max(360.0);
+        let mut output = None;
+        crate::kit::window("Agent 说明").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(width);
+            if crate::kit::window_header(
+                ui,
+                t("Agent 说明文件", "Agent instructions"),
+                Some(t("查看、修改 CLAUDE.md / AGENTS.md,可存为模板或载入模板", "View and edit CLAUDE.md / AGENTS.md; save as a template or load one")),
+            ) {
+                open = false;
+            }
+            output = Some(self.agent_docs.show(ui));
+        });
+        self.show_agent_docs = open && !output.is_some_and(|o| o.close);
+    }
+
     fn toggle_loader(&mut self) {
         self.show_loader = !self.show_loader;
         if self.show_loader {
@@ -1079,6 +1111,9 @@ impl eframe::App for CompassOneApp {
         }
         if self.show_loader {
             self.loader_window(&ctx);
+        }
+        if self.show_agent_docs {
+            self.agent_docs_window(&ctx);
         }
         if self.show_insights {
             self.insights_window(&ctx);

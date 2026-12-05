@@ -182,6 +182,21 @@ impl PaneShared {
         self.status.lock().unwrap().last_command.clone()
     }
 
+    /// Which coding agent (claude / codex) is running in the foreground, and its working directory.
+    /// First by the foreground process's executable path; an npm install runs as node, so then fall back to the command line
+    /// typed at the shell (zsh integration), as long as that command is still running
+    pub fn foreground_agent(&self) -> Option<(vg_core::agent_docs::Agent, Option<PathBuf>)> {
+        use vg_core::agent_docs::Agent;
+        let pid = self.probe.as_ref().and_then(PtyProbe::foreground_pid).filter(|pid| Some(*pid) != self.shell_pid);
+        let pid_cwd = pid.and_then(proc::process_cwd);
+        if let Some(agent) = pid.and_then(proc::executable_path).and_then(|exe| Agent::detect(&exe.to_string_lossy())) {
+            return Some((agent, pid_cwd.or_else(|| self.cwd())));
+        }
+        let st = self.status.lock().unwrap();
+        let cmd = st.last_command.as_ref().filter(|c| c.exit_code.is_none() && st.machine.is_command_running())?;
+        Agent::detect(&cmd.text).map(|agent| (agent, pid_cwd.or_else(|| self.cwd())))
+    }
+
     /// Called by the monitor thread every 0.5 seconds
     pub fn tick(&self, n: u64) -> TickResult {
         let mut result = TickResult::default();

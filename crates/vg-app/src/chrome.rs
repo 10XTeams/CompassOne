@@ -366,6 +366,19 @@ impl CompassOneApp {
         }
         if kit::icon_button(
             ui,
+            Icon::Notes,
+            self.show_agent_docs,
+            t(
+                "Agent 说明文件\n查看、修改当前 CLI 读的 CLAUDE.md / AGENTS.md;可存为模板、载入模板",
+                "Agent instructions\nView and edit the CLAUDE.md / AGENTS.md the current CLI reads; save or load templates",
+            ),
+        )
+        .clicked()
+        {
+            self.toggle_agent_docs();
+        }
+        if kit::icon_button(
+            ui,
             Icon::Blocks,
             self.show_loader,
             tr!("加载器  {}\n把设置里添加的文件夹中的技能、Agent、插件、MCP 加载进当前目录", "Loader  {}\nLoad skills, agents, plugins and MCP servers from the folders added in Settings into the current directory", Action::Loader.label()),
@@ -1156,10 +1169,11 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
 
 /// Top of the shortcuts table: what each icon in the status bar's bottom-right row is (they have no labels; new users could only hover over each to guess)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
-    let items: [(Icon, &str, &str); 9] = [
+    let items: [(Icon, &str, &str); 10] = [
         (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
         (Icon::Phone, t("手机输入", "Phone input"), t("扫码后在手机上向终端打字、看状态灯", "Scan to type into the terminal and see status lights from your phone")),
         (Icon::Chart, t("用量洞察", "Usage insights"), t("Token 用量、折合费用和省钱建议", "Token usage, estimated cost and savings tips")),
+        (Icon::Notes, t("Agent 说明", "Agent instructions"), t("编辑 CLAUDE.md / AGENTS.md,存取模板", "Edit CLAUDE.md / AGENTS.md, save and load templates")),
         (Icon::Blocks, t("加载器", "Loader"), t("把技能、Agent、插件、MCP 加载进当前项目", "Load skills, agents, plugins and MCP into the current project")),
         (Icon::FolderTree, t("文件预览", "File preview"), t("只有一个窗格时,左边展开目录树和文件列表", "On a single-pane tab, show a folder tree and file list on the left")),
         (Icon::Sidebar, t("窗格列表", "Pane list"), t("左侧列出所有分屏和状态灯", "Lists every split and its status light on the left")),

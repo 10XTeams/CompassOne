@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [2.7.0] — 2026-12-04
+
+### 新增
+- 查看、修改 CLAUDE.md / AGENTS.md:点状态栏右下角新加的文档图标打开。按当前窗格在跑的 CLI 自动选文件(Claude Code → CLAUDE.md,Codex → AGENTS.md),可切换项目 / 全局;未保存的修改关窗也不丢,保存前发现文件被外部改过会先问。可把内容存为模板、载入或删除模板(存在 `~/.config/compassone/templates/agent-docs/`)。
+
 ## [2.6.1] — 2026-12-03
 
 ### 变更
@@ -211,7 +216,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.6.1...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v2.7.0...HEAD
+[2.7.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.7.0
 [2.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.1
 [2.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.0
 [2.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.5.0

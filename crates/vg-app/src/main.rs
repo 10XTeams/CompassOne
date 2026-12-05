@@ -7,6 +7,7 @@ mod icons;
 mod insights;
 mod insights_panel;
 mod kit;
+mod agent_docs_panel;
 mod loader_panel;
 mod model_ui;
 #[cfg(target_os = "macos")]

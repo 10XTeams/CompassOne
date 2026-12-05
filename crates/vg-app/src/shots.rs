@@ -705,6 +705,29 @@ fn files_shots() {
     save(&mut h, &dir, "files-columns");
 }
 
+/// CLAUDE.md / AGENTS.md editor, opened in this repository
+#[test]
+#[ignore]
+fn agent_docs_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app
+    });
+    settle(&mut h, Duration::from_secs(2));
+    type_demo(h.state(), &repo);
+    settle(&mut h, Duration::from_secs(2));
+    h.state_mut().toggle_agent_docs();
+    settle(&mut h, Duration::from_millis(500));
+    save(&mut h, &dir, "agent-docs");
+}
+
 /// Preview view: images, text and other files mixed in one folder. Images are converted from the App icon with sips (macOS only)
 #[test]
 #[ignore]
