@@ -7,6 +7,15 @@
 
 ## [未发布]
 
+## [3.1.0] — 2026-12-05
+
+### 新增
+- 客户端模式:让另一台电脑(Mac / Windows)执行某个窗格里 Claude Code / Codex 的命令。状态栏新加的笔记本图标打开「客户端模式」,为当前窗格开启后显示局域网地址和 8 位授权码;在另一台电脑上运行新的 **CompassOne Client**(`compassone-client`,Windows 为 .exe)输入地址和授权码即可配对。
+- 绑定后在这个窗格里启动 `claude` 或 `codex`,会自动带上远程工具(`remote_shell`、`remote_read_file`、`remote_write_file`、`remote_edit_file`、`remote_list_dir`、`remote_info`):命令、文件操作、网络请求都在客户端电脑上执行,输出作为工具结果回到对话上下文。Claude Code 的本机 Bash / 读写文件工具会被禁用;Codex 关掉自带 shell 工具,并由提示词约束只用远程工具。Windows 客户端用 PowerShell,工具说明和提示词里会写明对方系统和 shell。
+- CompassOne Client 实时显示服务端窗格的画面,两边都能输入;列出服务端发来的每条请求和输出,可开「逐条确认」在执行前审批,能随时终止或断开。断线后用配对时拿到的 token 自动重连,断线期间跑完的命令结果会在重连后补交。
+- 连接用 TLS;授权码不在网络上传输,双方用它对服务端证书做 HMAC 互相证明身份,配对后客户端固定服务端证书;授权码 10 分钟有效、一码一用,连错 5 次暂停 60 秒。只在有窗格绑定时监听端口(默认 8788,可改)。
+- Release 附带 Windows x64 和 macOS 版 CompassOne Client。
+
 ## [3.0.0] — 2026-12-04
 
 ### 移除
@@ -224,7 +233,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.0.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.1.0...HEAD
+[3.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.1.0
 [3.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.0.0
 [2.7.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.7.0
 [2.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v2.6.1

@@ -4613,7 +4613,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-app"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4628,15 +4628,33 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
  "rfd",
+ "serde_json",
  "tempfile",
  "vg-core",
+ "vg-link",
  "vg-remote",
  "vg-voice",
 ]
 
 [[package]]
+name = "vg-client"
+version = "3.1.0"
+dependencies = [
+ "dirs",
+ "eframe",
+ "egui",
+ "egui_kittest",
+ "env_logger",
+ "log",
+ "serde",
+ "serde_json",
+ "vg-link",
+ "vg-remote",
+]
+
+[[package]]
 name = "vg-core"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4648,8 +4666,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "vg-link"
+version = "3.1.0"
+dependencies = [
+ "egui",
+ "getrandom 0.3.4",
+ "libc",
+ "log",
+ "ring",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "vg-remote"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "getrandom 0.3.4",
  "libc",
@@ -4665,7 +4698,7 @@ dependencies = [
 
 [[package]]
 name = "vg-voice"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "cpal",

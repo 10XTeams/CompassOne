@@ -72,7 +72,7 @@
 - **绝不自动执行。** 识别结果只是「敲」到终端光标处(`type_text`:先滚到底部,再原样写入 PTY,不带回车),回车由你来按。
 - **剥离换行。** 插入前把 `\r` / `\n` 替换成空格并去掉首尾空白,句子里混进的换行不会触发执行。
 - **空结果会提示**(「没听到声音」),不静默丢弃。
-- 全 App 只有四处会真正回车,都是用户显式点击触发的:常用项目菜单的 `cd '<目录>' && claude`,勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
+- 全 App 只有五处会真正回车,都是用户显式操作触发的:常用项目菜单的 `cd '<目录>' && claude`,勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),客户端模式下在 CompassOne Client 画面上按回车(第 14.3 节,需授权码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
 
 源文件:`crates/vg-core/src/rewrite.rs`(`strip_newlines`)、`crates/vg-app/src/terminal/session.rs`(`type_text`)、`crates/vg-app/src/app.rs`(`pending_commands`)
 
@@ -456,6 +456,43 @@
 - **连不上时**:手机和 Mac 要在同一个 Wi-Fi;路由器开了「AP 隔离」会连不上;首次开启时 macOS 防火墙可能询问是否允许传入连接(重新构建后可能再问一次)。
 
 源文件:`crates/vg-remote/`(HTTPS 服务与自签证书 `tls.rs`、二维码、局域网地址、网页 `page.html`)、`crates/vg-app/src/remote.rs`(`RemoteHost`)、`crates/vg-app/src/remote_ui.rs`(浮窗)、`crates/vg-app/src/terminal/session.rs`(`PaneHandle`)
+
+### 14.3 客户端模式(另一台电脑执行 Agent 的命令)
+
+Claude Code / Codex 照常在这台 Mac 的窗格里运行,但它们的 shell 命令和文件操作发到局域网里另一台电脑(Mac / Windows)上执行,
+输出作为工具结果回到对话上下文。适合项目和运行环境在另一台机器上(比如 Windows 专用工具链、实验室的机器)。
+
+- **开启**:状态栏的笔记本图标打开「客户端模式」浮窗,针对**当前窗格**:选监听地址和端口(默认 8788,和手机输入的 8787 分开),
+  点「为当前窗格开启客户端模式」,浮窗显示 `地址:端口` 和 8 位授权码(`ABCD-EFGH`,去掉了 0/O/1/I/L 这类易混字符)。
+  只在至少一个窗格绑定时才监听端口;最后一个窗格解除绑定后端口随即关闭。开着时图标右上角有点:有客户端连着是绿色,否则灰色。
+- **客户端**:在另一台电脑上运行 **CompassOne Client**(`compassone-client`;Windows 是 `compassone-client.exe`,macOS 是 `CompassOne Client.app`),
+  输入地址和授权码点「连接」。配对成功后记住服务端(`token` + 证书指纹,存在客户端配置目录的 `CompassOne Client/client.json`),下次启动自动重连。
+- **Agent 怎么用上远程工具**:CompassOne 的 zsh 集成把 `claude`、`codex` 包成 shell 函数(`function claude {…}`,用户同名 alias 不影响)。
+  窗格绑定后,CompassOne 在该窗格的状态文件旁写 `<state>.link-claude` / `.link-codex`(参数,NUL 分隔)和 `.link-mcp.json`,函数读到就把参数加上;没绑定时原样执行。
+  所以**绑定后要在这个窗格里重新启动 claude / codex**。只对 CompassOne 默认的 zsh 生效。
+  - Claude Code:`--mcp-config`(MCP 服务 `compassone`)、`--append-system-prompt`(说明命令在哪台电脑、用什么 shell 语法)、
+    `--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep`(这些会作用在错的电脑上),
+    `--allowedTools` 放行只读的 `remote_read_file` / `remote_list_dir` / `remote_info`(执行命令和改文件仍按 Claude 的权限询问)。
+  - Codex:`-c mcp_servers.compassone.*`、`-c developer_instructions=…`、`--disable shell_tool --disable unified_exec`。Codex 关不掉所有能跑代码的工具(比如插件带的 MCP),这部分靠提示词约束。
+- **远程工具**(MCP 服务由 `CompassOne mcp --sock … --pane …` 提供,经本机 unix socket `~/.config/compassone/run/link-<pid>.sock`(权限 600)转给 App,再发到客户端):
+  `remote_shell`(命令;默认超时 120 秒,最长 600 秒;stdout、stderr 合并,非零退出码会注明,超长输出保留开头和结尾共 3 万字符)、
+  `remote_read_file`(带行号,默认 2000 行,可 offset / limit)、`remote_write_file`、`remote_edit_file`(精确替换,默认要求唯一匹配;LF 的 old_string 也能匹配 CRLF 文件)、
+  `remote_list_dir`、`remote_info`(系统、shell、主机名、home、当前目录)。工具说明里写明对方系统和 shell。
+- **在客户端怎么执行**:每条命令起一个新 shell 进程(和 Claude Code 自带 Bash 一样):工作目录在命令之间延续(`cd` 有效),环境变量不延续;stdin 为空。
+  macOS / Linux 用用户的 zsh / bash 登录 shell;Windows 用 PowerShell(装了 pwsh 优先),输出 UTF-8。超时或被取消时杀掉整棵进程树。
+  相对路径和 `~` 相对客户端的当前目录 / home。
+- **画面与输入**:客户端实时显示服务端窗格的可见画面(颜色按服务端主题,约 60 ms 刷新,只在变化时发送),点画面后可直接打字、粘贴、按方向键 / Esc / Ctrl+C(Windows 上 Ctrl+C 是中断);
+  两边都能输入。客户端右侧列出服务端发来的每条请求、状态和输出,运行中的可「终止」。勾「逐条确认」后每条请求执行前弹窗审批(允许 / 拒绝 / 允许并不再询问),拒绝时 Agent 收到「用户拒绝」。
+- **断线与解绑**:两边每 4 秒心跳,15 秒收不到就算断开。客户端用 token 自动重连;断线期间跑完的结果在重连后补交给还在等的 Agent;服务端发出请求时客户端不在,会等它 20 秒。
+  浮窗「解除绑定」或关闭窗格会通知客户端忘掉配对;App 重启后旧配对失效,要重新输入授权码。
+- **安全**:连接用 TLS(本机自签证书,存在配置目录的 `link-tls.json`,权限 600,和手机输入的证书分开、不会因地址变化而换)。
+  授权码不在网络上传输:客户端先用 `HMAC-SHA256(授权码, 角色 | 证书指纹 | 双方随机数)` 证明自己,服务端再反过来证明,证书指纹取客户端实际看到的那张,中间人换证书两边都过不去;
+  配对后客户端固定证书指纹,证书变了会要求重新配对。授权码 10 分钟有效、一码一用,连错 5 次暂停 60 秒。
+  绑定等于让服务端的 Agent 在客户端电脑上执行任意命令,客户端也能向服务端窗格输入:只在你自己的电脑之间使用。
+- **连不上时**:两台电脑要在同一局域网;路由器「AP 隔离」、Windows 防火墙(首次运行会询问,选允许专用网络)、macOS 防火墙都可能挡住。
+
+源文件:`crates/vg-link/`(协议 `proto.rs`、TLS 帧 `wire.rs`、配对 `pair.rs`、证书固定 `tls.rs`、服务端 `server.rs`、客户端会话 `client.rs`、执行器 `exec.rs`、本机 socket `ipc.rs`、MCP `mcp.rs`)、
+`crates/vg-client/`(CompassOne Client)、`crates/vg-app/src/link.rs`、`crates/vg-app/src/link_ui.rs`、`crates/vg-core/src/shell.rs`(zsh 包装函数)
 
 ## 15. 设置面板(⚙️)
 

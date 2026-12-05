@@ -341,6 +341,16 @@ impl PaneHandle {
         self.shared.term.lock().mode().contains(TermMode::APP_CURSOR)
     }
 
+    /// This pane's state file; client mode writes `<it>.link-claude` / `.link-codex` next to it (see `vg_core::shell`)
+    pub fn state_file(&self) -> &std::path::Path {
+        &self.shared.state_file
+    }
+
+    /// Screen for the client-mode mirror (live bottom, not the scrolled view)
+    pub fn link_screen(&self, theme: &Theme, title: &str) -> vg_link::proto::Screen {
+        super::view::link_screen(&self.shared.term.lock(), theme, title)
+    }
+
     pub fn screen_tail(&self, max_lines: usize) -> String {
         let term = self.shared.term.lock();
         let rows = term.grid().screen_lines();
@@ -392,7 +402,10 @@ impl TerminalSession {
         let options = tty::Options {
             shell: Some(tty::Shell::new(program.clone(), login_args(&program))),
             working_directory: Some(cwd.clone()),
-            env: shell::shell_environment(&program, settings, &state_file).into_iter().collect(),
+            env: shell::shell_environment(&program, settings, &state_file)
+                .into_iter()
+                .chain(crate::link::pane_environment(id))
+                .collect(),
             ..tty::Options::default()
         };
         let pty = tty::new(&options, size.window_size(), id)?;

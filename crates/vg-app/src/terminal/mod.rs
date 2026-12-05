@@ -1,5 +1,5 @@
 pub mod history;
-pub mod keys;
+pub use vg_link::keys;
 pub mod links;
 pub mod proc;
 pub mod search;

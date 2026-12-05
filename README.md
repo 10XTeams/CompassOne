@@ -24,6 +24,7 @@
 - 🚦 **See who's waiting on you** — a light per pane: a spinning red fan while running, yellow ↔ red when it **needs your answer** (Claude asking for permission, `[y/N]`), yellow ↔ green when it's done and unseen — blinking yellow means your turn, steady green once you've looked. A chime when it finishes, a notification when you're away.
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save; sticky headers and resizable columns. Local only, no API calls.
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot. Edit the CLAUDE.md / AGENTS.md of whichever CLI is running, and save your usual rules as templates to load in one click.
+- 💻 **Let another computer do the agent's work** — client mode: Claude Code / Codex keep running here while their commands and file operations run on another Mac or Windows PC on your LAN, with the output back in the conversation; CompassOne Client there mirrors the pane, both sides can type, and it can ask before each command.
 - 📱 **Type from your phone** — scan the QR code, or open the address in any browser and enter the code; away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only over HTTPS, off by default.
 - 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons.
 - 📁 **Your folder, right beside the terminal** — in a single-pane tab, one click opens a folder tree and file list on the left that follows your `cd`; system file icons, list / icon / preview view (large preview plus a thumbnail strip for images and txt / md), sortable with resizable columns, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
@@ -38,6 +39,7 @@ brew install --cask 10xteams/tap/compassone
 
 Or download from [Releases](https://github.com/10XTeams/CompassOne/releases), move it to `/Applications`, and run `xattr -cr /Applications/CompassOne.app` (the build isn't notarized).
 On first launch you'll be offered a one-click speech-model download.
+For client mode, run CompassOne Client on the other computer: `CompassOne-Client-*-windows-x64.zip` (unzip and run `compassone-client.exe`) or `*-macos-arm64.zip` from the same Release.
 
 Build from source (needs Rust and cmake):
 

@@ -105,6 +105,8 @@ pub struct Settings {
     pub remote_token: String,
     /// Port that phone input listens on
     pub remote_port: u16,
+    /// Client mode: port the client link listens on (only while a pane is bound to a client)
+    pub link_port: u16,
 }
 
 /// Status bar quick button: one click types `text` into the current active pane
@@ -179,6 +181,7 @@ impl Default for Settings {
             remote_enabled: false,
             remote_token: String::new(),
             remote_port: 8787,
+            link_port: 8788,
             theme: None,
             ui_language: None,
             font_family: None,

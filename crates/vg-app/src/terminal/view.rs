@@ -652,3 +652,85 @@ mod tests {
         assert_eq!(resolve_index(&t, 257), t.background);
     }
 }
+
+/// The visible screen of a pane for the client-mode mirror: colors resolved with the server's theme, runs of equal style.
+/// Always the live bottom of the terminal (the client doesn't follow the server's scrollback position)
+pub fn link_screen(term: &alacritty_terminal::Term<super::session::EventProxy>, theme: &Theme, title: &str) -> vg_link::proto::Screen {
+    use vg_link::proto::{Run, Screen};
+    let content = term.renderable_content();
+    let colors = content.colors;
+    let rows = term.screen_lines();
+    let cols = term.columns();
+    let rgb = |c: Rgb| [c.0, c.1, c.2];
+    let mut lines: Vec<Vec<Run>> = vec![Vec::new(); rows];
+    let grid = term.grid();
+    for row in 0..rows {
+        let line = &grid[Line(row as i32)];
+        let out = &mut lines[row];
+        for col in 0..cols {
+            let cell = &line[Column(col)];
+            if cell.flags.intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let mut fg = resolve(&cell.fg, colors, theme);
+            let mut bg = resolve(&cell.bg, colors, theme);
+            if cell.flags.contains(Flags::INVERSE) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            if cell.flags.contains(Flags::DIM) {
+                fg = dim(fg);
+            }
+            let mut flags = 0;
+            if cell.flags.contains(Flags::WIDE_CHAR) {
+                flags |= Run::WIDE;
+            }
+            if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                flags |= Run::UNDERLINE;
+            }
+            if cell.flags.contains(Flags::STRIKEOUT) {
+                flags |= Run::STRIKE;
+            }
+            if cell.flags.contains(Flags::BOLD) {
+                flags |= Run::BOLD;
+            }
+            let c = if cell.flags.contains(Flags::HIDDEN) || cell.c == '\t' { ' ' } else { cell.c };
+            let (fg, bg) = (rgb(fg), rgb(bg));
+            match out.last_mut() {
+                // Continue the run when the style matches and the cells are contiguous
+                Some(r) if r.fg == fg && r.bg == bg && r.flags == flags && {
+                    let width = if flags & Run::WIDE != 0 { 2 } else { 1 };
+                    r.col as usize + r.text.chars().count() * width == col
+                } => r.text.push(c),
+                _ => out.push(Run { col: col as u16, text: c.to_string(), fg, bg, flags }),
+            }
+        }
+        // Trailing blanks on the default background carry nothing
+        let theme_bg = rgb(theme.background);
+        while let Some(r) = out.last_mut() {
+            if r.bg != theme_bg || r.flags & (Run::UNDERLINE | Run::STRIKE) != 0 {
+                break;
+            }
+            let trimmed = r.text.trim_end_matches(' ').len();
+            if trimmed == 0 {
+                out.pop();
+            } else {
+                r.text.truncate(trimmed);
+                break;
+            }
+        }
+    }
+    let cursor = content.cursor;
+    let cursor = (cursor.shape != CursorShape::Hidden && cursor.point.line.0 >= 0)
+        .then_some((cursor.point.column.0 as u16, cursor.point.line.0 as u16));
+    Screen {
+        cols: cols as u16,
+        rows: rows as u16,
+        fg: rgb(theme.foreground),
+        bg: rgb(theme.background),
+        cursor_color: rgb(theme.cursor),
+        cursor,
+        lines,
+        title: title.to_string(),
+        app_cursor: term.mode().contains(TermMode::APP_CURSOR),
+    }
+}

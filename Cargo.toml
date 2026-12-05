@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/vg-core", "crates/vg-voice", "crates/vg-remote", "crates/vg-app"]
+members = ["crates/vg-core", "crates/vg-voice", "crates/vg-remote", "crates/vg-link", "crates/vg-app", "crates/vg-client"]
 
 [workspace.package]
-version = "3.0.0"
+version = "3.1.0"
 edition = "2021"
 license = "MIT"
 
@@ -11,6 +11,7 @@ license = "MIT"
 vg-core = { path = "crates/vg-core" }
 vg-voice = { path = "crates/vg-voice" }
 vg-remote = { path = "crates/vg-remote" }
+vg-link = { path = "crates/vg-link" }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

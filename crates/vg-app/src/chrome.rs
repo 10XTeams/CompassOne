@@ -399,6 +399,20 @@ impl CompassOneApp {
         if phone.clicked() {
             self.show_remote = !self.show_remote;
         }
+        let link_on = self.link.hub.is_some();
+        let tip = if link_on {
+            t("客户端模式(已开启)\n另一台电脑执行这个窗格里 Claude / Codex 的命令", "Client mode (on)\nAnother computer runs the commands of Claude / Codex in a pane")
+        } else {
+            t("客户端模式\n让另一台电脑(Mac / Windows)执行这个窗格里 Claude / Codex 的命令", "Client mode\nLet another computer (Mac / Windows) run the commands of Claude / Codex in this pane")
+        };
+        let laptop = kit::icon_button(ui, Icon::Laptop, self.show_link, tip);
+        if link_on {
+            let c = laptop.rect.right_top() + egui::vec2(-7.0, 7.0);
+            kit::dot(ui, c, 2.5, if self.link.any_connected() { p.done } else { p.text3 }, false);
+        }
+        if laptop.clicked() {
+            self.show_link = !self.show_link;
+        }
         self.projects_menu(ui);
 
         // If the quick buttons don't fit (leaving at least LEFT_MIN for the left side), fold them into a "⋯" menu. Uses the usage meter width measured last frame
@@ -1156,9 +1170,10 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
 
 /// Top of the shortcuts table: what each icon in the status bar's bottom-right row is (they have no labels; new users could only hover over each to guess)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
-    let items: [(Icon, &str, &str); 10] = [
+    let items: [(Icon, &str, &str); 11] = [
         (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
         (Icon::Phone, t("手机输入", "Phone input"), t("扫码后在手机上向终端打字、看状态灯", "Scan to type into the terminal and see status lights from your phone")),
+        (Icon::Laptop, t("客户端模式", "Client mode"), t("另一台电脑执行窗格里 Claude / Codex 的命令", "Another computer runs a pane's Claude / Codex commands")),
         (Icon::Chart, t("用量洞察", "Usage insights"), t("Token 用量、折合费用和省钱建议", "Token usage, estimated cost and savings tips")),
         (Icon::Notes, t("Agent 说明", "Agent instructions"), t("编辑 CLAUDE.md / AGENTS.md,存取模板", "Edit CLAUDE.md / AGENTS.md, save and load templates")),
         (Icon::Blocks, t("加载器", "Loader"), t("把技能、Agent、插件、MCP 加载进当前项目", "Load skills, agents, plugins and MCP into the current project")),

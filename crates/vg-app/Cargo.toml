@@ -12,7 +12,9 @@ path = "src/main.rs"
 vg-core.workspace = true
 vg-voice.workspace = true
 vg-remote.workspace = true
+vg-link = { workspace = true, features = ["keys"] }
 anyhow.workspace = true
+serde_json.workspace = true
 log.workspace = true
 env_logger.workspace = true
 eframe = "0.36"

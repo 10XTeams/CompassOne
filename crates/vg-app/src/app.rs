@@ -102,6 +102,9 @@ pub struct CompassOneApp {
     /// Phone input: LAN server and the "Phone input" popup
     pub(crate) remote: crate::remote::Remote,
     pub(crate) show_remote: bool,
+    /// Client mode: another computer runs this pane's agent commands (see `vg-link`)
+    pub(crate) link: crate::link::Link,
+    pub(crate) show_link: bool,
     /// File preview (directory tree + file list), one per tab
     pub(crate) files: files::Files,
     /// Commands typed into the terminal one by one with a delay. If the second arrives while claude is running the first slash command, it sits in the input box unsubmitted, so they must be spaced out
@@ -180,6 +183,8 @@ impl CompassOneApp {
             show_insights: false,
             remote: crate::remote::Remote::new(cc.egui_ctx.clone()),
             show_remote: false,
+            link: crate::link::Link::new(cc.egui_ctx.clone()),
+            show_link: false,
             files: files::Files::default(),
             font_size: config.font_size,
             monitor: Monitor::start(cc.egui_ctx.clone(), settings.done_sound, settings.notify_in_background),
@@ -979,6 +984,7 @@ impl eframe::App for CompassOneApp {
     /// On quit, write the lines remaining on each pane's screen into the log (done when the pane drops) and hang up the shells; then release the whisper model
     fn on_exit(&mut self) {
         self.remote.server = None;
+        self.link = crate::link::Link::new(egui::Context::default());
         self.ws.panes.clear();
         vg_voice::shutdown();
     }
@@ -1002,6 +1008,7 @@ impl eframe::App for CompassOneApp {
         self.handle_shortcuts(&ctx);
         self.pump(&ctx);
         self.pump_remote();
+        self.pump_link();
         self.prune_files();
         // Panes outside the current tab: not what you're looking at, so advance their status lights as usual
         let visible: Vec<_> = self.ws.active_tab().map(|t| t.panes()).unwrap_or_default();
@@ -1060,6 +1067,9 @@ impl eframe::App for CompassOneApp {
         if self.show_remote {
             self.remote_window(&ctx);
         }
+        if self.show_link {
+            self.link_window(&ctx);
+        }
         if self.confirm_quit {
             self.quit_dialog(&ctx);
         }
@@ -1078,6 +1088,9 @@ mod chrome;
 
 #[path = "remote_ui.rs"]
 mod remote_ui;
+
+#[path = "link_ui.rs"]
+mod link_ui;
 
 #[path = "files.rs"]
 mod files;

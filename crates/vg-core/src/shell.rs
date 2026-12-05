@@ -8,6 +8,9 @@
 //!   (zsh builtin redirection, no subprocess); the App polls it to drive accurate status lights.
 //!   alacritty_terminal drops OSCs it doesn't recognize, so we can't use OSC 133 like the Swift version; OSC 133 is still emitted so other terminals work too
 //!
+//! - **Client mode**: `claude` / `codex` become shell functions that add the arguments in `$VG_STATE_FILE.link-<name>`
+//!   when that file exists (the pane is bound to a remote client; see `vg-link`), and run the real command unchanged otherwise
+//!
 //! The wrapper directory is `shell-rs/` rather than the Swift version's `shell/`: both Apps rewrite their own version every time a pane opens, so sharing would make them overwrite each other.
 
 use std::path::{Path, PathBuf};
@@ -90,6 +93,11 @@ _vg_pe(){{ print -n '\e]133;C\e\\'; (( ++_vg_n )); [[ -n $VG_STATE_FILE ]] && pr
 _vg_pc(){{ local ec=$?; print -n '\e]133;D\e\\'; print -n "\e]7;file://$HOST$PWD\e\\"; [[ -n $VG_STATE_FILE ]] && print -r -- "D $_vg_n $ec" >| $VG_STATE_FILE }}
 add-zsh-hook preexec _vg_pe
 add-zsh-hook precmd _vg_pc
+# Client mode: in a pane bound to a remote computer, CompassOne writes extra arguments (NUL-separated) for claude / codex
+# that add its remote tools; `function name` (not `name()`) so a user alias with the same name can't break the definition
+_vg_link_run(){{ local f="$VG_STATE_FILE.link-$1"; if [[ -n $VG_STATE_FILE && -s $f ]]; then local -a a; a=("${{(@ps:\0:)$(<$f)}}"); command "$1" "${{a[@]}}" "${{@:2}}"; else command "$@"; fi }}
+function claude {{ _vg_link_run claude "$@" }}
+function codex {{ _vg_link_run codex "$@" }}
 "#
             ),
         ),
@@ -135,5 +143,7 @@ mod tests {
         assert!(zshrc.contains(r#"_vg_pc(){ local ec=$?;"#));
         assert!(zshrc.contains(r#"print -r -- "D $_vg_n $ec" >| $VG_STATE_FILE"#));
         assert!(files[0].1.contains("ZDOTDIR='/x/shell'"));
+        assert!(zshrc.contains(r#"a=("${(@ps:\0:)$(<$f)}")"#), "{zshrc}");
+        assert!(zshrc.contains("function claude { _vg_link_run claude \"$@\" }"));
     }
 }

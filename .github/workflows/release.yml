@@ -14,7 +14,65 @@ permissions:
   contents: write          # needed to create the Release and upload assets
 
 jobs:
+  # CompassOne Client (client mode, see crates/vg-client): Windows .exe and macOS .app, attached to the same Release
+  client:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows-x64
+          - os: macos-15
+            name: macos-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: client-${{ matrix.name }}
+
+      - name: Test the link crate
+        run: cargo test -p vg-link
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          cargo build --release -p vg-client
+          mkdir -p dist
+          cp target/release/compassone-client.exe dist/
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          ZIP="CompassOne-Client-${VERSION}-${{ matrix.name }}.zip"
+          (cd dist && 7z a -tzip "../$ZIP" compassone-client.exe)
+          echo "ASSET=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          ./make-client-app.sh --no-open
+          VERSION="${GITHUB_REF_NAME:-dev}"
+          ZIP="CompassOne-Client-${VERSION}-${{ matrix.name }}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "build/CompassOne Client.app" "$ZIP"
+          echo "ASSET=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Upload client artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.name }}
+          path: ${{ env.ASSET }}
+
   build:
+    needs: client
     runs-on: macos-15      # Apple Silicon runner; cmake (needed by whisper.cpp) is preinstalled
     steps:
       - name: Checkout
@@ -78,6 +136,11 @@ jobs:
           model (`ggml-*.bin`) into `~/.config/compassone/models/` — see the README.
 
           Requires macOS 13+ (Apple Silicon). Built from source with `./make-app.sh`.
+
+          **CompassOne Client** (client mode: let another computer run the commands of Claude / Codex
+          in a CompassOne pane): `CompassOne-Client-*-windows-x64.zip` (unzip and run
+          `compassone-client.exe`; SmartScreen may ask, choose *More info → Run anyway*) or
+          `CompassOne-Client-*-macos-arm64.zip` (same `xattr -cr` step as above).
           EOF_INSTALL
           cat notes.md
 
@@ -110,11 +173,20 @@ jobs:
           name: CompassOne-app
           path: ${{ env.ASSET }}
 
+      - name: Collect client builds
+        uses: actions/download-artifact@v4
+        with:
+          pattern: client-*
+          path: client-dist
+          merge-multiple: true
+
       - name: Create / update GitHub Release (tag pushes only)
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ env.ASSET }}
+          files: |
+            ${{ env.ASSET }}
+            client-dist/*.zip
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           body_path: notes.md

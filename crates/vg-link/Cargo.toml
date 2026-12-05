@@ -1,0 +1,25 @@
+[package]
+name = "vg-link"
+description = "CompassOne 客户端模式:服务端与客户端共用的协议、TLS 帧传输、配对证明和客户端命令执行器"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true
+getrandom = "0.3"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+egui = { version = "0.36", default-features = false, optional = true }
+
+[features]
+# egui key -> terminal bytes (shared by the app's terminal and the client's mirror)
+keys = ["dep:egui"]
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

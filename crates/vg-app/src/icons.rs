@@ -33,6 +33,8 @@ pub enum Icon {
     Chart,
     /// Phone input: a phone
     Phone,
+    /// Client mode: a laptop
+    Laptop,
     /// Favorite projects: a launch triangle inside a folder (enter the directory and start Claude)
     FolderPlay,
     /// More: three dots in a row (collapsed quick buttons)
@@ -205,6 +207,10 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
         Icon::Phone => {
             pen.rect(4.5, 1.5, 7.0, 13.0, 1.8);
             pen.line(&[(7.0, 12.2), (9.0, 12.2)]);
+        }
+        Icon::Laptop => {
+            pen.rect(3.0, 3.0, 10.0, 7.5, 1.2);
+            pen.line(&[(1.0, 12.8), (15.0, 12.8)]);
         }
         Icon::Chart => {
             pen.line(&[(2.0, 14.0), (14.0, 14.0)]);

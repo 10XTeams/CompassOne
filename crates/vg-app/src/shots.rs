@@ -1095,3 +1095,52 @@ fn demo_frames() {
     vg_core::i18n::set_thread_lang(None);
     vg_voice::shutdown();
 }
+
+/// Client mode popup: unbound → code → paired with a client that ran a request
+#[test]
+#[ignore]
+fn link_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app
+    });
+    settle(&mut h, Duration::from_millis(600));
+    h.state_mut().show_link = true;
+    settle(&mut h, Duration::from_millis(300));
+    save(&mut h, &dir, "31-link-unbound");
+
+    let pane = h.state().ws.active_pane_id().unwrap();
+    let code = h.state_mut().link.bind(pane, std::net::Ipv4Addr::LOCALHOST, 0).unwrap();
+    settle(&mut h, Duration::from_millis(300));
+    save(&mut h, &dir, "32-link-code");
+
+    let (_, port) = h.state().link.listening.unwrap();
+    let exec = std::sync::Arc::new(vg_link::exec::Executor::new(vg_link::exec::Shell::detect(), vg_link::exec::home_dir()));
+    let client = vg_link::client::Session::start(
+        vg_link::client::Target::Pair { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), code },
+        exec,
+        "test",
+        false,
+        || {},
+    );
+    for _ in 0..100 {
+        if matches!(client.conn(), vg_link::client::Conn::Connected { .. }) {
+            break;
+        }
+        settle(&mut h, Duration::from_millis(50));
+    }
+    let sock = crate::link::socket_path();
+    let req = vg_link::proto::Request::Shell { command: "git --version".into(), timeout_ms: None };
+    vg_link::ipc::call(&sock, pane, Some(req), &std::sync::atomic::AtomicBool::new(false));
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "33-link-paired");
+    drop(client);
+    drop(h);
+    vg_voice::shutdown();
+}

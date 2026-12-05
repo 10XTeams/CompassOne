@@ -7,6 +7,7 @@ mod icons;
 mod insights;
 mod insights_panel;
 mod kit;
+mod link;
 mod agent_docs_panel;
 mod loader_panel;
 mod model_ui;
@@ -27,6 +28,10 @@ mod version;
 mod widgets;
 
 fn main() -> eframe::Result {
+    // `compassone mcp …`: the client-mode bridge that claude / codex start (stdio MCP server, no window)
+    if let Some(code) = link::run_mcp_from_args() {
+        std::process::exit(code);
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // Product rename: move ~/.config/voiceghostty to ~/.config/compassone; must happen before any config is read
     vg_core::paths::migrate_legacy_dir();

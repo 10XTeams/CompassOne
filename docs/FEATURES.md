@@ -77,7 +77,7 @@ Newlines are then replaced with spaces (see § 4, Safety model) and the text is 
 - **Never auto-executes.** Every recognized result is *typed* at the terminal cursor (`type_text`: scroll to the bottom, then write the bytes to the pty with no carriage return). You press <kbd>Return</kbd>.
 - **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution.
 - **Empty results are reported**, not silently dropped ("didn't hear anything").
-- Only four paths in the whole app press Return, and all are explicit clicks: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
+- Only five paths in the whole app press Return, and all are explicit user actions: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), pressing Return on the CompassOne Client screen in client mode (§ 14.3, requires pairing with a code), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
 
 Source: `crates/vg-core/src/rewrite.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
 
@@ -559,6 +559,43 @@ enter the 6-digit code shown there; from then on it works the same as scanning.
 - **If the phone can't connect**: both must be on the same Wi-Fi; routers with "AP isolation" block it; the first time, the macOS firewall may ask whether to allow incoming connections (possibly again after a rebuild).
 
 Source: `crates/vg-remote/` (HTTPS server and self-signed certificate `tls.rs`, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)
+
+### 14.3 Client mode (another computer runs the agent's commands)
+
+Claude Code / Codex keep running in a pane on this Mac, but their shell commands and file operations run on another computer on your LAN (Mac / Windows),
+and the output comes back as tool results in the conversation. Useful when the project and its toolchain live on another machine (a Windows-only toolchain, a lab box).
+
+- **Turning it on**: the laptop icon in the status bar opens the Client mode popup for the **current pane**: pick the listen address and port (default 8788, separate from phone input's 8787),
+  click "Turn on client mode for this pane", and the popup shows `address:port` and an 8-character code (`ABCD-EFGH`, without look-alikes such as 0/O/1/I/L).
+  The port is open only while at least one pane is bound and closes when the last one is unbound. While on, the icon has a dot: green when a client is connected, grey otherwise.
+- **The client**: run **CompassOne Client** on the other computer (`compassone-client`; `compassone-client.exe` on Windows, `CompassOne Client.app` on macOS),
+  enter the address and code, click Connect. After pairing it remembers the server (token + certificate fingerprint, in `CompassOne Client/client.json` under the client's config directory) and reconnects on its own next time.
+- **How the agent gets the remote tools**: CompassOne's zsh integration wraps `claude` and `codex` in shell functions (`function claude {…}`, so a user alias of the same name doesn't break it).
+  Once a pane is bound, CompassOne writes `<state>.link-claude` / `.link-codex` (NUL-separated arguments) and `.link-mcp.json` next to that pane's state file, and the functions add those arguments; unbound panes run the commands unchanged.
+  So **restart claude / codex in the pane after binding**. Only CompassOne's default zsh gets this.
+  - Claude Code: `--mcp-config` (MCP server `compassone`), `--append-system-prompt` (which computer the commands run on and which shell syntax to use),
+    `--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep` (they'd act on the wrong computer),
+    and `--allowedTools` for the read-only `remote_read_file` / `remote_list_dir` / `remote_info` (commands and edits still go through Claude's permission prompts).
+  - Codex: `-c mcp_servers.compassone.*`, `-c developer_instructions=…`, `--disable shell_tool --disable unified_exec`. Codex can't turn off every tool that runs code (plugin MCP servers, for one), so that part relies on the instructions.
+- **Remote tools** (the MCP server is `CompassOne mcp --sock … --pane …`; it reaches the app over the local unix socket `~/.config/compassone/run/link-<pid>.sock` (mode 600), which forwards to the client):
+  `remote_shell` (default timeout 120 s, max 600 s; stdout and stderr together, non-zero exit codes noted, long output keeps head and tail, 30k characters in all),
+  `remote_read_file` (numbered lines, 2000 by default, offset / limit), `remote_write_file`, `remote_edit_file` (exact replacement, unique match unless replace_all; an LF old_string also matches CRLF files),
+  `remote_list_dir`, `remote_info` (OS, shell, host, home, working directory). The tool descriptions name the client's OS and shell.
+- **How the client runs them**: a fresh shell process per command (like Claude Code's own Bash): the working directory carries over (`cd` sticks), environment variables don't; stdin is empty.
+  macOS / Linux use the user's zsh / bash as a login shell; Windows uses PowerShell (pwsh if installed) with UTF-8 output. On timeout or cancel the whole process tree is killed.
+  Relative paths and `~` resolve against the client's working directory / home.
+- **Screen and input**: the client shows the server pane's visible screen live (colors from the server's theme, ~60 ms refresh, sent only on change); click it to type, paste, use arrows / Esc / Ctrl+C (an interrupt on Windows).
+  Both sides can type. The right side lists every request from the server with its state and output; running ones can be stopped. With "Ask before running" on, each request waits for Allow / Decline / Allow and stop asking; a decline reaches the agent as such.
+- **Drops and unbinding**: both sides send a heartbeat every 4 s and give up after 15 s of silence. The client reconnects with its token; results finished while disconnected are delivered after the reconnect to an agent that's still waiting; a request made while the client is away waits 20 s for it.
+  Unbind in the popup or closing the pane tells the client to forget the pairing; after the app restarts, old pairings are gone and need a new code.
+- **Security**: TLS with a locally generated self-signed certificate (`link-tls.json` in the config directory, mode 600, separate from phone input's and not replaced when addresses change).
+  The code never crosses the network: the client first proves it with `HMAC-SHA256(code, role | certificate fingerprint | both nonces)`, then the server proves it back; the fingerprint is the one the client actually saw, so a man in the middle with its own certificate fails both ways.
+  After pairing the client pins the fingerprint and asks to pair again if it changes. Codes are valid 10 minutes and work once; 5 wrong tries pause pairing for 60 s.
+  Binding lets the agent on the server run any command on the client, and the client can type into the server pane: use it only between your own computers.
+- **If it won't connect**: both computers must be on the same LAN; router AP isolation, Windows Firewall (allow private networks when asked on first run) or the macOS firewall can block it.
+
+Source: `crates/vg-link/` (protocol `proto.rs`, TLS frames `wire.rs`, pairing `pair.rs`, certificate pinning `tls.rs`, server `server.rs`, client session `client.rs`, executor `exec.rs`, local socket `ipc.rs`, MCP `mcp.rs`),
+`crates/vg-client/` (CompassOne Client), `crates/vg-app/src/link.rs`, `crates/vg-app/src/link_ui.rs`, `crates/vg-core/src/shell.rs` (zsh wrappers)
 
 ## 15. Settings panel (⚙️)
 

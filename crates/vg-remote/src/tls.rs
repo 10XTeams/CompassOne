@@ -86,6 +86,24 @@ pub fn load_or_create(dir: &Path, ips: &[Ipv4Addr]) -> io::Result<Identity> {
     Ok(id)
 }
 
+/// Long-lived identity for the client link (`<dir>/<file>`): clients pin its fingerprint, so it is never replaced
+/// while the file is readable (IP addresses and expiry don't matter: the client checks the fingerprint, not the name or dates)
+pub fn load_or_create_pinned(dir: &Path, file: &str) -> io::Result<Identity> {
+    let path = dir.join(file);
+    let stored = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).and_then(|s| {
+        Some(Identity { cert: unhex(&s.cert)?, key: unhex(&s.key)?, ips: s.ips, not_after: s.not_after })
+    });
+    if let Some(id) = stored {
+        return Ok(id);
+    }
+    let id = generate(&[])?;
+    std::fs::create_dir_all(dir)?;
+    let json = serde_json::to_vec_pretty(&Stored { cert: hex(&id.cert), key: hex(&id.key), ips: id.ips.clone(), not_after: id.not_after })
+        .map_err(io::Error::other)?;
+    write_private(&path, &json)?;
+    Ok(id)
+}
+
 #[cfg(unix)]
 fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
