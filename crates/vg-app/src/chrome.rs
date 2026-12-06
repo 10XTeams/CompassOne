@@ -8,7 +8,7 @@ use egui::{pos2, vec2, Align2, Color32, CornerRadius, Key, Rect, RichText, Sense
 use vg_core::i18n::t;
 use vg_core::{tr, SessionStatus, VoiceEngineKind};
 
-use super::{CompassOneApp, VoiceUi};
+use super::{CompassOneApp, OpenAction, PendingOpen, VoiceUi};
 use crate::icons::{self, Icon};
 use crate::kit;
 use crate::ptt::PttAction;
@@ -971,7 +971,12 @@ impl CompassOneApp {
         });
 
         if let Some(dir) = launch {
-            self.launch_claude_in(&dir);
+            let tabs = self.tabs_in_dir(&dir, true);
+            if tabs.is_empty() {
+                self.launch_claude_in(&dir);
+            } else {
+                self.open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::Favorite, tabs });
+            }
         }
         if create {
             self.new_project = Some(String::new());
@@ -1062,7 +1067,69 @@ impl CompassOneApp {
             self.new_project = None;
         } else if confirm {
             let name = self.new_project.take().unwrap_or_default();
-            self.create_project(ctx, &root, &name);
+            let dir = root.join(name.trim());
+            let tabs = if dir.is_dir() { self.tabs_in_dir(&dir, false) } else { Vec::new() };
+            if tabs.is_empty() {
+                self.create_project(ctx, &root, &name);
+            } else {
+                self.open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::NewProject { root, name }, tabs });
+            }
+        }
+    }
+
+    /// Warning: the folder about to be opened is already open in another tab. Open anyway / switch to that tab / cancel
+    pub(crate) fn open_dir_dialog(&mut self, ctx: &egui::Context) {
+        let Some(pending) = self.open_dir_confirm.as_ref() else { return };
+        let p = palette(ctx);
+        let frame = egui::Frame::NONE
+            .fill(p.surface)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(14)
+            .shadow(ctx.global_style().visuals.window_shadow)
+            .inner_margin(22);
+        let shown = vg_core::loader::tilde(&pending.dir);
+        let names = self.tab_titles(&pending.tabs).iter().map(|n| format!("{}{n}{}", t("「", "\u{201c}"), t("」", "\u{201d}"))).collect::<Vec<_>>().join(t(" ", ", "));
+        let first = pending.tabs[0];
+        let (mut open, mut switch, mut cancel) = (false, false, false);
+        egui::Modal::new(egui::Id::new("confirm-open-dir")).frame(frame).backdrop_color(Color32::from_black_alpha(110)).show(ctx, |ui| {
+            ui.set_width(380.0);
+            ui.label(RichText::new(t("目录已在其他标签页打开", "Folder already open in another tab")).font(crate::fonts::semibold(16.0)).color(p.text));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(&shown).font(style::small()).color(p.text3)).truncate());
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr!(
+                    "标签页 {names} 已经在这个目录里。再打开一个会话,两边可能同时改同一份文件。仍要打开吗?",
+                    "Tab {names} is already in this folder. Another session here may edit the same files at the same time. Open it anyway?"
+                ))
+                .color(p.text2),
+            );
+            ui.add_space(18.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::button(ui, t("仍然打开", "Open anyway"), kit::Kind::Primary, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    open = true;
+                }
+                if kit::button(ui, t("切换到该标签页", "Switch to that tab"), kit::Kind::Secondary, true).clicked() {
+                    switch = true;
+                }
+                if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+            });
+        });
+        if !(open || switch || cancel) {
+            return;
+        }
+        let pending = self.open_dir_confirm.take().expect("checked above");
+        if switch {
+            if first < self.ws.tabs.len() {
+                self.ws.select_tab(first);
+            }
+        } else if open {
+            match pending.action {
+                OpenAction::NewProject { root, name } => self.create_project(ctx, &root, &name),
+                OpenAction::Favorite => self.launch_claude_in(&pending.dir),
+            }
         }
     }
 

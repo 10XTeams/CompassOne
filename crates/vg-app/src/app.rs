@@ -120,6 +120,8 @@ pub struct CompassOneApp {
     new_project: Option<String>,
     /// Give focus to the "New project" input box next frame (when just opened)
     new_project_focus: bool,
+    /// Folder about to be opened is already open in another tab: waiting for the user to confirm
+    open_dir_confirm: Option<PendingOpen>,
     show_help: bool,
     confirm_quit: bool,
     quit_confirmed: bool,
@@ -209,6 +211,7 @@ impl CompassOneApp {
             renaming: None,
             new_project: None,
             new_project_focus: false,
+            open_dir_confirm: None,
             show_help: false,
             confirm_quit: false,
             quit_confirmed: false,
@@ -272,6 +275,25 @@ impl CompassOneApp {
         pane.session.write(vg_core::shell::launch_claude_command(dir).into_bytes());
         self.ws.add_tab(pane);
         true
+    }
+
+    /// Indexes of tabs with a pane whose shell is in `dir` (skipping the active tab when `skip_active`).
+    /// Asks the OS for each shell's directory (fresher than the polled cwd), compares canonical paths
+    pub(crate) fn tabs_in_dir(&self, dir: &std::path::Path, skip_active: bool) -> Vec<usize> {
+        let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let want = canon(dir);
+        (0..self.ws.tabs.len())
+            .filter(|&i| !(skip_active && i == self.ws.active_tab))
+            .filter(|&i| {
+                self.ws.tabs[i].panes().iter().filter_map(|id| self.ws.panes.get(id)).any(|p| {
+                    p.session.current_directory().or_else(|| p.session.shared.cwd()).is_some_and(|c| canon(&c) == want)
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn tab_titles(&self, indexes: &[usize]) -> Vec<String> {
+        indexes.iter().map(|&i| self.tab_title(i)).collect()
     }
 
     /// A split's new pane opens its shell in the original pane's directory. Asking the OS for the latest directory directly
@@ -887,7 +909,7 @@ impl CompassOneApp {
         let theme = self.config.theme();
         let p = style::palette(ui.ctx());
         // Keyboard focus goes to the terminal unless the search box, rename box or "New project" popup is in use
-        let terminal_owns_keyboard = !self.search_open && self.renaming.is_none() && self.new_project.is_none();
+        let terminal_owns_keyboard = !self.search_open && self.renaming.is_none() && self.new_project.is_none() && self.open_dir_confirm.is_none();
 
         let ptt_key = self.ptt_key();
         let mut clicked = None;
@@ -1081,6 +1103,9 @@ impl eframe::App for CompassOneApp {
         if self.confirm_quit {
             self.quit_dialog(&ctx);
         }
+        if self.open_dir_confirm.is_some() {
+            self.open_dir_dialog(&ctx);
+        }
         if self.new_project.is_some() {
             self.new_project_dialog(&ctx);
         }
@@ -1106,3 +1131,18 @@ mod files;
 #[cfg(test)]
 #[path = "shots.rs"]
 mod shots;
+
+/// What to do once the user confirms opening a folder that another tab already has open
+pub(crate) enum OpenAction {
+    /// "New project": create (or reuse) `root/name`, add it to Projects, open it in a new tab running Claude
+    NewProject { root: PathBuf, name: String },
+    /// Favourite project: `cd <dir> && claude` in the current pane
+    Favorite,
+}
+
+pub(crate) struct PendingOpen {
+    pub dir: PathBuf,
+    pub action: OpenAction,
+    /// Tabs that already have the folder open (indexes at the time of asking)
+    pub tabs: Vec<usize>,
+}

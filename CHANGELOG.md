@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.3.0] — 2026-12-05
+
+### 新增
+- 从「常用项目」打开目录或「新建项目…」时，如果这个目录已经在其他标签页里打开(某个窗格的 shell 当前就在该目录),先弹出警告，列出是哪些标签页:可选「仍然打开」「切换到该标签页」或「取消」(<kbd>Return</kbd> 仍然打开,<kbd>Esc</kbd> 取消)。
+
 ## [3.2.0] — 2026-12-05
 
 ### 变更
@@ -238,7 +243,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.2.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.3.0...HEAD
+[3.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.3.0
 [3.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.2.0
 [3.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.1.0
 [3.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.0.0

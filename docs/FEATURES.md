@@ -511,6 +511,8 @@ outcome shown in the status bar. The projects directory is chosen in Settings â€
 follows the default folder, then home. The name must be a single folder name (no `/` or `\`, not `.` or `..`): the button is
 disabled with a hint otherwise. The target is checked first: an existing folder is reused without error (the path preview says "already exists; will be reused"), and a non-folder with that name is an error.
 
+Before opening, it also checks whether the folder is already open in another tab (any pane whose shell is currently in it; clicking a favourite ignores the current tab, "New projectâ€¦" counts every tab). If so, a warning lists those tabs and offers "Open anyway" (Return), "Switch to that tab" or "Cancel" (Esc); nothing opens until you confirm.
+
 Source: `crates/vg-app/src/chrome.rs` (`projects_menu`, `new_project_dialog`), `crates/vg-core/src/settings.rs` (`projects_root`, `create_project_dir`), `crates/vg-core/src/shell.rs` (`launch_claude_command`, `quote`)
 
 ### 14.1 Quick buttons

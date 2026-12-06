@@ -417,6 +417,8 @@
 并新开一个标签页、shell 直接从该文件夹启动,再 `cd` 进去启动 claude;状态栏显示结果。项目目录在设置「终端 › 项目目录」里选,没设就用「默认文件夹」,再没有就家目录。
 名字只能是单层文件夹名(不能含 `/` `\`,不能是 `.` `..`),不合法时按钮置灰并提示;先检查目标是否存在:已存在的文件夹直接沿用、不报错(输入框下的路径会标注「已存在,将直接使用」),同名但不是文件夹则报错。
 
+打开前还会检查目录是否已在其他标签页打开(任一窗格的 shell 当前目录与之相同;点常用项目时不算当前标签页,新建项目时所有标签页都算)。是的话先弹出警告并列出这些标签页,可选「仍然打开」(Return)、「切换到该标签页」或「取消」(Esc),确认后才继续。
+
 源文件:`crates/vg-app/src/chrome.rs`(`projects_menu`、`new_project_dialog`)、`crates/vg-core/src/settings.rs`(`projects_root`、`create_project_dir`)、`crates/vg-core/src/shell.rs`(`launch_claude_command`、`quote`)
 
 ### 14.1 快捷按钮

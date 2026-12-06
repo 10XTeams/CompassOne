@@ -248,6 +248,38 @@ fn new_project_dialog_takes_keyboard() {
     vg_voice::shutdown();
 }
 
+/// A folder already open in a tab is detected (skipping the active tab when asked), and the warning popup closes on Escape without opening anything
+#[test]
+fn open_dir_already_open_warns() {
+    use crate::app::{OpenAction, PendingOpen};
+    let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app
+    });
+    for _ in 0..3 {
+        h.step();
+    }
+    let dir = h.state().ws.active_pane().and_then(|p| p.session.current_directory()).expect("shell 应已启动");
+    assert_eq!(h.state().tabs_in_dir(&dir, false), vec![0]);
+    assert!(h.state().tabs_in_dir(&dir, true).is_empty(), "跳过当前标签页时不算");
+    assert!(h.state().tabs_in_dir(std::path::Path::new("/nonexistent-compassone"), false).is_empty());
+    h.state_mut().open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::Favorite, tabs: vec![0] });
+    h.step();
+    h.input_mut().events.push(egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.step();
+    assert!(h.state().open_dir_confirm.is_none());
+    assert_eq!(h.state().ws.tabs.len(), 1);
+    drop(h);
+    vg_voice::shutdown();
+}
+
 /// Regression: dividers can be dragged with the mouse, double-click restores equal split; Cmd+Shift+Return zooms / restores; dragging a divider doesn't create a selection in the terminal
 #[test]
 fn drag_divider_resizes_and_zoom_toggles() {
