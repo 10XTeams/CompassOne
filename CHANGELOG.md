@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.2.0] — 2026-12-05
+
+### 变更
+- 「常用项目 › 新建项目…」改为在**新标签页**里进入新文件夹并启动 Claude Code(原来是占用当前窗格);输入名字时先检查目标是否已存在,已存在的会在路径后标注「已存在,将直接使用」,确认后直接沿用并加入常用项目。
+
 ## [3.1.0] — 2026-12-05
 
 ### 新增
@@ -233,7 +238,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.1.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.2.0...HEAD
+[3.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.2.0
 [3.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.1.0
 [3.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.0.0
 [2.7.0]: https://github.com/10XTeams/CompassOne/releases/tag/v2.7.0

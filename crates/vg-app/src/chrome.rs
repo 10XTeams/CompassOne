@@ -964,7 +964,7 @@ impl CompassOneApp {
             icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.accent);
             ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("新建项目…", "New project…"), style::body(), p.accent);
             let root = self.settings.projects_root();
-            if resp.on_hover_text(tr!("在 {} 下新建文件夹,加入常用项目并启动 Claude", "Create a folder in {}, add it to Projects and start Claude", vg_core::loader::tilde(&root))).clicked() {
+            if resp.on_hover_text(tr!("在 {} 下新建文件夹(已存在就直接用),加入常用项目,在新标签页进入它并启动 Claude", "Create a folder in {} (or reuse it if it exists), add it to Projects, and open it in a new tab running Claude", vg_core::loader::tilde(&root))).clicked() {
                 create = true;
                 ui.close();
             }
@@ -1000,7 +1000,7 @@ impl CompassOneApp {
         }
     }
 
-    /// "New project" popup: create a folder under the project directory → add it to favorite projects → start Claude in the current pane
+    /// "New project" popup: create the folder under the project directory if missing → add it to favorite projects → open a new tab in it and start Claude
     pub(crate) fn new_project_dialog(&mut self, ctx: &egui::Context) {
         let p = palette(ctx);
         let root = self.settings.projects_root();
@@ -1017,7 +1017,7 @@ impl CompassOneApp {
             ui.label(RichText::new(t("新建项目", "New project")).font(crate::fonts::semibold(16.0)).color(p.text));
             ui.add_space(4.0);
             ui.label(
-                RichText::new(tr!("在 {} 下新建文件夹,加入常用项目,并在当前窗格启动 Claude。父目录可在设置里改。", "Creates a folder in {}, adds it to Projects and starts Claude in the current pane. You can change the parent folder in Settings.", vg_core::loader::tilde(&root)))
+                RichText::new(tr!("在 {} 下新建文件夹(已存在就直接用),加入常用项目,并在新标签页进入它启动 Claude。父目录可在设置里改。", "Creates a folder in {} (or reuses it if it exists), adds it to Projects and opens it in a new tab running Claude. You can change the parent folder in Settings.", vg_core::loader::tilde(&root)))
                     .font(style::small())
                     .color(p.text2),
             );
@@ -1034,7 +1034,13 @@ impl CompassOneApp {
             }
             let name = draft.trim().to_string();
             let valid = !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']);
-            let preview = if valid { Some(vg_core::loader::tilde(&root.join(&name))) } else { None };
+            let preview = if valid {
+                let target = root.join(&name);
+                let shown = vg_core::loader::tilde(&target);
+                Some(if target.is_dir() { tr!("{shown}(已存在,将直接使用)", "{shown} (already exists; will be reused)") } else { shown })
+            } else {
+                None
+            };
             ui.add_space(6.0);
             let note = match (&preview, name.is_empty()) {
                 (Some(path), _) => RichText::new(path).font(style::small()).color(p.text3),
@@ -1056,11 +1062,11 @@ impl CompassOneApp {
             self.new_project = None;
         } else if confirm {
             let name = self.new_project.take().unwrap_or_default();
-            self.create_project(&root, &name);
+            self.create_project(ctx, &root, &name);
         }
     }
 
-    fn create_project(&mut self, root: &std::path::Path, name: &str) {
+    fn create_project(&mut self, ctx: &egui::Context, root: &std::path::Path, name: &str) {
         match vg_core::settings::create_project_dir(root, name) {
             Ok((dir, created)) => {
                 if !self.settings.claude_dirs.contains(&dir) {
@@ -1069,9 +1075,12 @@ impl CompassOneApp {
                         self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
                     }
                 }
-                self.launch_claude_in(&dir);
+                // New tab whose shell starts in the folder, then run Claude there (input is buffered until the shell is ready)
+                if !self.open_tab_with_claude(ctx, &dir) {
+                    return;
+                }
                 let shown = vg_core::loader::tilde(&dir);
-                let msg = if created { tr!("已新建 {shown},加入常用项目并启动 Claude", "Created {shown}, added to Projects and started Claude") } else { tr!("{shown} 已存在,加入常用项目并启动 Claude", "{shown} already exists; added to Projects and started Claude") };
+                let msg = if created { tr!("已新建 {shown},加入常用项目并在新标签页启动 Claude", "Created {shown}, added to Projects and started Claude in a new tab") } else { tr!("{shown} 已存在,加入常用项目并在新标签页启动 Claude", "{shown} already exists; added to Projects and started Claude in a new tab") };
                 self.set_status(msg, false);
             }
             Err(e) => self.set_status(e, true),

@@ -506,10 +506,10 @@ hover and a trash button to remove them individually, and persist in `settings.j
 them by lowercased folder name; the stored array keeps its insertion order, and adding a directory twice is ignored.
 
 The menu also ends with "New project…": a dialog asks for a folder name; Return (or "Create & launch") creates that folder
-under the **projects directory**, adds it to the favourites and immediately runs `cd` + `claude` in the active pane, with the
+under the **projects directory**, adds it to the favourites and opens a new tab whose shell starts in that folder and runs `cd` + `claude` there, with the
 outcome shown in the status bar. The projects directory is chosen in Settings › Terminal › Projects folder; when unset it
 follows the default folder, then home. The name must be a single folder name (no `/` or `\`, not `.` or `..`): the button is
-disabled with a hint otherwise. An existing folder is reused without error.
+disabled with a hint otherwise. The target is checked first: an existing folder is reused without error (the path preview says "already exists; will be reused"), and a non-folder with that name is an error.
 
 Source: `crates/vg-app/src/chrome.rs` (`projects_menu`, `new_project_dialog`), `crates/vg-core/src/settings.rs` (`projects_root`, `create_project_dir`), `crates/vg-core/src/shell.rs` (`launch_claude_command`, `quote`)
 

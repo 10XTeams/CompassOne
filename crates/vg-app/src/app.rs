@@ -266,6 +266,14 @@ impl CompassOneApp {
         }
     }
 
+    /// New tab whose shell starts in `dir`, then `cd <dir> && claude` in it. False if the shell couldn't start (status already set)
+    pub(crate) fn open_tab_with_claude(&mut self, ctx: &egui::Context, dir: &std::path::Path) -> bool {
+        let Some(pane) = self.spawn_pane(ctx, Some(dir.to_path_buf())) else { return false };
+        pane.session.write(vg_core::shell::launch_claude_command(dir).into_bytes());
+        self.ws.add_tab(pane);
+        true
+    }
+
     /// A split's new pane opens its shell in the original pane's directory. Asking the OS for the latest directory directly
     /// is fresher than the polled, cached cwd (right after a cd, ⌘D is still correct).
     fn split(&mut self, ctx: &egui::Context, axis: Axis) {
