@@ -114,10 +114,10 @@ pub fn quote(path: &str) -> String {
     }
 }
 
-/// `cd <dir> && claude`: the action of the frequent-projects menu. This is sent by an explicit user click, so it runs with Enter,
-/// which doesn't conflict with the voice safety rule of "never press Enter automatically"
-pub fn launch_claude_command(dir: &Path) -> String {
-    format!("cd {} && claude\r", quote(&dir.to_string_lossy()))
+/// `cd <dir> && <agent>` (claude / codex / agy / copilot): the action of the frequent-projects menu. This is sent by an explicit user click,
+/// so it runs with Enter, which doesn't conflict with the voice safety rule of "never press Enter automatically"
+pub fn launch_agent_command(dir: &Path, agent: crate::settings::ProjectAgent) -> String {
+    format!("cd {} && {}\r", quote(&dir.to_string_lossy()), agent.command())
 }
 
 #[cfg(test)]
@@ -128,7 +128,9 @@ mod tests {
     #[test]
     fn quotes_paths() {
         assert_eq!(quote("/a b/it's"), r"'/a b/it'\''s'");
-        assert_eq!(launch_claude_command(Path::new("/p q")), "cd '/p q' && claude\r");
+        use crate::settings::ProjectAgent;
+        assert_eq!(launch_agent_command(Path::new("/p q"), ProjectAgent::Claude), "cd '/p q' && claude\r");
+        assert_eq!(launch_agent_command(Path::new("/p"), ProjectAgent::Antigravity), "cd '/p' && agy\r");
     }
 
     #[test]

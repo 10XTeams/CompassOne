@@ -139,6 +139,11 @@ fn shots() {
     save(&mut h, &dir, "07b-new-project");
     h.state_mut().new_project = None;
 
+    h.state_mut().add_project = Some(("/Users/me/code/website".into(), vg_core::settings::ProjectAgent::Antigravity));
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "07c-add-project");
+    h.state_mut().add_project = None;
+
     for theme in ["light", "dracula"] {
         h.state_mut().config.theme_name = theme.into();
         let t = h.state().config.theme();

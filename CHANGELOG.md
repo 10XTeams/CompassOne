@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.5.0] — 2026-12-08
+
+### 新增
+- 常用项目可以指定用哪个 agent 启动:「添加目录…」选好目录后、「新建项目…」输入名字时,都要在 Claude Code(`claude`)、Codex(`codex`)、Google Antigravity(`agy`)、GitHub Copilot(`copilot`)里选一个,默认选上次用的。菜单每行显示 agent 标签(CC / Codex / AGY / GHCP),点标签可改;之前保存的目录照旧启动 Claude Code。
+
 ## [3.4.1] — 2026-12-06
 
 ### 修复
@@ -258,7 +263,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.4.1...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.5.0...HEAD
+[3.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.0
 [3.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.1
 [3.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.0
 [3.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.3.0

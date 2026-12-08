@@ -70,6 +70,10 @@ pub struct Settings {
     pub loader_groups_collapsed: BTreeSet<String>,
     /// Favorite projects: one click cds into it in the current pane and starts claude
     pub claude_dirs: Vec<PathBuf>,
+    /// Which coding agent each favorite project starts; a folder missing here (saved before 3.5.0) starts Claude Code
+    pub project_agents: std::collections::BTreeMap<PathBuf, ProjectAgent>,
+    /// The agent picked last in "Add folder…" / "New project…", preselected next time
+    pub last_project_agent: ProjectAgent,
     /// Starting directory for new tabs (⌘T) and the first pane at launch; None = home directory. Splits don't use it; they follow the original pane
     pub default_dir: Option<PathBuf>,
     /// Where the favorite projects menu's "New project" creates folders; when None, use default_dir, then the home directory
@@ -176,6 +180,8 @@ impl Default for Settings {
             skill_library_dirs: None,
             loader_groups_collapsed: BTreeSet::new(),
             claude_dirs: Vec::new(),
+            project_agents: std::collections::BTreeMap::new(),
+            last_project_agent: ProjectAgent::Claude,
             default_dir: None,
             projects_dir: None,
             show_sidebar: false,
@@ -229,6 +235,26 @@ impl Settings {
     pub fn write_input_color_file(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(config_dir())?;
         std::fs::write(Self::input_color_file(), format!("{}\n", self.input_color))
+    }
+
+    /// The agent a favorite project starts (Claude Code when never chosen)
+    pub fn project_agent(&self, dir: &Path) -> ProjectAgent {
+        self.project_agents.get(dir).copied().unwrap_or_default()
+    }
+
+    /// Add (or update) a favorite project and the agent it starts; also remembered as the next default. Doesn't save
+    pub fn add_project(&mut self, dir: PathBuf, agent: ProjectAgent) {
+        if !self.claude_dirs.contains(&dir) {
+            self.claude_dirs.push(dir.clone());
+        }
+        self.project_agents.insert(dir, agent);
+        self.last_project_agent = agent;
+    }
+
+    /// Drop a favorite project and its agent choice. Doesn't save
+    pub fn remove_project(&mut self, dir: &Path) {
+        self.claude_dirs.retain(|d| d != dir);
+        self.project_agents.remove(dir);
     }
 
     /// Parent directory for new projects: project directory → default folder → home directory
@@ -291,6 +317,55 @@ impl Settings {
         set(&mut config.voice.api_key, &self.voice_api_key);
         set(&mut config.voice.api_model, &self.voice_api_model);
         set(&mut config.voice.command, &self.voice_command);
+    }
+}
+
+/// The coding agent CLI a favorite project starts in its folder
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectAgent {
+    /// Claude Code (`claude`)
+    #[default]
+    Claude,
+    /// OpenAI Codex CLI (`codex`)
+    Codex,
+    /// Google Antigravity CLI (`agy`)
+    Antigravity,
+    /// GitHub Copilot CLI (`copilot`)
+    Copilot,
+}
+
+impl ProjectAgent {
+    pub const ALL: [ProjectAgent; 4] = [ProjectAgent::Claude, ProjectAgent::Codex, ProjectAgent::Antigravity, ProjectAgent::Copilot];
+
+    /// Full product name
+    pub fn label(self) -> &'static str {
+        match self {
+            ProjectAgent::Claude => "Claude Code",
+            ProjectAgent::Codex => "Codex",
+            ProjectAgent::Antigravity => "Google Antigravity",
+            ProjectAgent::Copilot => "GitHub Copilot",
+        }
+    }
+
+    /// Short tag for tight places (menu rows, segmented control)
+    pub fn short(self) -> &'static str {
+        match self {
+            ProjectAgent::Claude => "CC",
+            ProjectAgent::Codex => "Codex",
+            ProjectAgent::Antigravity => "AGY",
+            ProjectAgent::Copilot => "GHCP",
+        }
+    }
+
+    /// The command that starts it in a terminal
+    pub fn command(self) -> &'static str {
+        match self {
+            ProjectAgent::Claude => "claude",
+            ProjectAgent::Codex => "codex",
+            ProjectAgent::Antigravity => "agy",
+            ProjectAgent::Copilot => "copilot",
+        }
     }
 }
 
@@ -393,6 +468,25 @@ mod tests {
         assert_eq!(QuickButton { text: "\n".into(), ..Default::default() }.payload(), None);
         let s: Settings = serde_json::from_str(r#"{"quick-buttons":[{"label":"a","text":"ls"}]}"#).unwrap();
         assert_eq!(s.quick_buttons[0], QuickButton { label: "a".into(), text: "ls".into(), run: false });
+    }
+
+    #[test]
+    fn project_agents_default_and_roundtrip() {
+        let mut s = Settings::default();
+        assert_eq!(s.project_agent(Path::new("/old")), ProjectAgent::Claude);
+        s.add_project("/a".into(), ProjectAgent::Antigravity);
+        s.add_project("/a".into(), ProjectAgent::Copilot);
+        assert_eq!(s.claude_dirs, vec![PathBuf::from("/a")]);
+        assert_eq!(s.last_project_agent, ProjectAgent::Copilot);
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains(r#""/a":"copilot""#), "{json}");
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.project_agent(Path::new("/a")), ProjectAgent::Copilot);
+        s.remove_project(Path::new("/a"));
+        assert!(s.claude_dirs.is_empty() && s.project_agents.is_empty());
+        // Settings written before agents existed still load, every folder starting Claude
+        let old: Settings = serde_json::from_str(r#"{"claude-dirs":["/x"]}"#).unwrap();
+        assert_eq!(old.project_agent(Path::new("/x")), ProjectAgent::Claude);
     }
 
     #[test]

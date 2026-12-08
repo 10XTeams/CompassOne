@@ -77,7 +77,7 @@ Newlines are then replaced with spaces (see § 4, Safety model) and the text is 
 - **Never auto-executes.** Every recognized result is *typed* at the terminal cursor (`type_text`: scroll to the bottom, then write the bytes to the pty with no carriage return). You press <kbd>Return</kbd>.
 - **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution.
 - **Empty results are reported**, not silently dropped ("didn't hear anything").
-- Only five paths in the whole app press Return, and all are explicit user actions: `cd '<dir>' && claude` from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), pressing Return on the CompassOne Client screen in client mode (§ 14.3, requires pairing with a code), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
+- Only five paths in the whole app press Return, and all are explicit user actions: `cd '<dir>' && claude` (or codex / agy / copilot) from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), pressing Return on the CompassOne Client screen in client mode (§ 14.3, requires pairing with a code), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
 
 Source: `crates/vg-core/src/rewrite.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
 
@@ -516,23 +516,25 @@ The 📄 icon in the status bar's bottom-right row opens an editor for the instr
 Source: `crates/vg-core/src/agent_docs.rs` (file choice, read/write, templates — unit tested), `crates/vg-app/src/agent_docs_panel.rs` (UI),
 `crates/vg-app/src/terminal/session.rs` (`foreground_agent`)
 
-## 14. Claude quick-launch (✨ favourite projects)
+## 14. Agent quick-launch (✨ favourite projects)
 
 The ✨ button in the status bar opens a menu. Save frequently used project directories via a native folder picker
-(rfd); clicking one runs `cd '<dir>' && claude` followed by Return in the **active pane** (path single-quoted and
-escaped, so spaces are safe; PowerShell's `''` escaping on Windows). Entries show the folder name, the full command on
-hover and a trash button to remove them individually, and persist in `settings.json` under `claude-dirs`. The menu lists
+(rfd), then pick which agent the folder starts in a small dialog: Claude Code (`claude`), Codex (`codex`), Google Antigravity (`agy`)
+or GitHub Copilot (`copilot`), preselecting the last one used. Clicking a folder runs `cd '<dir>' && <agent command>` followed by Return in the **active pane** (path single-quoted and
+escaped, so spaces are safe; PowerShell's `''` escaping on Windows). Entries show the folder name and an agent tag (CC / Codex / AGY / GHCP; click it to change), the full command on
+hover and a trash button to remove them individually, and persist in `settings.json` under `claude-dirs`; each folder's agent is in `project-agents`
+(folders saved before 3.5.0 have none and start Claude Code) and the last choice in `last-project-agent`. "Add folder…" on a folder already in the list changes its agent. The menu lists
 them by lowercased folder name; the stored array keeps its insertion order, and adding a directory twice is ignored.
 
-The menu also ends with "New project…": a dialog asks for a folder name; Return (or "Create & launch") creates that folder
-under the **projects directory**, adds it to the favourites and opens a new tab whose shell starts in that folder and runs `cd` + `claude` there, with the
+The menu also ends with "New project…": a dialog asks for a folder name and the agent; Return (or "Create & launch") creates that folder
+under the **projects directory**, adds it to the favourites and opens a new tab whose shell starts in that folder and runs `cd` + the chosen agent there, with the
 outcome shown in the status bar. The projects directory is chosen in Settings › Terminal › Projects folder; when unset it
 follows the default folder, then home. The name must be a single folder name (no `/` or `\`, not `.` or `..`): the button is
 disabled with a hint otherwise. The target is checked first: an existing folder is reused without error (the path preview says "already exists; will be reused"), and a non-folder with that name is an error.
 
 Before opening, it also checks whether the folder is already open in another tab (any pane whose shell is currently in it; clicking a favourite ignores the current tab, "New project…" counts every tab). If so, a warning lists those tabs and offers "Open anyway" (Return), "Switch to that tab" or "Cancel" (Esc); nothing opens until you confirm.
 
-Source: `crates/vg-app/src/chrome.rs` (`projects_menu`, `new_project_dialog`), `crates/vg-core/src/settings.rs` (`projects_root`, `create_project_dir`), `crates/vg-core/src/shell.rs` (`launch_claude_command`, `quote`)
+Source: `crates/vg-app/src/chrome.rs` (`projects_menu`, `new_project_dialog`, `add_project_dialog`), `crates/vg-core/src/settings.rs` (`ProjectAgent`, `projects_root`, `create_project_dir`), `crates/vg-core/src/shell.rs` (`launch_agent_command`, `quote`)
 
 ### 14.1 Quick buttons
 

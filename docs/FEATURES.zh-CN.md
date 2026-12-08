@@ -72,7 +72,7 @@
 - **绝不自动执行。** 识别结果只是「敲」到终端光标处(`type_text`:先滚到底部,再原样写入 PTY,不带回车),回车由你来按。
 - **剥离换行。** 插入前把 `\r` / `\n` 替换成空格并去掉首尾空白,句子里混进的换行不会触发执行。
 - **空结果会提示**(「没听到声音」),不静默丢弃。
-- 全 App 只有五处会真正回车,都是用户显式操作触发的:常用项目菜单的 `cd '<目录>' && claude`,勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),客户端模式下在 CompassOne Client 画面上按回车(第 14.3 节,需授权码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
+- 全 App 只有五处会真正回车,都是用户显式操作触发的:常用项目菜单的 `cd '<目录>' && claude`(或 codex / agy / copilot),勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),客户端模式下在 CompassOne Client 画面上按回车(第 14.3 节,需授权码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
 
 源文件:`crates/vg-core/src/rewrite.rs`(`strip_newlines`)、`crates/vg-app/src/terminal/session.rs`(`type_text`)、`crates/vg-app/src/app.rs`(`pending_commands`)
 
@@ -425,20 +425,22 @@
 源文件:`crates/vg-core/src/agent_docs.rs`(选文件、读写、模板,有单测)、`crates/vg-app/src/agent_docs_panel.rs`(界面)、
 `crates/vg-app/src/terminal/session.rs`(`foreground_agent`)
 
-## 14. Claude 快捷启动(✨ 常用项目)
+## 14. Agent 快捷启动(✨ 常用项目)
 
-状态栏的 ✨ 按钮弹出菜单。用原生目录选择器(rfd)保存常用项目目录;点一下即在**当前活动分屏**执行 `cd '<目录>' && claude`
-并回车(路径用单引号包裹并转义,含空格也安全;Windows 用 PowerShell 的 `''` 转义)。列表项显示文件夹名、悬停看完整命令、
-行末垃圾桶逐条移除,持久化在 `settings.json` 的 `claude-dirs`。菜单按文件夹名小写排序;存储的数组仍保持添加顺序,重复添加
+状态栏的 ✨ 按钮弹出菜单。用原生目录选择器(rfd)保存常用项目目录,选好后再弹一个小窗选这个目录用哪个 agent 启动:
+Claude Code(`claude`)、Codex(`codex`)、Google Antigravity(`agy`)或 GitHub Copilot(`copilot`),默认选上次用的那个。
+点一下即在**当前活动分屏**执行 `cd '<目录>' && <agent 命令>`
+并回车(路径用单引号包裹并转义,含空格也安全;Windows 用 PowerShell 的 `''` 转义)。列表项显示文件夹名和 agent 标签(CC / Codex / AGY / GHCP,点标签可改)、悬停看完整命令、
+行末垃圾桶逐条移除,持久化在 `settings.json` 的 `claude-dirs`,各目录的 agent 存在 `project-agents`(3.5.0 之前保存的目录没有记录,按 Claude Code 启动),上次选的存在 `last-project-agent`。再次「添加目录…」选已有的目录等于改它的 agent。菜单按文件夹名小写排序;存储的数组仍保持添加顺序,重复添加
 同一目录会被忽略。
 
-菜单底部还有「新建项目…」:弹出浮窗输入文件夹名,回车(或点「创建并启动」)后在**项目目录**下创建该文件夹、加入常用项目,
-并新开一个标签页、shell 直接从该文件夹启动,再 `cd` 进去启动 claude;状态栏显示结果。项目目录在设置「终端 › 项目目录」里选,没设就用「默认文件夹」,再没有就家目录。
+菜单底部还有「新建项目…」:弹出浮窗输入文件夹名并选 agent,回车(或点「创建并启动」)后在**项目目录**下创建该文件夹、加入常用项目,
+并新开一个标签页、shell 直接从该文件夹启动,再 `cd` 进去启动选定的 agent;状态栏显示结果。项目目录在设置「终端 › 项目目录」里选,没设就用「默认文件夹」,再没有就家目录。
 名字只能是单层文件夹名(不能含 `/` `\`,不能是 `.` `..`),不合法时按钮置灰并提示;先检查目标是否存在:已存在的文件夹直接沿用、不报错(输入框下的路径会标注「已存在,将直接使用」),同名但不是文件夹则报错。
 
 打开前还会检查目录是否已在其他标签页打开(任一窗格的 shell 当前目录与之相同;点常用项目时不算当前标签页,新建项目时所有标签页都算)。是的话先弹出警告并列出这些标签页,可选「仍然打开」(Return)、「切换到该标签页」或「取消」(Esc),确认后才继续。
 
-源文件:`crates/vg-app/src/chrome.rs`(`projects_menu`、`new_project_dialog`)、`crates/vg-core/src/settings.rs`(`projects_root`、`create_project_dir`)、`crates/vg-core/src/shell.rs`(`launch_claude_command`、`quote`)
+源文件:`crates/vg-app/src/chrome.rs`(`projects_menu`、`new_project_dialog`、`add_project_dialog`)、`crates/vg-core/src/settings.rs`(`ProjectAgent`、`projects_root`、`create_project_dir`)、`crates/vg-core/src/shell.rs`(`launch_agent_command`、`quote`)
 
 ### 14.1 快捷按钮
 

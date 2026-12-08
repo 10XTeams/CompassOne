@@ -121,6 +121,10 @@ pub struct CompassOneApp {
     new_project: Option<String>,
     /// Give focus to the "New project" input box next frame (when just opened)
     new_project_focus: bool,
+    /// Agent picked in the "New project" popup (starts as the last one used)
+    pub(crate) new_project_agent: vg_core::settings::ProjectAgent,
+    /// Folder picked by "Add folder…", waiting for the user to choose which agent it starts; None = popup not open
+    pub(crate) add_project: Option<(PathBuf, vg_core::settings::ProjectAgent)>,
     /// Folder about to be opened is already open in another tab: waiting for the user to confirm
     open_dir_confirm: Option<PendingOpen>,
     show_help: bool,
@@ -213,6 +217,8 @@ impl CompassOneApp {
             renaming: None,
             new_project: None,
             new_project_focus: false,
+            new_project_agent: vg_core::settings::ProjectAgent::Claude,
+            add_project: None,
             open_dir_confirm: None,
             show_help: false,
             confirm_quit: false,
@@ -271,10 +277,10 @@ impl CompassOneApp {
         }
     }
 
-    /// New tab whose shell starts in `dir`, then `cd <dir> && claude` in it. False if the shell couldn't start (status already set)
-    pub(crate) fn open_tab_with_claude(&mut self, ctx: &egui::Context, dir: &std::path::Path) -> bool {
+    /// New tab whose shell starts in `dir`, then `cd <dir> && <agent>` in it. False if the shell couldn't start (status already set)
+    pub(crate) fn open_tab_with_agent(&mut self, ctx: &egui::Context, dir: &std::path::Path, agent: vg_core::settings::ProjectAgent) -> bool {
         let Some(pane) = self.spawn_pane(ctx, Some(dir.to_path_buf())) else { return false };
-        pane.session.write(vg_core::shell::launch_claude_command(dir).into_bytes());
+        pane.session.write(vg_core::shell::launch_agent_command(dir, agent).into_bytes());
         self.ws.add_tab(pane);
         true
     }
@@ -925,6 +931,7 @@ impl CompassOneApp {
         let terminal_owns_keyboard = !self.search_open
             && self.renaming.is_none()
             && self.new_project.is_none()
+            && self.add_project.is_none()
             && self.open_dir_confirm.is_none()
             && !self.jwatch.wants_keyboard
             && self.jwatch.adding.is_none();
@@ -1131,6 +1138,9 @@ impl eframe::App for CompassOneApp {
         if self.new_project.is_some() {
             self.new_project_dialog(&ctx);
         }
+        if self.add_project.is_some() {
+            self.add_project_dialog(&ctx);
+        }
         self.finish_model_download(&ctx);
         if self.show_model_dialog {
             self.model_dialog(&ctx);
@@ -1159,9 +1169,9 @@ mod shots;
 
 /// What to do once the user confirms opening a folder that another tab already has open
 pub(crate) enum OpenAction {
-    /// "New project": create (or reuse) `root/name`, add it to Projects, open it in a new tab running Claude
-    NewProject { root: PathBuf, name: String },
-    /// Favourite project: `cd <dir> && claude` in the current pane
+    /// "New project": create (or reuse) `root/name`, add it to Projects, open it in a new tab running `agent`
+    NewProject { root: PathBuf, name: String, agent: vg_core::settings::ProjectAgent },
+    /// Favourite project: `cd <dir> && <its agent>` in the current pane
     Favorite,
 }
 

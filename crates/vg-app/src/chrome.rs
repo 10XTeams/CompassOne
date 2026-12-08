@@ -938,7 +938,16 @@ impl CompassOneApp {
         let mut remove = None;
         let mut add = false;
         let mut create = false;
-        let resp = kit::icon_button(ui, Icon::FolderPlay, false, t("常用项目\n点开选一个目录:进入它并启动 Claude;也能在这里新建项目", "Projects\nPick a folder to cd into it and start Claude, or create a new project here"));
+        let mut retag = None;
+        let resp = kit::icon_button(
+            ui,
+            Icon::FolderPlay,
+            false,
+            t(
+                "常用项目\n点开选一个目录:进入它并启动它的 agent(Claude Code / Codex / Antigravity / Copilot);也能在这里新建项目",
+                "Projects\nPick a folder to cd into it and start its agent (Claude Code / Codex / Antigravity / Copilot), or create a new project here",
+            ),
+        );
         egui::Popup::menu(&resp).width(260.0).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(t("常用项目", "Projects")).font(crate::fonts::semibold(11.5)).color(p.text3));
@@ -961,7 +970,15 @@ impl CompassOneApp {
                     }
                     let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
                     icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
-                    ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
+                    let agent = self.settings.project_agent(&dir);
+                    // Agent tag left of the trash can; click it to change which agent the folder starts
+                    let tag_galley = ui.painter().layout_no_wrap(agent.short().to_string(), crate::fonts::medium(10.5), p.text3);
+                    let tag = Rect::from_min_max(pos2(row.max.x - 32.0 - tag_galley.size().x - 12.0, row.center().y - 9.0), pos2(row.max.x - 32.0, row.center().y + 9.0));
+                    let tag_resp = ui.interact(tag, resp.id.with("agent"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    ui.painter().rect_filled(tag, 5.0, if tag_resp.hovered() { p.pressed } else { p.control });
+                    ui.painter().galley(tag.center() - tag_galley.size() / 2.0, tag_galley, p.text2);
+                    let name_clip = Rect::from_min_max(row.min, pos2(tag.min.x - 4.0, row.max.y));
+                    ui.painter().with_clip_rect(name_clip).text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
                     let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
                     let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
                     if hovered || trash_resp.hovered() {
@@ -972,7 +989,10 @@ impl CompassOneApp {
                     }
                     if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
                         remove = Some(dir.clone());
-                    } else if resp.on_hover_text(format!("cd {} && claude", dir.display())).clicked() {
+                    } else if tag_resp.on_hover_text(tr!("用 {} 启动,点击更改", "Starts {}; click to change", agent.label())).clicked() {
+                        retag = Some((dir.clone(), agent));
+                        ui.close();
+                    } else if resp.on_hover_text(format!("cd {} && {}", dir.display(), agent.command())).clicked() {
                         launch = Some(dir.clone());
                         ui.close();
                     }
@@ -1000,7 +1020,14 @@ impl CompassOneApp {
             icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.accent);
             ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("新建项目…", "New project…"), style::body(), p.accent);
             let root = self.settings.projects_root();
-            if resp.on_hover_text(tr!("在 {} 下新建文件夹(已存在就直接用),加入常用项目,在新标签页进入它并启动 Claude", "Create a folder in {} (or reuse it if it exists), add it to Projects, and open it in a new tab running Claude", vg_core::loader::tilde(&root))).clicked() {
+            if resp
+                .on_hover_text(tr!(
+                    "在 {} 下新建文件夹(已存在就直接用),加入常用项目,在新标签页进入它并启动选定的 agent",
+                    "Create a folder in {} (or reuse it if it exists), add it to Projects, and open it in a new tab running the agent you pick",
+                    vg_core::loader::tilde(&root)
+                ))
+                .clicked()
+            {
                 create = true;
                 ui.close();
             }
@@ -1009,7 +1036,7 @@ impl CompassOneApp {
         if let Some(dir) = launch {
             let tabs = self.tabs_in_dir(&dir, true);
             if tabs.is_empty() {
-                self.launch_claude_in(&dir);
+                self.launch_agent_in(&dir);
             } else {
                 self.open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::Favorite, tabs });
             }
@@ -1017,27 +1044,78 @@ impl CompassOneApp {
         if create {
             self.new_project = Some(String::new());
             self.new_project_focus = true;
+            self.new_project_agent = self.settings.last_project_agent;
         }
         if let Some(dir) = remove {
-            self.settings.claude_dirs.retain(|d| *d != dir);
+            self.settings.remove_project(&dir);
             let _ = self.settings.save();
         }
+        if retag.is_some() {
+            self.add_project = retag;
+        }
         if add {
-            if let Some(dir) =
-                rfd::FileDialog::new().set_title(t("选择一个项目目录(点击菜单项会 cd 进入并启动 claude)", "Choose a project folder (clicking it in the menu will cd into it and start claude)")).pick_folder()
+            if let Some(dir) = rfd::FileDialog::new()
+                .set_title(t("选择一个项目目录(点击菜单项会 cd 进入并启动它的 agent)", "Choose a project folder (clicking it in the menu will cd into it and start its agent)"))
+                .pick_folder()
             {
-                if !self.settings.claude_dirs.contains(&dir) {
-                    self.settings.claude_dirs.push(dir);
-                    let _ = self.settings.save();
-                }
+                // Next: pick which agent it starts (a folder already in the list keeps its current choice preselected)
+                let agent = if self.settings.claude_dirs.contains(&dir) { self.settings.project_agent(&dir) } else { self.settings.last_project_agent };
+                self.add_project = Some((dir, agent));
             }
         }
     }
 
-    /// Run `cd <dir> && claude` in the current active pane
-    fn launch_claude_in(&self, dir: &std::path::Path) {
+    /// Run `cd <dir> && <its agent>` in the current active pane
+    fn launch_agent_in(&self, dir: &std::path::Path) {
         if let Some(s) = self.active_session() {
-            s.write(vg_core::shell::launch_claude_command(dir).into_bytes());
+            s.write(vg_core::shell::launch_agent_command(dir, self.settings.project_agent(dir)).into_bytes());
+        }
+    }
+
+    /// "Add folder…" second step (also "change agent" from a row's tag): choose which agent the folder starts, then save it to Projects
+    pub(crate) fn add_project_dialog(&mut self, ctx: &egui::Context) {
+        let Some((dir, mut agent)) = self.add_project.clone() else { return };
+        let p = palette(ctx);
+        let existing = self.settings.claude_dirs.contains(&dir);
+        let frame = egui::Frame::NONE
+            .fill(p.surface)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(14)
+            .shadow(ctx.global_style().visuals.window_shadow)
+            .inner_margin(22);
+        let (mut confirm, mut cancel) = (false, false);
+        egui::Modal::new(egui::Id::new("add-project")).frame(frame).backdrop_color(Color32::from_black_alpha(110)).show(ctx, |ui| {
+            ui.set_width(380.0);
+            let title = if existing { t("更改启动的 agent", "Change the agent") } else { t("添加目录", "Add folder") };
+            ui.label(RichText::new(title).font(crate::fonts::semibold(16.0)).color(p.text));
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(vg_core::loader::tilde(&dir)).font(style::small()).color(p.text3)).truncate());
+            ui.add_space(14.0);
+            agent_picker(ui, &mut agent);
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(tr!("点击菜单项时执行 cd … && {}", "Clicking it runs cd … && {}", agent.command())).font(style::small()).color(p.text3)).truncate());
+            ui.add_space(16.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let ok = if existing { t("保存", "Save") } else { t("添加", "Add") };
+                if kit::button(ui, ok, kit::Kind::Primary, true).clicked() || ui.input(|i| i.key_pressed(Key::Enter)) {
+                    confirm = true;
+                }
+                if kit::button(ui, t("取消", "Cancel"), kit::Kind::Secondary, true).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel {
+            self.add_project = None;
+        } else if confirm {
+            self.add_project = None;
+            self.settings.add_project(dir.clone(), agent);
+            match self.settings.save() {
+                Ok(()) => self.set_status(tr!("{} 将用 {} 启动", "{} will start {}", vg_core::loader::tilde(&dir), agent.label()), false),
+                Err(e) => self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true),
+            }
+        } else {
+            self.add_project = Some((dir, agent));
         }
     }
 
@@ -1058,7 +1136,11 @@ impl CompassOneApp {
             ui.label(RichText::new(t("新建项目", "New project")).font(crate::fonts::semibold(16.0)).color(p.text));
             ui.add_space(4.0);
             ui.label(
-                RichText::new(tr!("在 {} 下新建文件夹(已存在就直接用),加入常用项目,并在新标签页进入它启动 Claude。父目录可在设置里改。", "Creates a folder in {} (or reuses it if it exists), adds it to Projects and opens it in a new tab running Claude. You can change the parent folder in Settings.", vg_core::loader::tilde(&root)))
+                RichText::new(tr!(
+                    "在 {} 下新建文件夹(已存在就直接用),加入常用项目,并在新标签页进入它启动选定的 agent。父目录可在设置里改。",
+                    "Creates a folder in {} (or reuses it if it exists), adds it to Projects and opens it in a new tab running the agent you pick. You can change the parent folder in Settings.",
+                    vg_core::loader::tilde(&root)
+                ))
                     .font(style::small())
                     .color(p.text2),
             );
@@ -1089,6 +1171,8 @@ impl CompassOneApp {
                 (None, false) => RichText::new(t("名字不能含 / 或 \\,也不能是 . 或 ..", "The name can't contain / or \\, or be . or ..")).font(style::small()).color(p.error),
             };
             ui.add(egui::Label::new(note).truncate());
+            ui.add_space(10.0);
+            agent_picker(ui, &mut self.new_project_agent);
             ui.add_space(16.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if kit::button(ui, t("创建并启动", "Create and start"), kit::Kind::Primary, valid).clicked() || (valid && ui.input(|i| i.key_pressed(Key::Enter))) {
@@ -1103,12 +1187,13 @@ impl CompassOneApp {
             self.new_project = None;
         } else if confirm {
             let name = self.new_project.take().unwrap_or_default();
+            let agent = self.new_project_agent;
             let dir = root.join(name.trim());
             let tabs = if dir.is_dir() { self.tabs_in_dir(&dir, false) } else { Vec::new() };
             if tabs.is_empty() {
-                self.create_project(ctx, &root, &name);
+                self.create_project(ctx, &root, &name, agent);
             } else {
-                self.open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::NewProject { root, name }, tabs });
+                self.open_dir_confirm = Some(PendingOpen { dir, action: OpenAction::NewProject { root, name, agent }, tabs });
             }
         }
     }
@@ -1163,27 +1248,30 @@ impl CompassOneApp {
             }
         } else if open {
             match pending.action {
-                OpenAction::NewProject { root, name } => self.create_project(ctx, &root, &name),
-                OpenAction::Favorite => self.launch_claude_in(&pending.dir),
+                OpenAction::NewProject { root, name, agent } => self.create_project(ctx, &root, &name, agent),
+                OpenAction::Favorite => self.launch_agent_in(&pending.dir),
             }
         }
     }
 
-    fn create_project(&mut self, ctx: &egui::Context, root: &std::path::Path, name: &str) {
+    fn create_project(&mut self, ctx: &egui::Context, root: &std::path::Path, name: &str, agent: vg_core::settings::ProjectAgent) {
         match vg_core::settings::create_project_dir(root, name) {
             Ok((dir, created)) => {
-                if !self.settings.claude_dirs.contains(&dir) {
-                    self.settings.claude_dirs.push(dir.clone());
-                    if let Err(e) = self.settings.save() {
-                        self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
-                    }
+                self.settings.add_project(dir.clone(), agent);
+                if let Err(e) = self.settings.save() {
+                    self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
                 }
-                // New tab whose shell starts in the folder, then run Claude there (input is buffered until the shell is ready)
-                if !self.open_tab_with_claude(ctx, &dir) {
+                // New tab whose shell starts in the folder, then run the agent there (input is buffered until the shell is ready)
+                if !self.open_tab_with_agent(ctx, &dir, agent) {
                     return;
                 }
                 let shown = vg_core::loader::tilde(&dir);
-                let msg = if created { tr!("已新建 {shown},加入常用项目并在新标签页启动 Claude", "Created {shown}, added to Projects and started Claude in a new tab") } else { tr!("{shown} 已存在,加入常用项目并在新标签页启动 Claude", "{shown} already exists; added to Projects and started Claude in a new tab") };
+                let label = agent.label();
+                let msg = if created {
+                    tr!("已新建 {shown},加入常用项目并在新标签页启动 {label}", "Created {shown}, added to Projects and started {label} in a new tab")
+                } else {
+                    tr!("{shown} 已存在,加入常用项目并在新标签页启动 {label}", "{shown} already exists; added to Projects and started {label} in a new tab")
+                };
                 self.set_status(msg, false);
             }
             Err(e) => self.set_status(e, true),
@@ -1394,4 +1482,22 @@ fn shortcut_keys(ui: &mut Ui, p: &Palette, keys: &[KeyToken]) {
 /// "whisper · ggml-large-v3-turbo.bin" → "whisper · large-v3-turbo"
 fn pretty_engine(name: &str) -> String {
     name.replace("ggml-", "").replace(".bin", "")
+}
+
+/// "Start with" row: which coding agent a favorite project runs
+fn agent_picker(ui: &mut Ui, agent: &mut vg_core::settings::ProjectAgent) {
+    use vg_core::settings::ProjectAgent;
+    let p = palette(ui.ctx());
+    ui.label(RichText::new(t("启动", "Start with")).font(style::small()).color(p.text2));
+    ui.add_space(4.0);
+    let labels = ProjectAgent::ALL.map(|a| match a {
+        ProjectAgent::Claude => "Claude Code",
+        ProjectAgent::Codex => "Codex",
+        ProjectAgent::Antigravity => "Antigravity",
+        ProjectAgent::Copilot => "Copilot",
+    });
+    let selected = ProjectAgent::ALL.iter().position(|a| a == agent).unwrap_or(0);
+    if let Some(i) = kit::segmented(ui, &labels, selected) {
+        *agent = ProjectAgent::ALL[i];
+    }
 }
