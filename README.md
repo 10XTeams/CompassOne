@@ -24,10 +24,10 @@
 - 🚦 **See who's waiting on you** — a light per pane: a spinning red fan while running, yellow ↔ red when it **needs your answer** (Claude asking for permission, `[y/N]`), yellow ↔ green when it's done and unseen — blinking yellow means your turn, steady green once you've looked. A chime when it finishes, a notification when you're away.
 - 📈 **See where your tokens go** — <kbd>⌘I</kbd> shows Claude Code usage and cost by model, project and session, a prompt-cache countdown, and tips to save; sticky headers and resizable columns. Local only, no API calls.
 - 🧩 **One-click skills, agents, plugins & MCP servers** — check them and they're installed into the project (`.claude/`, `.mcp.json`); skills and plugins reload on the spot. Edit the CLAUDE.md / AGENTS.md of whichever CLI is running, and save your usual rules as templates to load in one click.
-- 💻 **Let another computer do the agent's work** — client mode: Claude Code / Codex keep running here while their commands and file operations run on another Mac or Windows PC on your LAN, with the output back in the conversation; CompassOne Client there mirrors the pane, both sides can type, and it can ask before each command.
-- 📱 **Type from your phone** — scan the QR code, or open the address in any browser and enter the code; away from the Mac, see pane status and screen, send text and keys, answer Claude's prompts; LAN only over HTTPS, off by default.
+- 💻 **Another computer does the agent's work, your phone can step in** — client mode: Claude Code / Codex keep running here while their commands and file operations run on another Mac or Windows PC on your LAN, which mirrors the pane and can ask before each command; scan a QR code to see pane status and screen from your phone, send text and keys, and answer Claude's prompts. LAN only, encrypted, off by default.
 - 🗂 **Tabs, any-depth splits & quick buttons** — nest, drag to resize, move between tabs without interrupting the shell; frequent commands become one-click status-bar buttons; "New project" creates the folder, adds it to Projects and starts Claude in a new tab in one step, warning first if another tab already has that folder open.
-- 📁 **Your folder, right beside the terminal** — in a single-pane tab, one click opens a folder tree and file list on the left that follows your `cd`; system file icons, list / icon / preview view (large preview plus a thumbnail strip for images and txt / md), sortable with resizable columns, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
+- 📁 **Your folder, right beside the terminal** — in a single-pane tab, <kbd>⌘⇧F</kbd> opens a folder tree and file list on the left that follows your `cd`; list / icon / preview view (large preview plus a thumbnail strip for images and txt / md), sortable, hidden files on demand; double-click to open, right-click to type the path into the terminal or cd there.
+- 🔍 **Watch the JSON your agents read and write** — <kbd>⌘⇧J</kbd> opens JSON watch (left or right, sharing the slot with file preview): pick an agent or skill, tick the JSON files or fields it touches, and see changes light up with the old value and who made them; double-click for version history and diffs.
 
 The UI speaks English and 简体中文, following your system language or switchable in Settings. Full feature list: [docs/FEATURES.md](docs/FEATURES.md)
 
@@ -57,6 +57,7 @@ cargo run --release -p vg-app --features whisper    # Linux / Windows
 | Undo last voice input | <kbd>⌘Z</kbd> |
 | Split | <kbd>⌘D</kbd> / <kbd>⌘⇧D</kbd> |
 | Pane list · loader · usage insights | <kbd>⌘B</kbd> · <kbd>⌘L</kbd> · <kbd>⌘I</kbd> |
+| File preview · JSON watch | <kbd>⌘⇧F</kbd> · <kbd>⌘⇧J</kbd> |
 | Settings · all shortcuts | <kbd>⌘,</kbd> · <kbd>⌘/</kbd> |
 
 On Linux / Windows most use <kbd>Ctrl⇧</kbd> in place of <kbd>⌘</kbd>; the in-app table (<kbd>⌘/</kbd>) has the exact keys.

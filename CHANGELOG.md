@@ -7,6 +7,21 @@
 
 ## [未发布]
 
+## [3.4.1] — 2026-12-06
+
+### 修复
+- 常用项目菜单里的目录多到超出窗口时,目录列表可以滚动,底部的「添加目录…」「新建项目…」始终可见。
+
+## [3.4.0] — 2026-12-05
+
+### 新增
+- JSON 监视:像调试器的变量监视,盯住 agent / skill 运行时读写的 JSON 文件或其中的字段。状态栏 `{ }` 按钮或 <kbd>⌘⇧J</kbd>(Linux / Windows <kbd>Ctrl+Alt+J</kbd>)打开,和文件预览一样只在单窗格的标签页可用;可放在终端左边或右边(设置 › 终端 ›「JSON 监视位置」,或面板 `⋯` 菜单)。值一变就高亮并显示旧值,能从 Claude 会话记录对上时标出是谁改的;双击一项看最近 20 个版本的时间轴和差异;面板关着时状态栏按钮上显示有变化的文件数。
+- 添加监视项有三种方式:按 agent / skill(从项目和 `~/.claude` 的 agents、skills 以及项目里的插件说明中找出提到的 JSON,标出读 / 写和当前匹配几个文件;插件带 `.d.ts` 字段说明时列出与该 agent 相关的字段)、最近读写(当前窗格的 Claude 会话及子代理碰过的 JSON)、手动填路径(支持 `{dir}` 和 `*` 通配,JSON 路径如 `cameras[*].lens`)。文件预览里右键 .json 也能加入。监视列表按项目存在 `~/.config/compassone/json-watch.json`。
+- 文件预览新增快捷键 <kbd>⌘⇧F</kbd>(Linux / Windows <kbd>Ctrl+Alt+F</kbd>)。
+
+### 变更
+- 文件预览和 JSON 监视共用终端旁的位置:同一标签页里打开一个会收起另一个,收起的一方保留状态(目录树展开、监视的历史等),切回来原样。
+
 ## [3.3.0] — 2026-12-05
 
 ### 新增
@@ -243,7 +258,9 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.3.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.4.1...HEAD
+[3.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.1
+[3.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.0
 [3.3.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.3.0
 [3.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.2.0
 [3.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.1.0

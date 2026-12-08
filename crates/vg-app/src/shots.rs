@@ -700,6 +700,158 @@ fn files_preview_only_on_single_pane_and_blocks_split() {
 }
 
 #[test]
+fn json_watch_and_files_share_the_side_slot() {
+    use super::files::Side;
+    use crate::split::Axis;
+    vg_core::settings::disable_saving();
+    let mut h = Harness::builder().with_size(SIZE).build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app
+    });
+    h.step();
+    let ctx = h.ctx.clone();
+    let pane = h.state().ws.active_pane_id().unwrap();
+    h.state_mut().toggle_watch();
+    h.step();
+    assert_eq!(h.state().watch_pane(), Some(pane), "单窗格能打开 JSON 监视");
+    h.state_mut().split(&ctx, Axis::Horizontal);
+    h.step();
+    assert!(!h.state().ws.active_tab().unwrap().is_split(), "开着 JSON 监视不能分屏");
+
+    h.state_mut().toggle_files();
+    h.step();
+    assert!(h.state().files_pane().is_some() && h.state().watch_pane().is_none(), "开文件预览会收起 JSON 监视");
+    assert!(h.state().jwatch.views.contains_key(&pane), "收起的 JSON 监视保留状态");
+    h.state_mut().toggle_watch();
+    h.step();
+    assert!(h.state().watch_pane().is_some() && h.state().files_pane().is_none(), "开 JSON 监视会收起文件预览");
+    assert!(h.state().files.browsers.contains_key(&pane), "收起的文件预览保留状态");
+    assert_eq!(h.state().files.shown.get(&pane), Some(&Side::Watch));
+
+    h.state_mut().toggle_watch();
+    h.step();
+    assert!(h.state().watch_pane().is_none() && h.state().files_pane().is_none(), "再按一次就关掉");
+    h.state_mut().split(&ctx, Axis::Horizontal);
+    h.step();
+    h.state_mut().toggle_watch();
+    h.step();
+    assert!(h.state().watch_pane().is_none(), "有分屏时打不开");
+    assert!(!h.state().jwatch.views.contains_key(&pane), "窗格不再独占标签页时清掉状态");
+}
+
+/// JSON watch screenshots: a temp project with a shot.json that changes while watched
+#[test]
+#[ignore]
+fn json_watch_shots() {
+    let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {
+        eprintln!("skipped: set VG_SHOTS=<dir>");
+        return;
+    };
+    std::fs::create_dir_all(&dir).unwrap();
+    vg_core::settings::disable_saving();
+    let proj = tempfile::tempdir().unwrap();
+    let root = proj.path().canonicalize().unwrap();
+    std::fs::create_dir_all(root.join(".claude")).unwrap();
+    for s in ["T1_plain", "T2_blend"] {
+        std::fs::create_dir_all(root.join(s).join("source/P01")).unwrap();
+        std::fs::create_dir_all(root.join(s).join("source/P02")).unwrap();
+        std::fs::write(root.join(s).join("source/P01/cast.json"), r#"{"portrait": "f0ed328cb48", "outfit": ["AUT-0036"]}"#).unwrap();
+        std::fs::write(root.join(s).join("source/P02/cast.json"), r#"{"portrait": "a11", "outfit": []}"#).unwrap();
+    }
+    let shot = root.join("T2_blend/shot.json");
+    std::fs::write(&shot, r#"{"title": "同一拍摄点 · 10 组镜头", "mode": "blend", "grade_rec": {"preset": "kodak_portra", "sat": -0.1, "contrast": 0.2}, "cameras": [{"id": "C01", "lens": 24}, {"id": "C02", "lens": 35}], "people": [{"tag": "A", "name": "长发女生"}]}"#).unwrap();
+
+    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
+        let mut app = CompassOneApp::new(cc);
+        app.settings.save_history = false;
+        app.settings.show_sidebar = false;
+        app.jwatch.store = Default::default();
+        app
+    });
+    settle(&mut h, Duration::from_secs(2));
+    h.state().active_session().unwrap().write(format!("cd '{}' && clear && echo 'penn:shoot-design-grade recommend'\r", root.display()).into_bytes());
+    settle(&mut h, Duration::from_secs(2));
+    h.state_mut().toggle_watch();
+    settle(&mut h, Duration::from_millis(300));
+    save(&mut h, &dir, "watch-empty");
+
+    {
+        let app = h.state_mut();
+        let pw = app.jwatch.store.project_mut(&root);
+        pw.dir = "T2_blend".into();
+        use vg_core::json_watch::WatchItem;
+        pw.add(WatchItem { file: "{dir}/shot.json".into(), path: "grade_rec".into(), group: "shoot-design-grade".into() });
+        pw.add(WatchItem { file: "{dir}/shot.json".into(), path: "cameras[*].lens".into(), group: "shoot-design-grade".into() });
+        pw.add(WatchItem { file: "{dir}/source/P*/cast.json".into(), path: String::new(), group: "shoot-compose-prompt".into() });
+        pw.add(WatchItem { file: "{dir}/stage/G3-grade.json".into(), path: String::new(), group: String::new() });
+    }
+    settle(&mut h, Duration::from_millis(1200));
+    std::fs::write(&shot, r#"{"title": "同一拍摄点 · 10 组镜头", "mode": "blend", "grade_rec": {"preset": "kodak_portra", "sat": -0.15, "contrast": 0.2, "grain": 0.1}, "cameras": [{"id": "C01", "lens": 24}, {"id": "C02", "lens": 50}], "people": [{"tag": "A", "name": "长发女生"}]}"#).unwrap();
+    settle(&mut h, Duration::from_millis(900));
+    save(&mut h, &dir, "watch-right");
+
+    h.state_mut().settings.json_watch_side = "left".into();
+    settle(&mut h, Duration::from_millis(300));
+    save(&mut h, &dir, "watch-left");
+
+    h.state_mut().toggle_files();
+    settle(&mut h, Duration::from_millis(300));
+    std::fs::write(&shot, r#"{"title": "x", "grade_rec": {"preset": "fuji", "sat": 0}}"#).unwrap();
+    settle(&mut h, Duration::from_millis(900));
+    save(&mut h, &dir, "watch-badge");
+
+    h.state_mut().toggle_watch();
+    let pane = h.state().ws.active_pane_id().unwrap();
+    h.state_mut().jwatch.adding = Some((pane, Default::default()));
+    if let Some((_, f)) = h.state_mut().jwatch.adding.as_mut() {
+        f.file = "{dir}/shot.json".into();
+        f.path = "cameras[0]".into();
+    }
+    settle(&mut h, Duration::from_millis(500));
+    save(&mut h, &dir, "watch-add");
+
+    // Recent tab, fed with transcript events as if Claude had touched these files
+    {
+        use vg_core::json_watch::transcript::{Event, Op};
+        let now = vg_core::json_watch::poll::now_ms();
+        let ev = |s: i64, op, p: &str, who: &str| Event { at_ms: now - s * 1000, op, path: root.join(p), who: who.into(), detail: String::new() };
+        let v = h.state_mut().jwatch.views.get_mut(&pane).unwrap();
+        v.events = vec![
+            ev(5, Op::Edit, "T2_blend/shot.json", "penn:shoot-design-grade"),
+            ev(9, Op::Read, "T2_blend/source/P01/cast.json", "penn:shoot-compose-prompt"),
+            ev(30, Op::Bash, "T2_blend/stage/G3-grade.json", "penn:blender-shoot"),
+            ev(40, Op::Read, "T2_blend/shot.json", "penn:blender-shoot"),
+        ];
+    }
+    if let Some((_, f)) = h.state_mut().jwatch.adding.as_mut() {
+        f.tab = super::json_watch_panel::AddTab::Recent;
+    }
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "watch-add-recent");
+    h.state_mut().jwatch.adding = None;
+    h.state_mut().watch_open_detail(pane, shot.clone(), "grade_rec");
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "watch-detail");
+
+    // The by-agent tab against a real project: VG_WATCH_PROJECT=<path> (and VG_WATCH_DIR, VG_WATCH_AGENT)
+    if let Some(real) = std::env::var_os("VG_WATCH_PROJECT").map(PathBuf::from) {
+        let sub = std::env::var("VG_WATCH_DIR").unwrap_or_default();
+        let agent = std::env::var("VG_WATCH_AGENT").unwrap_or_else(|_| "shoot-design-grade".into());
+        h.state_mut().jwatch.adding = None;
+        h.state().active_session().unwrap().write(format!("cd '{}' && clear\r", real.display()).into_bytes());
+        settle(&mut h, Duration::from_secs(1));
+        h.state_mut().jwatch.store.project_mut(&real).dir = sub.clone();
+        h.state_mut().open_watch_add(pane);
+        if let Some((_, f)) = h.state_mut().jwatch.adding.as_mut() {
+            f.pick(&agent, &real, &sub);
+        }
+        settle(&mut h, Duration::from_millis(600));
+        save(&mut h, &dir, "watch-add-agent");
+    }
+}
+
+#[test]
 #[ignore]
 fn files_shots() {
     let Some(dir) = std::env::var_os("VG_SHOTS").map(PathBuf::from) else {

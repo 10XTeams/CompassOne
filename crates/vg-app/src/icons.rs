@@ -55,6 +55,8 @@ pub enum Icon {
     Eye,
     /// Hide hidden files: an eye with a slash through it
     EyeOff,
+    /// JSON watch: a pair of curly braces
+    Braces,
 }
 
 struct Pen<'a> {
@@ -195,6 +197,12 @@ pub fn paint(painter: &Painter, rect: Rect, size: f32, icon: Icon, color: Color3
                 pen.dot(3.0, y, 0.85);
                 pen.line(&[(5.6, y), (13.6, y)]);
             }
+        }
+        Icon::Braces => {
+            pen.curve((6.0, 2.2), (3.4, 2.2), (4.8, 7.0), (2.4, 8.0));
+            pen.curve((2.4, 8.0), (4.8, 9.0), (3.4, 13.8), (6.0, 13.8));
+            pen.curve((10.0, 2.2), (12.6, 2.2), (11.2, 7.0), (13.6, 8.0));
+            pen.curve((13.6, 8.0), (11.2, 9.0), (12.6, 13.8), (10.0, 13.8));
         }
         Icon::Eye | Icon::EyeOff => {
             pen.curve((1.5, 8.0), (4.5, 3.2), (11.5, 3.2), (14.5, 8.0));

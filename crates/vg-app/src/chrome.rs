@@ -337,9 +337,10 @@ impl CompassOneApp {
                     ui,
                     Icon::FolderTree,
                     files_open,
-                    t(
-                        "文件预览\n左边目录树、中间文件列表,终端在最右;分隔线可拖\n开着时这个标签页不能再分屏",
-                        "File preview\nFolder tree on the left, files in the middle, terminal on the right; drag the dividers\nWhile it's open this tab can't be split",
+                    tr!(
+                        "文件预览  {}\n左边目录树、中间文件列表,终端在最右;分隔线可拖\n开着时这个标签页不能再分屏;和 JSON 监视二选一",
+                        "File preview  {}\nFolder tree on the left, files in the middle, terminal on the right; drag the dividers\nWhile it's open this tab can't be split; shares the slot with JSON watch",
+                        Action::ToggleFiles.label()
                     ),
                 )
             })
@@ -350,6 +351,35 @@ impl CompassOneApp {
             ));
         if files.clicked() {
             self.toggle_files();
+        }
+        let watch_open = self.watch_pane().is_some();
+        let unseen = self.ws.active_pane_id().map_or(0, |id| self.jwatch.unseen(id));
+        let watch = ui
+            .add_enabled_ui(watch_open || self.files_allowed(), |ui| {
+                kit::icon_button(
+                    ui,
+                    Icon::Braces,
+                    watch_open,
+                    tr!(
+                        "JSON 监视  {}\n盯住 agent / skill 读写的 JSON 或其中的字段,值一变就高亮\n位置可放左边或右边;和文件预览二选一",
+                        "JSON watch  {}\nKeep an eye on the JSON files (or fields) agents and skills read and write; changes light up\nSits on the left or right; shares the slot with file preview",
+                        Action::ToggleWatch.label()
+                    ),
+                )
+            })
+            .inner
+            .on_disabled_hover_text(t(
+                "JSON 监视\n当前标签页有多个分屏;只有一个窗格时才能打开",
+                "JSON watch\nThis tab has several splits; it opens only on a tab with a single pane",
+            ));
+        if unseen > 0 && !watch_open {
+            let c = watch.rect.right_top() + egui::vec2(-6.0, 7.0);
+            let text = if unseen > 9 { "9+".to_string() } else { unseen.to_string() };
+            ui.painter().circle_filled(c, 6.5, p.accent);
+            ui.painter().text(c, egui::Align2::CENTER_CENTER, text, crate::fonts::semibold(9.0), p.chrome);
+        }
+        if watch.clicked() {
+            self.toggle_watch();
         }
         if kit::icon_button(
             ui,
@@ -918,30 +948,36 @@ impl CompassOneApp {
             if dirs.is_empty() {
                 ui.label(RichText::new(t("还没有保存的目录", "No saved folders yet")).font(style::small()).color(p.text3));
             }
-            for dir in dirs {
-                let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-                let hovered = resp.hovered();
-                if hovered {
-                    ui.painter().rect_filled(row, 6.0, p.hover);
-                }
-                let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
-                icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
-                ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
-                let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
-                let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
-                if hovered || trash_resp.hovered() {
-                    if trash_resp.hovered() {
-                        ui.painter().rect_filled(trash, 5.0, p.pressed);
+            // The folder list scrolls once it would push "Add folder…" / "New project…" off the bottom of the window:
+            // room below the button, minus the header, the two fixed rows under the list and the popup margins
+            let list_max = (ui.ctx().content_rect().bottom() - resp.rect.bottom() - 150.0).max(96.0);
+            egui::ScrollArea::vertical().max_height(list_max).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for dir in dirs {
+                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                    let hovered = resp.hovered();
+                    if hovered {
+                        ui.painter().rect_filled(row, 6.0, p.hover);
                     }
-                    icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if trash_resp.hovered() { p.error } else { p.text3 });
+                    let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
+                    icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
+                    ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
+                    let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
+                    let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
+                    if hovered || trash_resp.hovered() {
+                        if trash_resp.hovered() {
+                            ui.painter().rect_filled(trash, 5.0, p.pressed);
+                        }
+                        icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if trash_resp.hovered() { p.error } else { p.text3 });
+                    }
+                    if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
+                        remove = Some(dir.clone());
+                    } else if resp.on_hover_text(format!("cd {} && claude", dir.display())).clicked() {
+                        launch = Some(dir.clone());
+                        ui.close();
+                    }
                 }
-                if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
-                    remove = Some(dir.clone());
-                } else if resp.on_hover_text(format!("cd {} && claude", dir.display())).clicked() {
-                    launch = Some(dir.clone());
-                    ui.close();
-                }
-            }
+            });
             ui.add_space(2.0);
             kit::hairline(ui);
             ui.add_space(2.0);

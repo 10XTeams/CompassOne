@@ -47,6 +47,10 @@ pub enum Action {
     Help,
     /// Pane list sidebar
     Sidebar,
+    /// File preview (side panel)
+    ToggleFiles,
+    /// JSON watch (side panel)
+    ToggleWatch,
 }
 
 const MAC: bool = cfg!(target_os = "macos");
@@ -129,6 +133,9 @@ impl Action {
             Settings => pick(m(CMD, Key::Comma), m(CS, Key::Comma)),
             Help => pick(m(CMD, Key::Slash), m(CS, Key::Slash)),
             Sidebar => pick(m(CMD, Key::B), m(CS, Key::B)),
+            // Ctrl+Shift+F is Find and Ctrl+Shift+E split down off macOS, so Ctrl+Alt there
+            ToggleFiles => pick(m(CMD_SHIFT, Key::F), m(CA, Key::F)),
+            ToggleWatch => pick(m(CMD_SHIFT, Key::J), m(CA, Key::J)),
         }
     }
 
@@ -273,6 +280,8 @@ pub fn help_sections(ptt_key: &str, global_hotkey: Option<&str>) -> Vec<HelpSect
                 row(FontReset, t("重置字号", "Reset font size")),
                 row(ClearScreen, t("清屏", "Clear screen")),
                 row(Find, t("搜索历史", "Search history")),
+                row(ToggleFiles, t("文件预览(只有一个窗格时)", "File preview (single-pane tab)")),
+                row(ToggleWatch, t("JSON 监视(只有一个窗格时;和文件预览二选一)", "JSON watch (single-pane tab; shares the slot with file preview)")),
             ],
         ),
         section(
@@ -309,7 +318,7 @@ mod tests {
         let mut all: Vec<Action> = vec![
             NewTab, Close, SplitRight, SplitDown, NextTab, PrevTab, LastTab, FocusLeft, FocusRight, FocusUp,
             FocusDown, SwapLeft, SwapRight, SwapUp, SwapDown, MoveToNewTab, MoveToPrevTab, MoveToNextTab, ToggleZoom, EqualizeSplits, FontBigger, FontSmaller, FontReset,
-            ClearScreen, Find, SelectAll, ToggleRecording, UndoVoice, Loader, Insights, Settings, Help, Sidebar,
+            ClearScreen, Find, SelectAll, ToggleRecording, UndoVoice, Loader, Insights, Settings, Help, Sidebar, ToggleFiles, ToggleWatch,
         ];
         all.extend((1..=8).map(Tab));
         all.extend((1..=8).map(MoveToTab));

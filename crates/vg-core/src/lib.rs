@@ -6,6 +6,7 @@ pub mod config;
 pub mod hotwords;
 pub mod i18n;
 pub mod insights;
+pub mod json_watch;
 pub mod loader;
 pub mod model_download;
 pub mod paths;

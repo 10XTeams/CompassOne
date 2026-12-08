@@ -167,16 +167,35 @@ Source: `crates/vg-app/src/split.rs`, `crates/vg-app/src/workspace.rs`, `crates/
 
 | Feature | Details |
 |---|---|
-| Open | The folder-tree button in the status bar; **only enabled when the current tab has a single pane** (greyed out with splits). Each tab has its own. |
+| Open | The folder-tree button in the status bar or <kbd>⌘⇧F</kbd> (<kbd>Ctrl+Alt+F</kbd> on Linux / Windows); **only enabled when the current tab has a single pane** (greyed out with splits). Each tab has its own. Shares its place with JSON watch: opening one tucks the other away (see 7.2). |
 | Layout | Left: folder tree; middle: files in the selected folder; right: the terminal. Both dividers drag; the terminal keeps at least 240 pt and the two left columns shrink proportionally in narrow windows. |
 | Folder tree | Rooted at your home folder (`/` when the current folder is outside it). Opens with only the current folder's path expanded; when the terminal cds elsewhere the tree follows and collapses the rest. Chevron / double-click toggles, click selects. |
 | Hidden files | The eye button above the file list toggles files and folders starting with `.`, in both the tree and the list; shared by all tabs and saved in settings (`files-show-hidden`, off by default). |
 | Icons | On macOS, the system's file-type icons (`NSWorkspace`, by extension; bundles like `.app` and `.xcodeproj` get their own icon by path), cached as textures per size; line icons elsewhere. |
-| File list | List, icon or preview view; sort by name, modified, size or kind (folders first); in list view click a column header to sort, again to flip; drag the dividers between column headers to resize the Modified, Size and Kind columns (Name takes the rest, at least 120 pt), double-click a divider to fit its contents; widths are shared by all tabs, and when the list gets narrow columns collapse in the order Kind → Modified → Size. Double-click a folder to enter it, a file to open it with its default app; right-click: show in Finder, type path into terminal, cd here, copy path. Re-lists automatically when the folder changes (checked once a second). |
+| File list | List, icon or preview view; sort by name, modified, size or kind (folders first); in list view click a column header to sort, again to flip; drag the dividers between column headers to resize the Modified, Size and Kind columns (Name takes the rest, at least 120 pt), double-click a divider to fit its contents; widths are shared by all tabs, and when the list gets narrow columns collapse in the order Kind → Modified → Size. Double-click a folder to enter it, a file to open it with its default app; right-click: show in Finder, type path into terminal, cd here, copy path, and for .json files "Add to JSON watch". Re-lists automatically when the folder changes (checked once a second). |
 | Preview view | A large preview of the selected item on top, a strip of thumbnails below (scrolls sideways, mouse wheel too). Content previews for jpg / jpeg / png / gif (first frame, decoded with NSImage on macOS) and txt / md (first 256 KB, monospace, selectable); other files and folders show a large system icon with kind and size. With nothing selected, the first previewable file is picked. Decoding runs on background threads, work scrolled out of view is dropped, and thumbnails and large previews each have a cache cap. The preview view remembers its own middle-column width (640 pt by default), so list / icon widths don't change. |
 | Limits | While open, the tab can't be split (<kbd>⌘D</kbd> and the voice command are blocked with a message) and no other pane can be moved in; moving or closing this pane closes the preview. |
 
 Source: `crates/vg-app/src/files.rs`, `crates/vg-app/src/files_gallery.rs`
+
+### 7.2 JSON watch
+
+Like a debugger's watch window: add the JSON files (or single fields in them) that agents and skills read and write, and see their current values and changes at any time.
+
+| Feature | Details |
+|---|---|
+| Open | The `{ }` button in the status bar or <kbd>⌘⇧J</kbd> (<kbd>Ctrl+Alt+J</kbd> on Linux / Windows); like file preview, **only on a single-pane tab**, and while open the tab can't be split or take another pane. |
+| Side | Right of the terminal (default) or left: Settings › Terminal › "JSON watch side", or the panel's `⋯` menu (`json-watch-side`). The divider drags; each side keeps its own width. |
+| Shares the slot with file preview | Opening one tucks the other away (<kbd>⌘⇧F</kbd> file preview / <kbd>⌘⇧J</kbd> JSON watch; the same key again closes it). The tucked-away one keeps its state. |
+| Watch items | A file (relative to the project root; `{dir}` and `*` allowed) plus an optional JSON path (`grade_rec`, `cameras[0].lens`, `cameras[*].lens`, `["key.with.dots"]`). Project root = the nearest folder up from the pane with `.git` or `.claude`. `{dir}` is the subfolder picked in the header (a Penn shoot folder, say); switching it re-points every item that uses it. Grouped by where they came from (agent / skill / manual), collapsible. |
+| Display | A collapsible tree; strings, numbers, booleans and null each in their own color. Files are checked every 500 ms (modified time and size) and re-parsed only when changed. Changed nodes light up for about 3 s and keep a dot for 30 s (green = added, red = removed, blue = modified), scalars show `← old value`; the row ends with the time of the last change and, when the session log shows it, who made it (`21:03:12 · shoot-design-grade`). A file caught mid-write keeps its last value and says so; missing files say "Missing"; files over 4 MB aren't parsed. |
+| Status-bar badge | Polling continues while the panel is closed (or tucked behind file preview); the number of files changed since you last looked shows on the `{ }` button. |
+| History | The last 20 versions of each file are kept in memory. Double-click a row for its history: pick a version on the timeline, Shift-click another to compare; "Diff" lists additions / removals / changes, "Value" shows that version in full; ←/→ step through versions while the pointer is over the panel. |
+| Adding | `＋` in the header. Three tabs: **By agent / skill** (scans `agents/` and `skills/` in the project and `~/.claude`, plus plugins inside the project — folders with `.claude-plugin/` — and lists the `.json` their Markdown mentions, marked write / read with how many files match now; when nothing is where the instructions say, files of that name are offered where they actually are; when the plugin ships a `*.d.ts` with `@writes` / `@reads` field notes, the right column lists the fields related to that agent); **Recent** (the .json the pane's Claude session and its subagents touched with Read / Write / Edit or named in a Bash command, with time and who); **Manual path** (with a live preview). Right-clicking a .json in file preview also offers "Add to JSON watch". |
+| Right-click | Copy value, copy JSON path, watch this on its own, open the file with its default app, copy file path, remove the watch. |
+| Storage | Watch lists are kept per project root in `~/.config/compassone/json-watch.json`; nothing is written into the project. |
+
+Source: `crates/vg-core/src/json_watch/`, `crates/vg-app/src/json_watch_panel.rs`, `crates/vg-app/src/json_watch_add.rs`
 
 ## 8. Status lights (busy / done / waiting) and the pane list
 
@@ -780,6 +799,8 @@ the terminal (Ctrl+T / W / D all mean something in a shell), so most shortcuts u
 | Copy selection / paste | <kbd>⌘C</kbd> / <kbd>⌘V</kbd> | <kbd>Ctrl+Shift+C</kbd> / <kbd>Ctrl+V</kbd> (a bare <kbd>Ctrl+C</kbd> is still interrupt) |
 | Open link under pointer | <kbd>⌘</kbd>+click | <kbd>Ctrl</kbd>+click |
 | Pane list sidebar | <kbd>⌘B</kbd> | <kbd>Ctrl+Shift+B</kbd> |
+| File preview | <kbd>⌘⇧F</kbd> | <kbd>Ctrl+Alt+F</kbd> |
+| JSON watch | <kbd>⌘⇧J</kbd> | <kbd>Ctrl+Alt+J</kbd> |
 | 🧩 Loader | <kbd>⌘L</kbd> | <kbd>Ctrl+Shift+L</kbd> |
 | Usage insights | <kbd>⌘I</kbd> | <kbd>Ctrl+Shift+I</kbd> |
 | Settings | <kbd>⌘,</kbd> | <kbd>Ctrl+Shift+,</kbd> |

@@ -199,7 +199,7 @@ fn fmt_time(t: SystemTime) -> String {
 }
 
 /// Opens with the system default app; when `reveal` is true, selects it in the file manager instead
-fn open_path(path: &Path, reveal: bool) {
+pub(super) fn open_path(path: &Path, reveal: bool) {
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
         if reveal {
@@ -389,9 +389,18 @@ impl FileBrowser {
 }
 
 /// File previews of all tabs, plus the view options and column widths they share
+/// The side panel a single-pane tab is showing. File preview and JSON watch share the slot: opening one tucks the other away
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Side {
+    Files,
+    Watch,
+}
+
 pub(crate) struct Files {
-    /// Keyed by pane: when a tab has only one pane, that pane stands for the tab
+    /// Keyed by pane: when a tab has only one pane, that pane stands for the tab. Kept while tucked away, so switching back restores it
     pub(crate) browsers: HashMap<PaneId, FileBrowser>,
+    /// Which side panel each single-pane tab shows (absent = none)
+    pub(crate) shown: HashMap<PaneId, Side>,
     pub(crate) view: ViewMode,
     pub(crate) sort: SortKey,
     pub(crate) ascending: bool,
@@ -416,6 +425,7 @@ impl Default for Files {
     fn default() -> Self {
         Files {
             browsers: HashMap::new(),
+            shown: HashMap::new(),
             view: ViewMode::List,
             sort: SortKey::Name,
             ascending: true,
@@ -593,6 +603,8 @@ enum FileAction {
     Reveal(PathBuf),
     InsertPath(PathBuf),
     Cd(PathBuf),
+    /// Add a .json file to the JSON watch
+    Watch(PathBuf),
     Close,
 }
 
@@ -609,25 +621,30 @@ pub(crate) fn column_widths(total: f32, tree_w: f32, list_w: f32) -> (f32, f32) 
 }
 
 impl CompassOneApp {
-    /// The current tab has a single pane (required to open the file preview)
+    /// The current tab has a single pane (required to open the file preview or JSON watch)
     pub(crate) fn files_allowed(&self) -> bool {
         self.ws.active_tab().is_some_and(|t| !t.is_split())
     }
 
-    /// When the current tab has the file preview open, returns its pane
-    pub(crate) fn files_pane(&self) -> Option<PaneId> {
+    /// When the current tab shows this side panel, returns its pane
+    pub(crate) fn side_pane(&self, side: Side) -> Option<PaneId> {
         let tab = self.ws.active_tab()?;
-        (!tab.is_split() && self.files.browsers.contains_key(&tab.active)).then_some(tab.active)
+        (!tab.is_split() && self.files.shown.get(&tab.active) == Some(&side)).then_some(tab.active)
     }
 
-    /// Whether tab number index has the file preview open
+    /// When the current tab has the file preview open, returns its pane
+    pub(crate) fn files_pane(&self) -> Option<PaneId> {
+        self.side_pane(Side::Files).filter(|id| self.files.browsers.contains_key(id))
+    }
+
+    /// Whether tab number index has a side panel (file preview or JSON watch) open
     pub(crate) fn tab_has_files(&self, index: usize) -> bool {
-        self.ws.tabs.get(index).is_some_and(|t| !t.is_split() && self.files.browsers.contains_key(&t.active))
+        self.ws.tabs.get(index).is_some_and(|t| !t.is_split() && self.files.shown.contains_key(&t.active))
     }
 
     pub(crate) fn toggle_files(&mut self) {
         if let Some(id) = self.files_pane() {
-            self.files.browsers.remove(&id);
+            self.files.shown.remove(&id);
             return;
         }
         if !self.files_allowed() {
@@ -635,6 +652,10 @@ impl CompassOneApp {
             return;
         }
         let Some(id) = self.ws.active_pane_id() else { return };
+        self.files.shown.insert(id, Side::Files);
+        if self.files.browsers.contains_key(&id) {
+            return;
+        }
         let dir = self
             .active_session()
             .and_then(|s| s.current_directory())
@@ -646,18 +667,20 @@ impl CompassOneApp {
 
     /// The pane was closed, or its tab no longer contains only it (it was moved to another tab): close the matching file preview
     pub(crate) fn prune_files(&mut self) {
-        if self.files.browsers.is_empty() {
+        if self.files.browsers.is_empty() && self.files.shown.is_empty() && self.jwatch.views.is_empty() {
             return;
         }
         let alone: HashSet<PaneId> = self.ws.tabs.iter().filter(|t| !t.is_split()).map(|t| t.active).collect();
         self.files.browsers.retain(|id, _| alone.contains(id));
+        self.files.shown.retain(|id, _| alone.contains(id));
+        self.jwatch.views.retain(|id, _| alone.contains(id));
     }
 
     /// Panes can't be added to this tab while the file preview is open; say so when blocking it
     pub(crate) fn block_if_files(&mut self, tab_index: usize) -> bool {
         if self.tab_has_files(tab_index) {
             self.set_status(
-                t("文件预览开着时不能再加窗格:先点状态栏的文件预览按钮把它关掉", "Can't add a pane while file preview is open. Close it with the file preview button in the status bar first"),
+                t("文件预览 / JSON 监视开着时不能再加窗格:先点状态栏的按钮把它关掉", "Can't add a pane while file preview or JSON watch is open. Close it with its button in the status bar first"),
                 true,
             );
             true
@@ -725,9 +748,10 @@ impl CompassOneApp {
                     }
                 }
                 FileAction::Close => {
-                    self.files.browsers.remove(&pane);
+                    self.files.shown.remove(&pane);
                     return area;
                 }
+                FileAction::Watch(path) => self.watch_file(pane, &path),
             }
         }
         term_rect
@@ -735,7 +759,7 @@ impl CompassOneApp {
 }
 
 /// A draggable vertical divider; returns the pointer's x while dragging
-fn divider(ui: &mut Ui, rect: Rect, salt: (&str, PaneId), p: &Palette) -> Option<f32> {
+pub(super) fn divider(ui: &mut Ui, rect: Rect, salt: (&str, PaneId), p: &Palette) -> Option<f32> {
     let hit = rect.expand2(vec2(DIVIDER_HIT, 0.0));
     let resp = ui.interact(hit, ui.id().with(salt), Sense::drag());
     if resp.hovered() || resp.dragged() {
@@ -982,6 +1006,10 @@ fn entry_interactions(resp: &egui::Response, e: &Entry, b_picked: &mut Option<Pa
         }
         if ui.button(t("拷贝路径", "Copy path")).clicked() {
             ui.ctx().copy_text(e.path.display().to_string());
+            ui.close();
+        }
+        if e.ext == "json" && ui.button(t("加入 JSON 监视", "Add to JSON watch")).clicked() {
+            actions.push(FileAction::Watch(e.path.clone()));
             ui.close();
         }
     });

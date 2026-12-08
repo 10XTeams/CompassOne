@@ -107,6 +107,7 @@ pub struct CompassOneApp {
     pub(crate) show_link: bool,
     /// File preview (directory tree + file list), one per tab
     pub(crate) files: files::Files,
+    pub(crate) jwatch: json_watch_panel::JsonWatch,
     /// Commands typed into the terminal one by one with a delay. If the second arrives while claude is running the first slash command, it sits in the input box unsubmitted, so they must be spaced out
     pending_commands: VecDeque<(Instant, String)>,
     /// Name clash notice after adding a folder in settings
@@ -188,6 +189,7 @@ impl CompassOneApp {
             link: crate::link::Link::new(cc.egui_ctx.clone()),
             show_link: false,
             files: files::Files::default(),
+            jwatch: json_watch_panel::JsonWatch::default(),
             font_size: config.font_size,
             monitor: Monitor::start(cc.egui_ctx.clone(), settings.done_sound, settings.notify_in_background),
             config,
@@ -455,6 +457,13 @@ impl CompassOneApp {
             if let Some(s) = self.active_session() {
                 s.clear_screen();
             }
+        }
+        // Before Find: egui ignores an extra Shift when matching, so ⌘F would also swallow ⇧⌘F
+        if ToggleFiles.consume(ctx) {
+            self.toggle_files();
+        }
+        if ToggleWatch.consume(ctx) {
+            self.toggle_watch();
         }
         if Find.consume(ctx) {
             self.search_open = true;
@@ -900,6 +909,10 @@ impl CompassOneApp {
         // File preview open: the two left columns belong to it, the terminal moves to the far right
         if let Some(pane) = self.files_pane() {
             area = self.files_layout(ui, area, pane);
+        } else if let Some(pane) = self.watch_pane() {
+            area = self.watch_layout(ui, area, pane);
+        } else {
+            self.jwatch.wants_keyboard = false;
         }
         let Some(tab) = self.ws.active_tab() else { return };
         let frames = tab.visible_frames(area, SPLIT_GAP);
@@ -909,7 +922,12 @@ impl CompassOneApp {
         let theme = self.config.theme();
         let p = style::palette(ui.ctx());
         // Keyboard focus goes to the terminal unless the search box, rename box or "New project" popup is in use
-        let terminal_owns_keyboard = !self.search_open && self.renaming.is_none() && self.new_project.is_none() && self.open_dir_confirm.is_none();
+        let terminal_owns_keyboard = !self.search_open
+            && self.renaming.is_none()
+            && self.new_project.is_none()
+            && self.open_dir_confirm.is_none()
+            && !self.jwatch.wants_keyboard
+            && self.jwatch.adding.is_none();
 
         let ptt_key = self.ptt_key();
         let mut clicked = None;
@@ -1040,6 +1058,7 @@ impl eframe::App for CompassOneApp {
         self.pump_remote();
         self.pump_link();
         self.prune_files();
+        self.watch_tick(&ctx);
         // Panes outside the current tab: not what you're looking at, so advance their status lights as usual
         let visible: Vec<_> = self.ws.active_tab().map(|t| t.panes()).unwrap_or_default();
         for (id, pane) in &self.ws.panes {
@@ -1088,6 +1107,9 @@ impl eframe::App for CompassOneApp {
         if self.show_agent_docs {
             self.agent_docs_window(&ctx);
         }
+        if self.jwatch.adding.is_some() {
+            self.watch_add_window(&ctx);
+        }
         if self.show_insights {
             self.insights_window(&ctx);
         }
@@ -1127,6 +1149,9 @@ mod link_ui;
 
 #[path = "files.rs"]
 mod files;
+
+#[path = "json_watch_panel.rs"]
+mod json_watch_panel;
 
 #[cfg(test)]
 #[path = "shots.rs"]

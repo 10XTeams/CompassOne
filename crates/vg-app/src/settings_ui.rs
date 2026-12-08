@@ -143,6 +143,14 @@ impl CompassOneApp {
                 }
             });
             kit::hairline(ui);
+            kit::setting_row(ui, t("JSON 监视位置", "JSON watch side"), Some(t("JSON 监视放在终端的哪一边;文件预览固定在左边", "Which side of the terminal JSON watch sits on; file preview is always on the left")), |ui| {
+                let right = self.settings.json_watch_side != "left";
+                if let Some(i) = kit::segmented(ui, &[t("左", "Left"), t("右", "Right")], right as usize) {
+                    self.settings.json_watch_side = if i == 0 { "left" } else { "right" }.into();
+                    changed = true;
+                }
+            });
+            kit::hairline(ui);
             kit::setting_row(ui, t("默认文件夹", "Default folder"), Some(t("新标签页和启动时从这里开始;分屏跟随原窗格", "New tabs and launch start here; splits follow the original pane")), |ui| {
                 let current = self.settings.default_dir.clone();
                 let shown = current.as_deref().map(vg_core::loader::tilde).unwrap_or_else(|| t("家目录", "Home folder").into());

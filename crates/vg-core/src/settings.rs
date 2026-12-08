@@ -17,6 +17,11 @@ pub fn disable_saving() {
     SAVING_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether `disable_saving` was called (other stores, like the JSON watch list, honor it too)
+pub fn saving_disabled() -> bool {
+    SAVING_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Terminal font size (same bounds as ⌘+ / ⌘-)
 pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=48.0;
 /// Session log flush interval (seconds)
@@ -73,6 +78,8 @@ pub struct Settings {
     pub show_sidebar: bool,
     /// List hidden files (starting with .) in the file preview
     pub files_show_hidden: bool,
+    /// Which side of the terminal the JSON watch panel sits on: "right" (default) or "left"
+    pub json_watch_side: String,
     /// Usage insights: scan Claude Code session logs in the background and maintain the ledger
     pub insights_enabled: bool,
     /// Usage insight rules dismissed with "Don't show again"
@@ -173,6 +180,7 @@ impl Default for Settings {
             projects_dir: None,
             show_sidebar: false,
             files_show_hidden: false,
+            json_watch_side: "right".into(),
             insights_enabled: true,
             insights_muted_rules: BTreeSet::new(),
             insights_scan_minutes: 60,
