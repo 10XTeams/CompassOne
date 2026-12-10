@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.5.1] — 2026-12-10
+
+### 修复
+- Windows 在浅色系统主题下,菜单、按钮的颜色不跟随应用主题(深色底上文字不是白色),和 macOS 不一致;现在界面颜色只跟应用主题走,不受系统深浅色影响。
+
 ## [3.5.0] — 2026-12-08
 
 ### 新增
@@ -263,7 +268,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.5.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.5.1...HEAD
+[3.5.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.1
 [3.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.0
 [3.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.1
 [3.4.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.0

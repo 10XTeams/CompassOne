@@ -197,8 +197,13 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
     // Checkbox and radio button outlines must be visible
     w.inactive.bg_stroke = Stroke::new(1.0, p.border);
 
-    ctx.set_visuals(visuals);
+    // egui keeps a dark and a light style and picks one by the OS theme by default; `set_visuals` only writes the one
+    // active right now. Before the first frame the OS theme is unknown (falls back to dark), so on a light-mode Windows
+    // egui later switched to the untouched light style: menus and buttons got egui's default colors instead of ours.
+    // Pin the theme to the palette and write the same visuals into both styles, so the OS theme can't change anything.
+    ctx.set_theme(if p.dark { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.all_styles_mut(|style| {
+        style.visuals = visuals.clone();
         style.text_styles = [
             (TextStyle::Heading, FontId::new(TITLE, FontFamily::Name(crate::fonts::SEMIBOLD.into()))),
             (TextStyle::Body, body()),
@@ -220,4 +225,25 @@ pub fn apply(ctx: &egui::Context, theme: &Theme) {
         s.tooltip_width = 360.0;
         style.interaction.tooltip_delay = 0.35;
     });
+}
+
+#[cfg(test)]
+mod theme_pin_tests {
+    use super::*;
+
+    /// A light-mode OS (e.g. Windows) must not swap our visuals for egui's default light style
+    #[test]
+    fn os_theme_does_not_change_visuals() {
+        let ctx = egui::Context::default();
+        apply(&ctx, &Theme::DARK);
+        let p = Palette::of(&Theme::DARK);
+        // Before the fix this flipped the active style to egui's default light one
+        ctx.options_mut(|o| o.fallback_theme = egui::Theme::Light);
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        for t in [egui::Theme::Dark, egui::Theme::Light] {
+            let s = ctx.style_of(t);
+            assert_eq!(s.visuals.window_fill, p.surface);
+            assert_eq!(s.visuals.widgets.inactive.fg_stroke.color, p.text);
+        }
+    }
 }
