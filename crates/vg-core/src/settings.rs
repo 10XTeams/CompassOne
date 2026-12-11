@@ -26,6 +26,8 @@ pub fn saving_disabled() -> bool {
 pub const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 8.0..=48.0;
 /// Session log flush interval (seconds)
 pub const HISTORY_SAVE_RANGE: std::ops::RangeInclusive<u32> = 1..=300;
+/// Most folders Projects can hold (the menu shows 10 per column, two columns)
+pub const MAX_PROJECTS: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
@@ -243,12 +245,22 @@ impl Settings {
     }
 
     /// Add (or update) a favorite project and the agent it starts; also remembered as the next default. Doesn't save
-    pub fn add_project(&mut self, dir: PathBuf, agent: ProjectAgent) {
+    /// Returns false (and changes nothing) when it's a new folder and Projects already holds MAX_PROJECTS
+    pub fn add_project(&mut self, dir: PathBuf, agent: ProjectAgent) -> bool {
         if !self.claude_dirs.contains(&dir) {
+            if self.projects_full() {
+                return false;
+            }
             self.claude_dirs.push(dir.clone());
         }
         self.project_agents.insert(dir, agent);
         self.last_project_agent = agent;
+        true
+    }
+
+    /// Projects holds MAX_PROJECTS folders; no new ones can be added
+    pub fn projects_full(&self) -> bool {
+        self.claude_dirs.len() >= MAX_PROJECTS
     }
 
     /// Drop a favorite project and its agent choice. Doesn't save
@@ -484,6 +496,13 @@ mod tests {
         assert_eq!(back.project_agent(Path::new("/a")), ProjectAgent::Copilot);
         s.remove_project(Path::new("/a"));
         assert!(s.claude_dirs.is_empty() && s.project_agents.is_empty());
+        for i in 0..MAX_PROJECTS {
+            assert!(s.add_project(format!("/p{i}").into(), ProjectAgent::Claude));
+        }
+        assert!(s.projects_full());
+        assert!(!s.add_project("/extra".into(), ProjectAgent::Claude));
+        assert!(s.add_project("/p0".into(), ProjectAgent::Codex), "existing folder can still change agent");
+        assert_eq!(s.claude_dirs.len(), MAX_PROJECTS);
         // Settings written before agents existed still load, every folder starting Claude
         let old: Settings = serde_json::from_str(r#"{"claude-dirs":["/x"]}"#).unwrap();
         assert_eq!(old.project_agent(Path::new("/x")), ProjectAgent::Claude);

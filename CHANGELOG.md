@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.6.0] — 2026-12-11
+
+### 变更
+- 常用项目菜单不再按窗口高度缩成只显示几行再滚动:一列最多显示 10 个目录,超过 10 个分成两列并排显示;常用项目最多 20 个,满了以后「添加目录…」「新建项目…」变灰并提示先移除一些。
+
 ## [3.5.1] — 2026-12-10
 
 ### 修复
@@ -268,7 +273,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.5.1...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.6.0...HEAD
+[3.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.0
 [3.5.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.1
 [3.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.0
 [3.4.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.4.1

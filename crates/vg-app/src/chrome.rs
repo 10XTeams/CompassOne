@@ -948,7 +948,13 @@ impl CompassOneApp {
                 "Projects\nPick a folder to cd into it and start its agent (Claude Code / Codex / Antigravity / Copilot), or create a new project here",
             ),
         );
-        egui::Popup::menu(&resp).width(260.0).gap(6.0).show(|ui| {
+        // 10 folders per column; more than 10 → a second column (Projects holds at most MAX_PROJECTS = 20)
+        const PER_COL: usize = 10;
+        const COL_W: f32 = 260.0;
+        let full = self.settings.projects_full();
+        let cols = self.settings.claude_dirs.len().div_ceil(PER_COL).max(1);
+        let menu_w = COL_W * cols as f32 + 8.0 * (cols - 1) as f32;
+        egui::Popup::menu(&resp).width(menu_w).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(t("常用项目", "Projects")).font(crate::fonts::semibold(11.5)).color(p.text3));
             ui.add_space(2.0);
@@ -957,45 +963,48 @@ impl CompassOneApp {
             if dirs.is_empty() {
                 ui.label(RichText::new(t("还没有保存的目录", "No saved folders yet")).font(style::small()).color(p.text3));
             }
-            // The folder list scrolls once it would push "Add folder…" / "New project…" off the bottom of the window:
-            // room below the button, minus the header, the two fixed rows under the list and the popup margins
-            let list_max = (ui.ctx().content_rect().bottom() - resp.rect.bottom() - 150.0).max(96.0);
-            egui::ScrollArea::vertical().max_height(list_max).auto_shrink([false, true]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for dir in dirs {
-                    let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-                    let hovered = resp.hovered();
-                    if hovered {
-                        ui.painter().rect_filled(row, 6.0, p.hover);
-                    }
-                    let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
-                    icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
-                    let agent = self.settings.project_agent(&dir);
-                    // Agent tag left of the trash can; click it to change which agent the folder starts
-                    let tag_galley = ui.painter().layout_no_wrap(agent.short().to_string(), crate::fonts::medium(10.5), p.text3);
-                    let tag = Rect::from_min_max(pos2(row.max.x - 32.0 - tag_galley.size().x - 12.0, row.center().y - 9.0), pos2(row.max.x - 32.0, row.center().y + 9.0));
-                    let tag_resp = ui.interact(tag, resp.id.with("agent"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    ui.painter().rect_filled(tag, 5.0, if tag_resp.hovered() { p.pressed } else { p.control });
-                    ui.painter().galley(tag.center() - tag_galley.size() / 2.0, tag_galley, p.text2);
-                    let name_clip = Rect::from_min_max(row.min, pos2(tag.min.x - 4.0, row.max.y));
-                    ui.painter().with_clip_rect(name_clip).text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
-                    let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
-                    let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
-                    if hovered || trash_resp.hovered() {
-                        if trash_resp.hovered() {
-                            ui.painter().rect_filled(trash, 5.0, p.pressed);
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for chunk in dirs.chunks(PER_COL) {
+                    ui.vertical(|ui| {
+                        ui.set_width(COL_W);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for dir in chunk {
+                            let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                            let hovered = resp.hovered();
+                            if hovered {
+                                ui.painter().rect_filled(row, 6.0, p.hover);
+                            }
+                            let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
+                            icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.text2);
+                            let agent = self.settings.project_agent(&dir);
+                            // Agent tag left of the trash can; click it to change which agent the folder starts
+                            let tag_galley = ui.painter().layout_no_wrap(agent.short().to_string(), crate::fonts::medium(10.5), p.text3);
+                            let tag = Rect::from_min_max(pos2(row.max.x - 32.0 - tag_galley.size().x - 12.0, row.center().y - 9.0), pos2(row.max.x - 32.0, row.center().y + 9.0));
+                            let tag_resp = ui.interact(tag, resp.id.with("agent"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            ui.painter().rect_filled(tag, 5.0, if tag_resp.hovered() { p.pressed } else { p.control });
+                            ui.painter().galley(tag.center() - tag_galley.size() / 2.0, tag_galley, p.text2);
+                            let name_clip = Rect::from_min_max(row.min, pos2(tag.min.x - 4.0, row.max.y));
+                            ui.painter().with_clip_rect(name_clip).text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, widgets::dir_name(&dir), style::body(), p.text);
+                            let trash = Rect::from_center_size(pos2(row.max.x - 14.0, row.center().y), vec2(22.0, 22.0));
+                            let trash_resp = ui.interact(trash, resp.id.with("trash"), Sense::click());
+                            if hovered || trash_resp.hovered() {
+                                if trash_resp.hovered() {
+                                    ui.painter().rect_filled(trash, 5.0, p.pressed);
+                                }
+                                icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if trash_resp.hovered() { p.error } else { p.text3 });
+                            }
+                            if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
+                                remove = Some(dir.clone());
+                            } else if tag_resp.on_hover_text(tr!("用 {} 启动,点击更改", "Starts {}; click to change", agent.label())).clicked() {
+                                retag = Some((dir.clone(), agent));
+                                ui.close();
+                            } else if resp.on_hover_text(format!("cd {} && {}", dir.display(), agent.command())).clicked() {
+                                launch = Some(dir.clone());
+                                ui.close();
+                            }
                         }
-                        icons::paint(ui.painter(), trash, 13.0, Icon::Trash, if trash_resp.hovered() { p.error } else { p.text3 });
-                    }
-                    if trash_resp.on_hover_text(t("移除", "Remove")).clicked() {
-                        remove = Some(dir.clone());
-                    } else if tag_resp.on_hover_text(tr!("用 {} 启动,点击更改", "Starts {}; click to change", agent.label())).clicked() {
-                        retag = Some((dir.clone(), agent));
-                        ui.close();
-                    } else if resp.on_hover_text(format!("cd {} && {}", dir.display(), agent.command())).clicked() {
-                        launch = Some(dir.clone());
-                        ui.close();
-                    }
+                    });
                 }
             });
             ui.add_space(2.0);
@@ -1006,9 +1015,12 @@ impl CompassOneApp {
                 ui.painter().rect_filled(row, 6.0, p.hover);
             }
             let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
-            icons::paint(ui.painter(), icon_rect, 13.0, Icon::Plus, p.accent);
-            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("添加目录…", "Add folder…"), style::body(), p.accent);
-            if resp.clicked() {
+            let add_color = if full { p.text3 } else { p.accent };
+            icons::paint(ui.painter(), icon_rect, 13.0, Icon::Plus, add_color);
+            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("添加目录…", "Add folder…"), style::body(), add_color);
+            let full_tip = tr!("常用项目最多 {} 个,先移除一些再添加", "Projects holds at most {} folders; remove some first", vg_core::settings::MAX_PROJECTS);
+            let resp = if full { resp.on_hover_text(full_tip.clone()) } else { resp };
+            if resp.clicked() && !full {
                 add = true;
                 ui.close();
             }
@@ -1017,10 +1029,12 @@ impl CompassOneApp {
                 ui.painter().rect_filled(row, 6.0, p.hover);
             }
             let icon_rect = Rect::from_center_size(pos2(row.min.x + 14.0, row.center().y), vec2(16.0, 16.0));
-            icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, p.accent);
-            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("新建项目…", "New project…"), style::body(), p.accent);
+            icons::paint(ui.painter(), icon_rect, 14.0, Icon::Folder, add_color);
+            ui.painter().text(pos2(row.min.x + 30.0, row.center().y), Align2::LEFT_CENTER, t("新建项目…", "New project…"), style::body(), add_color);
             let root = self.settings.projects_root();
-            if resp
+            if full {
+                resp.on_hover_text(full_tip);
+            } else if resp
                 .on_hover_text(tr!(
                     "在 {} 下新建文件夹(已存在就直接用),加入常用项目,在新标签页进入它并启动选定的 agent",
                     "Create a folder in {} (or reuse it if it exists), add it to Projects, and open it in a new tab running the agent you pick",
@@ -1109,7 +1123,10 @@ impl CompassOneApp {
             self.add_project = None;
         } else if confirm {
             self.add_project = None;
-            self.settings.add_project(dir.clone(), agent);
+            if !self.settings.add_project(dir.clone(), agent) {
+                self.set_status(tr!("常用项目最多 {} 个,先移除一些再添加", "Projects holds at most {} folders; remove some first", vg_core::settings::MAX_PROJECTS), true);
+                return;
+            }
             match self.settings.save() {
                 Ok(()) => self.set_status(tr!("{} 将用 {} 启动", "{} will start {}", vg_core::loader::tilde(&dir), agent.label()), false),
                 Err(e) => self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true),
@@ -1257,7 +1274,8 @@ impl CompassOneApp {
     fn create_project(&mut self, ctx: &egui::Context, root: &std::path::Path, name: &str, agent: vg_core::settings::ProjectAgent) {
         match vg_core::settings::create_project_dir(root, name) {
             Ok((dir, created)) => {
-                self.settings.add_project(dir.clone(), agent);
+                // The menu blocks New project when Projects is full, so this only fails in a race; the tab still opens
+                let _ = self.settings.add_project(dir.clone(), agent);
                 if let Err(e) = self.settings.save() {
                     self.set_status(tr!("设置保存失败:{e}", "Couldn't save settings: {e}"), true);
                 }
