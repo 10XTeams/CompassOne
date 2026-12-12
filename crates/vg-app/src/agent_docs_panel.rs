@@ -269,7 +269,7 @@ impl AgentDocsPanel {
         let resp = ui.add(egui::Button::new(RichText::new(t("模板 ▾", "Templates ▾")).font(style::small())).frame(false));
         let mut load = None;
         let mut delete = None;
-        egui::Popup::menu(&resp).width(240.0).gap(4.0).show(|ui| {
+        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM).width(240.0).gap(4.0).show(|ui| {
             if ui.button(t("把当前内容存为模板…", "Save current text as template…")).clicked() {
                 self.naming_template = true;
                 if self.template_name.is_empty() {

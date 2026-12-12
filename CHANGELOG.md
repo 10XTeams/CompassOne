@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [3.6.1] — 2026-12-11
+
+### 变更
+- 按钮弹出的菜单(常用项目、快捷按钮「⋯」、文件、JSON 监视、Agent 文档等)改为以按钮为中心向下展开,菜单中线对齐按钮,鼠标移过去的距离更短;靠近窗口边缘放不下时仍自动改到左/右对齐或向上展开。
+
 ## [3.6.0] — 2026-12-11
 
 ### 变更
@@ -273,7 +278,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.6.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v3.6.1...HEAD
+[3.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.1
 [3.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.0
 [3.5.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.1
 [3.5.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.5.0

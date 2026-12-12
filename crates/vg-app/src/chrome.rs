@@ -859,7 +859,7 @@ impl CompassOneApp {
         let resp = kit::icon_button(ui, Icon::More, false, t("快捷按钮(窗口窄,收起来了)", "Quick buttons (collapsed: window is narrow)"));
         let mut fire = None;
         let mut edit = false;
-        egui::Popup::menu(&resp).width(220.0).gap(6.0).show(|ui| {
+        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM).width(220.0).gap(6.0).show(|ui| {
             for (i, b) in self.settings.quick_buttons.iter().enumerate() {
                 if b.payload().is_none() {
                     continue;
@@ -954,7 +954,7 @@ impl CompassOneApp {
         let full = self.settings.projects_full();
         let cols = self.settings.claude_dirs.len().div_ceil(PER_COL).max(1);
         let menu_w = COL_W * cols as f32 + 8.0 * (cols - 1) as f32;
-        egui::Popup::menu(&resp).width(menu_w).gap(6.0).show(|ui| {
+        egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM).width(menu_w).gap(6.0).show(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(RichText::new(t("常用项目", "Projects")).font(crate::fonts::semibold(11.5)).color(p.text3));
             ui.add_space(2.0);

@@ -939,7 +939,7 @@ fn sort_chip(ui: &mut Ui, right: f32, cy: f32, sort: &mut (SortKey, bool), p: &P
     let arrow = Rect::from_center_size(pos2(rect.max.x - 10.0, cy), vec2(12.0, 12.0));
     icons::paint(ui.painter(), arrow, 10.0, if sort.1 { Icon::ChevronUp } else { Icon::ChevronDown }, p.text2);
     let resp = resp.on_hover_text(t("排序", "Sort"));
-    egui::Popup::menu(&resp).width(150.0).gap(4.0).show(|ui| {
+    egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM).width(150.0).gap(4.0).show(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         for key in SortKey::ALL {
             if menu_row(ui, key.label(), sort.0 == key, p).clicked() {

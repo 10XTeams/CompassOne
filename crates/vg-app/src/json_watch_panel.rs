@@ -296,7 +296,7 @@ impl CompassOneApp {
         let more_rect = btn(close_rect.min.x - 14.0);
         let more = ui.put(more_rect, |ui: &mut Ui| kit::icon_button_sized(ui, Icon::More, false, 24.0, 13.0)).on_hover_text(t("更多", "More"));
         let right = right_side(&self.settings);
-        egui::Popup::menu(&more).width(170.0).gap(4.0).show(|ui| {
+        egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM).width(170.0).gap(4.0).show(|ui| {
             let label = if right { t("移到左侧", "Move to the left") } else { t("移到右侧", "Move to the right") };
             if ui.button(label).clicked() {
                 out.move_to = Some(if right { "left" } else { "right" });
