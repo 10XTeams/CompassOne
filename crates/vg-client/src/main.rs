@@ -1,12 +1,13 @@
 //! CompassOne Client: the native Remote front end. Runs on a second computer (Mac / Windows): pair with CompassOne using
 //! its address and pairing code, pick a pane to mirror (both sides can type), browse / download / upload the files in
 //! that pane's working directory on the server, and run the agent commands of every pane that picked this computer as
-//! its executor device.
+//! its executor device. MCP servers set up here (`mcp.json`) offer their tools to those agents too.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod files;
 mod fonts;
+mod mcp_panel;
 mod mirror;
 
 use std::net::SocketAddr;
@@ -16,8 +17,9 @@ use std::sync::Arc;
 
 use egui::{vec2, Color32, RichText};
 use serde::{Deserialize, Serialize};
-use vg_link::client::{ActState, Activity, Conn, Event, Pairing, Session, Target};
+use vg_link::client::{ActState, Activity, Conn, Event, Pairing, Session, Target, Work};
 use vg_link::exec::{Executor, Shell};
+use vg_link::mcp_host::McpHost;
 use vg_link::proto::{PaneInfo, PaneStatus, Request};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -37,6 +39,8 @@ struct Config {
     ask: bool,
     /// None = follow the system
     english: Option<bool>,
+    /// MCP tools (`server/tool`) that run without asking even when asking is on
+    allowed_tools: Vec<String>,
 }
 
 fn config_path() -> PathBuf {
@@ -105,6 +109,9 @@ struct ClientApp {
     /// The Files view instead of the mirrored screen
     show_files: bool,
     files: files::FilesView,
+    /// This computer's MCP servers (runs whether or not connected)
+    host: Arc<McpHost>,
+    show_mcp: bool,
     ctx: egui::Context,
 }
 
@@ -115,6 +122,15 @@ impl ClientApp {
         EN.store(cfg.english.unwrap_or_else(system_is_english), Ordering::Relaxed);
         vg_link::client::set_english(EN.load(Ordering::Relaxed));
         let executor = Arc::new(Executor::new(Shell::detect(), vg_link::exec::home_dir()));
+        let host = Arc::new(McpHost::new(config_path().with_file_name(vg_link::mcp_host::CONFIG_FILE)));
+        {
+            let ctx = cc.egui_ctx.clone();
+            host.set_notify(move || ctx.request_repaint());
+        }
+        // Tests (screenshots) must not start the user's real servers
+        if !cfg!(test) {
+            host.reload();
+        }
         let mut app = ClientApp {
             addr: cfg.last_addr.clone(),
             code: String::new(),
@@ -126,6 +142,8 @@ impl ClientApp {
             expanded: None,
             show_files: false,
             files: files::FilesView::default(),
+            host,
+            show_mcp: false,
             ctx: cc.egui_ctx.clone(),
         };
         // Paired before: reconnect right away
@@ -137,7 +155,9 @@ impl ClientApp {
 
     fn start(&mut self, target: Target) {
         let ctx = self.ctx.clone();
-        self.session = Some(Session::start(target, self.executor.clone(), VERSION, self.cfg.ask, move || ctx.request_repaint()));
+        let session = Session::start_with_host(target, self.executor.clone(), Some(self.host.clone()), VERSION, self.cfg.ask, move || ctx.request_repaint());
+        session.set_allowed_tools(self.cfg.allowed_tools.clone());
+        self.session = Some(session);
     }
 
     fn connect(&mut self) {
@@ -289,6 +309,10 @@ impl ClientApp {
                         disconnect = true;
                     }
                     ui.toggle_value(&mut self.show_activity, t("活动记录", "Activity"));
+                    let running = self.host.catalog().len();
+                    let label = if running > 0 { format!("MCP ({running})") } else { "MCP".to_string() };
+                    ui.toggle_value(&mut self.show_mcp, label)
+                        .on_hover_text(t("这台电脑上给服务端 Agent 用的 MCP 服务器", "MCP servers on this computer that the server's agents can use"));
                     let mut ask = session.ask();
                     if ui
                         .checkbox(&mut ask, t("逐条确认", "Ask before running"))
@@ -351,6 +375,16 @@ impl ClientApp {
         if let Some(asking) = activity.iter().find(|a| a.state == ActState::Asking) {
             self.approval(ui.ctx(), asking);
         }
+        if self.show_mcp {
+            let allowed = self.session.as_ref().map(|s| s.allowed_tools()).unwrap_or_default();
+            if let Some(mcp_panel::Action::ClearAllowed) = mcp_panel::show(ui.ctx(), &mut self.show_mcp, &self.host, &allowed) {
+                if let Some(s) = &self.session {
+                    s.set_allowed_tools(Vec::new());
+                }
+                self.cfg.allowed_tools.clear();
+                self.cfg.save();
+            }
+        }
         if disconnect {
             self.session = None;
         }
@@ -366,20 +400,36 @@ impl ClientApp {
             .default_width(460.0)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| match &a.req {
-                    Request::Shell { command, .. } => {
+                    Work::Tool { server, tool, args, read_only } => {
+                        ui.label(format!("{} {server} {} {tool}", t("MCP 服务器", "MCP server"), t("的工具", "· tool")));
+                        if *read_only {
+                            ui.label(RichText::new(t("服务器标注为只读(仅供参考)", "The server marks it read-only (for information only)")).small().weak());
+                        }
+                        if let Some(desc) = self.host.tool(server, tool).map(|t| t.description).filter(|d| !d.is_empty()) {
+                            let short: String = desc.chars().take(300).collect();
+                            ui.label(RichText::new(short).small().weak());
+                        }
+                        let pretty = serde_json::to_string_pretty(args).unwrap_or_default();
+                        let mut shown: String = pretty.chars().take(3000).collect();
+                        if shown.len() < pretty.len() {
+                            shown.push('…');
+                        }
+                        ui.label(RichText::new(shown).monospace().small());
+                    }
+                    Work::Exec(Request::Shell { command, .. }) => {
                         ui.label(RichText::new(command).monospace());
                     }
-                    Request::WriteFile { path, content } => {
+                    Work::Exec(Request::WriteFile { path, content }) => {
                         ui.label(format!("{} {path}", t("写入文件", "Write file")));
                         let preview: String = content.lines().take(30).collect::<Vec<_>>().join("\n");
                         ui.label(RichText::new(preview).monospace().small());
                     }
-                    Request::EditFile { path, old_string, new_string, .. } => {
+                    Work::Exec(Request::EditFile { path, old_string, new_string, .. }) => {
                         ui.label(format!("{} {path}", t("修改文件", "Edit file")));
                         ui.label(RichText::new(format!("- {old_string}")).monospace().small().color(Color32::from_rgb(0xe0, 0x5a, 0x4f)));
                         ui.label(RichText::new(format!("+ {new_string}")).monospace().small().color(Color32::from_rgb(0x3f, 0xb9, 0x50)));
                     }
-                    other => {
+                    Work::Exec(other) => {
                         ui.label(RichText::new(other.summary()).monospace());
                     }
                 });
@@ -391,12 +441,20 @@ impl ClientApp {
                     if ui.button(t("拒绝", "Decline")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         answer = Some((false, false));
                     }
-                    if ui.button(t("允许,以后不再询问", "Allow, and stop asking")).clicked() {
+                    // Commands: stop asking altogether (as before). MCP tools: only this tool of this server
+                    let always = if a.req.tool_key().is_some() { t("允许,这个工具以后不再询问", "Allow, and don't ask again for this tool") } else { t("允许,以后不再询问", "Allow, and stop asking") };
+                    if ui.button(always).clicked() {
                         answer = Some((true, true));
                     }
                 });
             });
         if let Some((yes, stop_asking)) = answer {
+            if let Some(key) = a.req.tool_key().filter(|_| stop_asking) {
+                session.allow_tool(&key);
+                self.cfg.allowed_tools = session.allowed_tools();
+                self.cfg.save();
+                return;
+            }
             session.approve(a.id, yes);
             if stop_asking {
                 session.set_ask(false);

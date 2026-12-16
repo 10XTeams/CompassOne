@@ -17,6 +17,8 @@ egui = { version = "0.36", default-features = false, optional = true }
 [features]
 # egui keys for the shared key table (the app's terminal and the client's mirror); the table itself needs no feature
 keys = ["dep:egui"]
+# The fake MCP server other crates' tests run as a child process (`mcp_host::fake`)
+test-support = []
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

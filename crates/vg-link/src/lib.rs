@@ -18,6 +18,7 @@
 //! - [`server`]: the hub in CompassOne: client handshakes, pane lists, executor devices, request forwarding, mirroring
 //! - [`client`]: the session in compassone-client: connect / resume, run requests, reconnect
 //! - [`ipc`] + [`mcp`]: the `compassone mcp` bridge that claude / codex start, talking to the hub over a local socket
+//! - [`mcp_host`]: MCP servers on the client computer whose tools the agent may call through the link (relayed tools)
 //! - [`exec`]: runs requests on the client (shell commands, file reads/writes/edits, directory listings)
 //! - [`files`]: the server computer's files for both front ends (browse / download / upload within a pane's folder)
 //! - [`keys`]: one key -> terminal bytes table for the App, the client mirror and the web page
@@ -36,6 +37,7 @@ pub mod ipc;
 pub mod keys;
 #[cfg(unix)]
 pub mod mcp;
+pub mod mcp_host;
 pub mod pair;
 pub mod proto;
 pub mod server;

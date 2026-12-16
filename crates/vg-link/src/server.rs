@@ -6,6 +6,11 @@
 //! back with their token after a dropped link or an App restart. A client may be the executor for several panes; one
 //! connection per device (a newer one replaces the older). Requests made while the executor is briefly away wait for it;
 //! results finished during the outage are delivered after the reconnect.
+//!
+//! Each client also announces the tools of the MCP servers it runs itself (its *catalog*). The bridges of panes whose
+//! executor it is list them next to the built-in remote tools and call them through [`HubHandle::tool_call`]; a change of
+//! any catalog or executor bumps a generation the bridges wait on ([`HubHandle::wait_tools`]), so they can tell the agent.
+//! The hub never sends a client anything to start: it can only call the tools that client announced.
 
 use std::collections::HashMap;
 use std::io;
@@ -13,14 +18,17 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::devices::{Devices, Kind, PairError};
 use crate::files::{self, b64, Access, ErrorCode, FsError};
 use crate::pair::{self, Role};
-use crate::proto::{Auth, ClientInfo, FilesResult, Output, PaneInfo, Request, Screen, ToClient, ToServer, TRANSFER_WINDOW, VERSION};
+use crate::proto::{
+    Auth, ClientInfo, FilesResult, Output, PaneInfo, RelayServer, Request, Screen, ToClient, ToServer, MAX_TOOL_RESULT, TRANSFER_WINDOW, VERSION,
+};
+use serde_json::Value;
 use crate::wire::{Link, LinkSender};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -32,6 +40,15 @@ const RECENT_KEEP: usize = 20;
 const MAX_TRANSFERS: usize = 4;
 /// A download whose client stops acknowledging for this long is given up
 const STALL: Duration = Duration::from_secs(60);
+/// Longest wait for a relayed MCP tool call (renders, page loads…); the agent can cancel sooner
+const TOOL_WAIT: Duration = Duration::from_secs(30 * 60 + 30);
+/// A relayed tool call whose executor stays disconnected this long fails
+const TOOL_OFFLINE: Duration = Duration::from_secs(60);
+/// A disconnected client's tools stay listed this long (it may come right back), then disappear
+#[cfg(not(test))]
+const CATALOG_GRACE: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const CATALOG_GRACE: Duration = Duration::from_secs(1);
 
 /// What both Remote front ends (the hub here, the web page in `vg-remote`) need from the app. Called concurrently from
 /// connection threads, without waiting for the UI thread
@@ -64,7 +81,33 @@ struct Conn {
 struct Pending {
     device: String,
     pane: u64,
-    tx: Sender<Output>,
+    tx: Sender<Reply>,
+    /// Tool result JSON received so far
+    buf: String,
+}
+
+enum Reply {
+    Out(Output),
+    Tool(Value),
+}
+
+/// Tools a client announced
+struct Catalog {
+    servers: Vec<RelayServer>,
+    /// Since when its client is disconnected
+    offline_since: Option<Instant>,
+}
+
+/// The relayed tools a pane's agent may call: those of its executor device (what the bridge lists)
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneTools {
+    /// [`HubHandle::wait_tools`] generation this answer belongs to
+    pub gen: u64,
+    /// The executor device, when the pane has one
+    pub info: Option<ClientInfo>,
+    /// The executor is connected right now
+    pub online: bool,
+    pub servers: Vec<RelayServer>,
 }
 
 #[derive(Default)]
@@ -76,6 +119,8 @@ struct State {
     pending: HashMap<u64, Pending>,
     /// Pane → latest requests, newest last
     recent: HashMap<u64, Vec<String>>,
+    /// Device id → the tools it announced
+    catalogs: HashMap<String, Catalog>,
 }
 
 struct Inner {
@@ -87,6 +132,9 @@ struct Inner {
     next_id: AtomicU64,
     closed: AtomicBool,
     changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Generation of the relayed tools of all panes, and its waiters
+    tools_gen: Mutex<u64>,
+    tools_cv: Condvar,
 }
 
 impl Inner {
@@ -94,6 +142,12 @@ impl Inner {
         if let Some(f) = self.changed.lock().unwrap().clone() {
             f();
         }
+    }
+
+    /// Some catalog or executor changed: wake the bridges
+    fn tools_changed(&self) {
+        *self.tools_gen.lock().unwrap() += 1;
+        self.tools_cv.notify_all();
     }
 }
 
@@ -115,6 +169,25 @@ impl HubHandle {
     pub fn info(&self, pane: u64) -> Option<ClientInfo> {
         info(&self.0, pane)
     }
+
+    /// The relayed tools `pane`'s agent may call
+    pub fn relayed(&self, pane: u64) -> PaneTools {
+        relayed(&self.0, pane)
+    }
+
+    /// Block until the relayed-tools generation differs from `since` (or `timeout`, or the hub stops); returns it
+    pub fn wait_tools(&self, since: u64, timeout: Duration) -> u64 {
+        let inner = &self.0;
+        let gen = inner.tools_gen.lock().unwrap();
+        let (gen, _) = inner.tools_cv.wait_timeout_while(gen, timeout, |g| *g == since && !inner.closed.load(Ordering::SeqCst)).unwrap();
+        *gen
+    }
+
+    /// Call a relayed tool on `pane`'s executor device; the MCP `CallToolResult` as the client's server sent it, or an
+    /// error result saying why not
+    pub fn tool_call(&self, pane: u64, server: &str, tool: &str, args: Value, cancel: &AtomicBool) -> Value {
+        tool_call(&self.0, pane, server, tool, args, cancel)
+    }
 }
 
 pub struct Hub {
@@ -134,6 +207,8 @@ impl Hub {
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             changed: Mutex::new(None),
+            tools_gen: Mutex::new(1),
+            tools_cv: Condvar::new(),
         });
         let mirror = {
             let inner = inner.clone();
@@ -166,6 +241,7 @@ impl Hub {
                 true
             }
         };
+        self.inner.tools_changed();
         self.inner.changed();
         ok
     }
@@ -185,6 +261,18 @@ impl Hub {
         st.executors.remove(&pane);
         st.recent.remove(&pane);
         fail_pending(&mut st, |p| p.pane == pane, "the pane was closed");
+        drop(st);
+        self.inner.tools_changed();
+    }
+
+    /// The relayed tools of `pane`'s executor device (servers and tool counts for the UI)
+    pub fn relayed(&self, pane: u64) -> PaneTools {
+        relayed(&self.inner, pane)
+    }
+
+    /// Call a relayed tool (see [`HubHandle::tool_call`])
+    pub fn tool_call(&self, pane: u64, server: &str, tool: &str, args: Value, cancel: &AtomicBool) -> Value {
+        tool_call(&self.inner, pane, server, tool, args, cancel)
     }
 
     /// Where `device` is connected from, if it is connected right now
@@ -229,6 +317,8 @@ impl Drop for Hub {
             c.sender.close();
         }
         drop(st);
+        // Bridges waiting for tool changes return now
+        self.inner.tools_changed();
         if let Some(t) = self.mirror.take() {
             let _ = t.join();
         }
@@ -244,29 +334,34 @@ fn fail_pending(st: &mut State, which: impl Fn(&Pending) -> bool, reason: &str) 
     let ids: Vec<u64> = st.pending.iter().filter(|(_, p)| which(p)).map(|(id, _)| *id).collect();
     for id in ids {
         if let Some(p) = st.pending.remove(&id) {
-            let _ = p.tx.send(Output::err(reason));
+            let _ = p.tx.send(Reply::Out(Output::err(reason)));
         }
     }
 }
 
-fn call(inner: &Inner, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
+const NO_EXECUTOR: &str = "This CompassOne pane has no executor device any more. Ask the user to pick one (status bar → Remote → Executor).";
+const NOT_CONNECTED: &str = "The executor device is not connected. Ask the user to start CompassOne Client on that computer and connect it.";
+
+/// Send what `make(id)` builds to `pane`'s executor device (waiting for it to reconnect) and wait for the answer.
+/// `offline`: give up when the device stays disconnected this long while the request runs
+fn forward(inner: &Inner, pane: u64, summary: String, make: impl Fn(u64) -> ToClient, limit: Duration, offline: Option<Duration>, cancel: &AtomicBool) -> Result<Reply, String> {
     if inner.closed.load(Ordering::SeqCst) {
-        return Output::err("CompassOne stopped the remote link");
+        return Err("CompassOne stopped the remote link".into());
     }
     let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
-    let summary = req.summary();
     // Wait for the executor to be connected (it may be reconnecting)
     let started = Instant::now();
+    let msg = make(id);
     let device = loop {
         {
             let mut st = inner.state.lock().unwrap();
             let Some(device) = st.executors.get(&pane).cloned() else {
-                return Output::err("This CompassOne pane has no executor device any more. Ask the user to pick one (status bar → Remote → Executor).");
+                return Err(NO_EXECUTOR.into());
             };
             if let Some(c) = st.conns.get(&device).filter(|c| c.sender.is_alive()) {
-                if c.sender.send(&ToClient::Exec { id, req: req.clone() }) {
-                    st.pending.insert(id, Pending { device: device.clone(), pane, tx });
+                if c.sender.send(&msg) {
+                    st.pending.insert(id, Pending { device: device.clone(), pane, tx, buf: String::new() });
                     let recent = st.recent.entry(pane).or_default();
                     recent.push(summary);
                     if recent.len() > RECENT_KEEP {
@@ -277,37 +372,83 @@ fn call(inner: &Inner, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
             }
         }
         if started.elapsed() > RECONNECT_WAIT || cancel.load(Ordering::SeqCst) || inner.closed.load(Ordering::SeqCst) {
-            return Output::err("The executor device is not connected. Ask the user to start CompassOne Client on that computer and connect it.");
+            return Err(NOT_CONNECTED.into());
         }
         std::thread::sleep(Duration::from_millis(100));
     };
     inner.changed();
 
-    let deadline = Instant::now() + req.wait_limit();
+    let deadline = Instant::now() + limit;
+    let mut gone_since: Option<Instant> = None;
     let out = loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(out) => break Some(out),
-            Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+            Ok(out) => break Ok(out),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break Err(None),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         if cancel.load(Ordering::SeqCst) || Instant::now() > deadline {
-            break None;
+            break Err(None);
+        }
+        if let Some(offline) = offline {
+            let connected = inner.state.lock().unwrap().conns.get(&device).is_some_and(|c| c.sender.is_alive());
+            gone_since = if connected { None } else { Some(gone_since.unwrap_or_else(Instant::now)) };
+            if gone_since.is_some_and(|t| t.elapsed() > offline) {
+                break Err(Some(NOT_CONNECTED));
+            }
         }
     };
-    let out = out.unwrap_or_else(|| {
+    let out = out.map_err(|why| {
         let mut st = inner.state.lock().unwrap();
         st.pending.remove(&id);
         if let Some(c) = st.conns.get(&device) {
             c.sender.send(&ToClient::Cancel { id });
         }
         if cancel.load(Ordering::SeqCst) {
-            Output::err("cancelled")
+            "cancelled".to_string()
         } else {
-            Output::err("no result from the executor device in time (it may have disconnected); the request was cancelled")
+            why.unwrap_or("no result from the executor device in time (it may have disconnected); the request was cancelled").to_string()
         }
     });
     inner.changed();
     out
+}
+
+fn call(inner: &Inner, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
+    let limit = req.wait_limit();
+    match forward(inner, pane, req.summary(), |id| ToClient::Exec { id, req: req.clone() }, limit, None, cancel) {
+        Ok(Reply::Out(out)) => out,
+        Ok(Reply::Tool(_)) => Output::err("unexpected answer from the executor device"),
+        Err(e) => Output::err(e),
+    }
+}
+
+fn relayed(inner: &Inner, pane: u64) -> PaneTools {
+    let gen = *inner.tools_gen.lock().unwrap();
+    let st = inner.state.lock().unwrap();
+    let Some(device) = st.executors.get(&pane) else { return PaneTools { gen, ..PaneTools::default() } };
+    let online = st.conns.get(device).is_some_and(|c| c.sender.is_alive());
+    let servers = st.catalogs.get(device).map(|c| c.servers.clone()).unwrap_or_default();
+    let info = inner.devices.get(device).and_then(|d| d.info);
+    PaneTools { gen, info, online, servers }
+}
+
+fn tool_call(inner: &Inner, pane: u64, server: &str, tool: &str, args: Value, cancel: &AtomicBool) -> Value {
+    let err = |t: &str| crate::mcp_host::error_result(t);
+    {
+        let st = inner.state.lock().unwrap();
+        let Some(device) = st.executors.get(&pane) else { return err(NO_EXECUTOR) };
+        let known = st.catalogs.get(device).is_some_and(|c| c.servers.iter().any(|s| s.name == server && s.tools.iter().any(|t| t.name == tool)));
+        if !known {
+            return err(&format!("The remote computer doesn't offer the tool \"{tool}\" of an MCP server \"{server}\" (any more). List the tools again."));
+        }
+    }
+    let summary = format!("{server}/{tool}");
+    let make = |id| ToClient::ToolCall { id, server: server.to_string(), tool: tool.to_string(), args: args.clone() };
+    match forward(inner, pane, summary, make, TOOL_WAIT, Some(TOOL_OFFLINE), cancel) {
+        Ok(Reply::Tool(v)) => v,
+        Ok(Reply::Out(out)) => err(&out.text),
+        Err(e) => err(&e),
+    }
 }
 
 fn reject(link: &Link<ToClient, ToServer>, reason: &str, retry: bool) -> io::Result<()> {
@@ -391,8 +532,19 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
                 let mut st = inner.state.lock().unwrap();
                 if st.pending.get(&id).is_some_and(|p| p.device == me) {
                     if let Some(p) = st.pending.remove(&id) {
-                        let _ = p.tx.send(out);
+                        let _ = p.tx.send(Reply::Out(out));
                     }
+                }
+            }
+            Some(ToServer::ToolResult { id, offset, data, last }) => tool_result(inner, &me, &link, id, offset, &data, last),
+            Some(ToServer::Tools { servers }) => {
+                let mut st = inner.state.lock().unwrap();
+                let same = st.catalogs.get(&me).is_some_and(|c| c.servers == servers);
+                st.catalogs.insert(me.clone(), Catalog { servers, offline_since: None });
+                drop(st);
+                if !same {
+                    inner.tools_changed();
+                    inner.changed();
                 }
             }
             Some(ToServer::Input { pane, text, paste }) => {
@@ -503,11 +655,47 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
         let mut st = inner.state.lock().unwrap();
         if st.conns.get(&me).is_some_and(|c| c.id == conn_id) {
             st.conns.remove(&me);
+            if let Some(c) = st.catalogs.get_mut(&me) {
+                c.offline_since = Some(Instant::now());
+            }
         }
     }
+    inner.tools_changed();
     inner.devices.touch(&me);
     inner.changed();
     Ok(())
+}
+
+/// A piece of a tool result: append it (offset 0 starts over), acknowledge it, hand the whole result over when done
+fn tool_result(inner: &Inner, me: &str, link: &Link<ToClient, ToServer>, id: u64, offset: u64, data: &str, last: bool) {
+    let mut st = inner.state.lock().unwrap();
+    let Some(p) = st.pending.get_mut(&id).filter(|p| p.device == me) else { return };
+    if offset == 0 {
+        p.buf.clear();
+    }
+    if offset != p.buf.len() as u64 {
+        return;
+    }
+    if p.buf.len() + data.len() > MAX_TOOL_RESULT + 1024 {
+        if let Some(p) = st.pending.remove(&id) {
+            let _ = p.tx.send(Reply::Out(Output::err("the tool result is too large")));
+        }
+        link.send(&ToClient::Cancel { id });
+        return;
+    }
+    p.buf.push_str(data);
+    let upto = p.buf.len() as u64;
+    if last {
+        if let Some(p) = st.pending.remove(&id) {
+            let reply = match serde_json::from_str::<Value>(&p.buf) {
+                Ok(v) => Reply::Tool(v),
+                Err(e) => Reply::Out(Output::err(format!("the executor device sent a broken tool result: {e}"))),
+            };
+            let _ = p.tx.send(reply);
+        }
+    } else {
+        link.send(&ToClient::ToolResultAck { id, upto });
+    }
 }
 
 #[derive(Default)]
@@ -617,6 +805,12 @@ fn mirror_loop(inner: Arc<Inner>) {
             st.executors.retain(|_, d| known.contains(d));
             revoked |= before != st.executors.len();
             fail_pending(&mut st, |p| !known.contains(&p.device), "the executor device was revoked");
+            // Tools of revoked devices, or of clients gone for a while, disappear
+            let before = st.catalogs.len();
+            st.catalogs.retain(|d, c| known.contains(d) && c.offline_since.is_none_or(|t| t.elapsed() < CATALOG_GRACE));
+            if st.catalogs.len() != before {
+                inner.tools_changed();
+            }
 
             let executors = st.executors.clone();
             for (id, c) in st.conns.iter_mut().filter(|(_, c)| c.sender.is_alive()) {
@@ -972,5 +1166,147 @@ mod tests {
         assert!(matches!(finished(id).state, TransferState::Failed(_)));
         wait("partial removed", || parts_in(&here) == 0);
         assert!(!here.join("huge.bin").exists());
+    }
+
+    /// MCP servers on the client computer, through the whole path: the client's host runs the fake server, the session
+    /// announces its tools, the hub keeps them for the pane, the bridge lists them next to the built-ins and calls them
+    /// (text, a > 1 MB image intact, cancel, approval deny / allow-this-tool), tells the agent about changes
+    /// (list_changed: new tool, executor removed / back, client gone)
+    #[test]
+    fn relayed_mcp_tools_end_to_end() {
+        use crate::client::{ActState, Work};
+        use crate::mcp_host::{fake, McpHost, Status};
+        use serde_json::json;
+
+        let (tls, cert) = crate::wire::tests::test_server_config();
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), pair::fingerprint(&cert), Arc::new(FakePanes::default())).unwrap();
+        let addr = listen(&hub, tls);
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("mcp.json");
+        let exe = std::env::current_exe().unwrap();
+        std::fs::write(&cfg, json!({"mcpServers": {"fake": fake::spec(&exe, &[]), "web": {"url": "http://x"}}}).to_string()).unwrap();
+        let host = Arc::new(McpHost::new(cfg));
+        host.reload();
+        // The first start can be slow (cold re-exec of the test binary, the login shell asked for its PATH)
+        let until = Instant::now() + Duration::from_secs(60);
+        while !host.servers().iter().any(|s| s.name == "fake" && s.status == Status::Running) {
+            assert!(Instant::now() < until, "fake server didn't start: {:?}", host.servers());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/sh".into()), dir.path().to_path_buf()));
+        let s = Arc::new(Session::start_with_host(Target::Pair { addr, code: code(&devices) }, exec, Some(host.clone()), "t", false, || {}));
+        wait("connected", || matches!(s.conn(), Conn::Connected { .. }));
+        let device = devices.list()[0].id.clone();
+        // Not an executor of pane 7 yet: nothing relayed
+        assert!(hub.relayed(7).servers.is_empty());
+        assert!(hub.set_executor(7, Some(&device)));
+        wait("catalog at the hub", || hub.relayed(7).servers.first().is_some_and(|s| s.name == "fake" && s.tools.len() == 8));
+        assert!(hub.relayed(7).online);
+
+        let sock = dir.path().join("link.sock");
+        let _ipc = crate::ipc::IpcServer::start(&sock, hub.handle()).unwrap();
+        let (mut agent, bridge) = crate::mcp::testing::Agent::start(sock.clone(), 7);
+        let id = agent.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}));
+        let init = agent.reply(id, 10);
+        assert_eq!(init["result"]["capabilities"]["tools"]["listChanged"], true);
+        assert!(init["result"]["instructions"].as_str().unwrap().contains("MCP servers (fake)"), "{init}");
+        agent.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+
+        // Built-ins first, then the relayed tools with clean names and a description saying where they run
+        let id = agent.request("tools/list", json!({}));
+        let list = agent.reply(id, 10)["result"]["tools"].as_array().unwrap().clone();
+        let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names[0], "remote_shell");
+        assert!(names.contains(&"fake__echo") && names.contains(&"fake__image") && names.len() == 6 + 8, "{names:?}");
+        assert!(names.iter().all(|n| n.len() <= crate::mcp::MAX_TOOL_NAME), "{names:?}");
+        let echo = list.iter().find(|t| t["name"] == "fake__echo").unwrap();
+        assert!(echo["description"].as_str().unwrap().starts_with("[Runs on ") && echo["description"].as_str().unwrap().ends_with("Echo the text back"));
+        assert_eq!(echo["annotations"]["readOnlyHint"], true);
+
+        // Calls: text, an image over 1 MB intact (content passed through unchanged), an error result
+        let r = agent.call("fake__echo", json!({"text": "héllo 你好"}));
+        assert_eq!(r, json!({"content": [{"type": "text", "text": "héllo 你好"}]}));
+        let n = 1_500_000;
+        let r = agent.call("fake__image", json!({"bytes": n}));
+        assert_eq!(r["content"][1]["mimeType"], "image/png");
+        assert_eq!(crate::files::b64::decode(r["content"][1]["data"].as_str().unwrap()).unwrap(), fake::image_bytes(n));
+        assert_eq!(r["structuredContent"]["bytes"], n);
+        assert_eq!(agent.call("fake__fail", json!({}))["isError"], true);
+        let shown = s.activity().into_iter().find(|a| matches!(&a.req, Work::Tool { tool, .. } if tool == "image")).unwrap();
+        assert_eq!((shown.state, shown.output.as_deref()), (ActState::Done, Some("here\n[image image/png 1.5 MB]")));
+        assert_eq!(hub.recent(7).last().unwrap(), "fake/fail");
+        // Built-ins keep working next to them
+        assert_eq!(agent.call("remote_shell", json!({"command": "echo builtin"}))["content"][0]["text"], "builtin");
+
+        // Cancel from the agent: the slow call ends quickly, the client stops it
+        let id = agent.request("tools/call", json!({"name": "fake__slow", "arguments": {}}));
+        wait("slow running", || s.activity().iter().any(|a| a.state == ActState::Running && a.req.summary() == "fake/slow"));
+        let t0 = Instant::now();
+        agent.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId": id}}));
+        assert_eq!(agent.reply(id, 10)["result"]["isError"], true);
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        wait("stopped on the client", || s.activity().iter().any(|a| a.req.summary() == "fake/slow" && a.state == ActState::Failed));
+
+        // Ask mode: declined → error result; "allow this tool" → this and later calls of it run without asking
+        s.set_ask(true);
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || {
+            wait("ask", || s2.activity().iter().any(|a| a.state == ActState::Asking));
+            let a = s2.activity().into_iter().find(|a| a.state == ActState::Asking).unwrap();
+            assert!(matches!(&a.req, Work::Tool { read_only: true, .. }) && a.req.summary() == r#"fake/echo {"text":"x"}"#, "{:?}", a.req);
+            s2.approve(a.id, false);
+        });
+        let r = agent.call("fake__echo", json!({"text": "x"}));
+        t.join().unwrap();
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("declined"), "{r}");
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || {
+            wait("ask", || s2.activity().iter().any(|a| a.state == ActState::Asking));
+            s2.allow_tool("fake/echo");
+        });
+        assert_eq!(agent.call("fake__echo", json!({"text": "y"}))["content"][0]["text"], "y");
+        t.join().unwrap();
+        assert_eq!(agent.call("fake__echo", json!({"text": "z"}))["content"][0]["text"], "z");
+        assert_eq!(s.allowed_tools(), ["fake/echo"]);
+        s.set_ask(false);
+
+        // The server adds a tool: the agent is told, and the new tool is listed and callable
+        agent.call("fake__add_tool", json!({}));
+        agent.list_changed(15);
+        assert!(agent.tool_names().contains(&"fake__extra".to_string()));
+        // The fake server lists it but doesn't implement it: its own error comes back, so the call reached it
+        let r = agent.call("fake__extra", json!({}));
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("unknown tool extra"), "{r}");
+
+        // Executor removed: relayed tools disappear (told), calls fail clearly; picked again: back
+        hub.set_executor(7, None);
+        agent.list_changed(10);
+        assert_eq!(agent.tool_names().len(), 6);
+        let r = agent.call("fake__echo", json!({"text": "x"}));
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("unknown tool"), "{r}");
+        hub.set_executor(7, Some(&device));
+        agent.list_changed(10);
+        assert_eq!(agent.tool_names().len(), 6 + 9);
+
+        // The server is disabled on the client: its tools go away
+        host.set_enabled("fake", false).unwrap();
+        agent.list_changed(10);
+        assert_eq!(agent.tool_names().len(), 6);
+        host.set_enabled("fake", true).unwrap();
+        agent.list_changed(30);
+        assert_eq!(agent.tool_names().len(), 6 + 8);
+
+        // The client goes away: after a short grace its tools disappear and the agent is told
+        drop(s);
+        agent.list_changed(15);
+        assert_eq!(agent.tool_names().len(), 6);
+        let r = agent.call("fake__echo", json!({}));
+        assert_eq!(r["isError"], true);
+
+        drop(agent);
+        bridge.join().unwrap();
+        drop(host);
     }
 }

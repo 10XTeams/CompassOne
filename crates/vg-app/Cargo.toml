@@ -34,6 +34,8 @@ objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSMenu", "NSMen
 objc2-foundation = { version = "0.3", features = ["NSString", "NSGeometry"] }
 
 [dev-dependencies]
+# The fake MCP server and the agent side of the bridge for the relayed-tools test
+vg-link = { workspace = true, features = ["keys", "test-support"] }
 vg-remote = { workspace = true, features = ["test-client"] }
 tempfile = "3"
 egui_kittest = { version = "0.36", features = ["wgpu", "snapshot", "eframe"] }

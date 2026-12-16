@@ -145,11 +145,12 @@ pub fn claude_args(state_file: &Path, info: Option<&ClientInfo>) -> Vec<String> 
         mcp_config_path(state_file).to_string_lossy().into_owned(),
         "--disallowedTools".into(),
         CLAUDE_LOCAL_TOOLS.into(),
-        // Read-only remote tools don't need a permission prompt each time; commands and edits still ask
+        // Read-only remote tools don't need a permission prompt each time; commands and edits still ask. Tools relayed
+        // from the client's own MCP servers (`<server>__<tool>`) are never pre-allowed: Claude asks as usual
         "--allowedTools".into(),
         ["remote_read_file", "remote_list_dir", "remote_info"].map(|t| format!("{prefix}{t}")).join(","),
         "--append-system-prompt".into(),
-        vg_link::mcp::agent_prompt(info),
+        vg_link::mcp::agent_prompt(info, &[]),
     ]
 }
 
@@ -168,7 +169,7 @@ pub fn codex_args(pane: u64, sock: &Path, info: Option<&ClientInfo>) -> Vec<Stri
         "-c".into(),
         format!("mcp_servers.{name}.args={args_toml}"),
         "-c".into(),
-        format!("developer_instructions={}", toml_str(&vg_link::mcp::agent_prompt(info))),
+        format!("developer_instructions={}", toml_str(&vg_link::mcp::agent_prompt(info, &[]))),
         // Codex's own shell would run commands on this computer
         "--disable".into(),
         "shell_tool".into(),
@@ -367,6 +368,80 @@ mod tests {
         h.state().remote.devices.revoke_all();
         let gone = vg_remote::test_client::request(addr, &format!("GET /api/files?pane={pane} HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n")).unwrap();
         assert!(gone.starts_with("HTTP/1.1 403"), "{gone}");
+    }
+
+    /// The child-process side of the fake MCP server (see `vg_link::mcp_host::fake`); does nothing in a normal run
+    #[test]
+    fn fake_mcp_server_entry() {
+        if std::env::var_os(vg_link::mcp_host::fake::ENV).is_some() {
+            vg_link::mcp_host::fake::run();
+        }
+    }
+
+    /// A real pane whose executor device runs its own MCP server: the bridge on the App's socket lists the relayed tools
+    /// next to the built-ins and calls them (a big image comes back intact); the Remote popup's data shows the counts;
+    /// claude's arguments don't pre-allow them; when the pane drops the executor the agent is told and they disappear
+    #[test]
+    fn relayed_mcp_tools_in_a_real_pane() {
+        use serde_json::json;
+        use vg_link::mcp_host::{fake, McpHost, Status};
+        let mut h = Harness::builder().with_size(egui::vec2(900.0, 600.0)).build_eframe(|cc| {
+            let mut app = CompassOneApp::new(cc);
+            app.settings.save_history = false;
+            app
+        });
+        step_until(&mut h, "pane", |h| h.state().ws.active_pane_id().is_some());
+        let pane = h.state().ws.active_pane_id().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("mcp.json");
+        std::fs::write(&cfg, json!({"mcpServers": {"blender": fake::spec(&std::env::current_exe().unwrap(), &[])}}).to_string()).unwrap();
+        let host = Arc::new(McpHost::new(cfg));
+        host.reload();
+        // The first start can be slow: a cold re-exec of this big test binary, and the login shell asked for its PATH
+        let until = Instant::now() + Duration::from_secs(90);
+        while !host.servers().iter().any(|s| s.status == Status::Running) {
+            assert!(Instant::now() < until, "fake server didn't start: {:?}", host.servers());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        // Pair a client that offers the host's tools
+        let (plain, _, port) = paired_client(&mut h, dir.path());
+        drop(plain);
+        let vg_link::devices::Code::Active { code, .. } = h.state().remote.devices.code() else { panic!("locked") };
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().canonicalize().unwrap()));
+        let target = Target::Pair { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), code };
+        let client = Session::start_with_host(target, exec, Some(host.clone()), "test", false, || {});
+        step_until(&mut h, "client connected", |_| matches!(client.conn(), Conn::Connected { .. }));
+        let device = h.state().remote.devices.list().into_iter().find(|d| h.state().remote.hub.as_ref().unwrap().peer(&d.id).is_some()).unwrap().id;
+        assert!(h.state().remote.hub.as_ref().unwrap().set_executor(pane, Some(&device)));
+        step_until(&mut h, "relayed tools at the hub", |h| h.state().remote.hub.as_ref().unwrap().relayed(pane).servers.iter().map(|s| s.tools.len()).sum::<usize>() == 8);
+
+        // claude: built-in read-only tools pre-allowed, relayed ones not
+        let state_file = h.state().ws.panes[&pane].session.handle().state_file().to_path_buf();
+        let args_file = std::path::PathBuf::from(format!("{}.link-claude", state_file.display()));
+        step_until(&mut h, "claude args", |_| args_file.exists());
+        let args = std::fs::read_to_string(&args_file).unwrap();
+        assert!(args.contains("mcp__compassone__remote_read_file") && !args.contains("blender__"), "{args:?}");
+
+        let (mut agent, bridge) = vg_link::mcp::testing::Agent::start(h.state().remote.sock.clone(), pane);
+        let id = agent.request("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}));
+        assert!(agent.reply(id, 10)["result"]["instructions"].as_str().unwrap().contains("(blender)"));
+        let names = agent.tool_names();
+        assert!(names.contains(&"remote_shell".to_string()) && names.contains(&"blender__image".to_string()), "{names:?}");
+        let n = 1_200_000;
+        let r = agent.call("blender__image", json!({"bytes": n}));
+        assert_eq!(vg_link::files::b64::decode(r["content"][1]["data"].as_str().unwrap()).unwrap(), fake::image_bytes(n));
+        let out = agent.call("remote_shell", json!({"command": "pwd"}));
+        assert_eq!(out["content"][0]["text"], dir.path().canonicalize().unwrap().to_string_lossy().as_ref());
+
+        // Executor removed from the pane: the agent is told and the relayed tools are gone
+        assert!(h.state().remote.hub.as_ref().unwrap().set_executor(pane, None));
+        agent.list_changed(15);
+        assert!(!agent.tool_names().iter().any(|n| n.starts_with("blender__")));
+        drop(client);
+        drop(agent);
+        bridge.join().unwrap();
+        drop(host);
     }
 
     #[test]

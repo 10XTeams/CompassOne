@@ -65,7 +65,7 @@ impl Shell {
     }
 }
 
-fn on_path(program: &str) -> bool {
+pub(crate) fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|d| d.join(program).is_file()))
 }
 
@@ -427,7 +427,7 @@ fn base64(data: &[u8]) -> String {
     out
 }
 
-fn kill_tree(child: &mut Child) {
+pub(crate) fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
         // SAFETY: plain syscall; the child leads its own process group (process_group(0))

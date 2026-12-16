@@ -11,6 +11,10 @@
 //! Files of the server computer (a pane's working directory) are listed with [`ToServer::FilesList`] and move in base64
 //! chunks of [`crate::files::CHUNK`] bytes, at most [`TRANSFER_WINDOW`] bytes ahead of the receiver's acknowledgements,
 //! so a big file can't fill memory or hold up screen updates on the same link; either side can stop a transfer.
+//! The client announces the tools of the MCP servers it runs itself ([`ToServer::Tools`], again whenever they change);
+//! the server calls them for a pane's agent with [`ToClient::ToolCall`] (stopped with [`ToClient::Cancel`]) and gets the
+//! MCP result back unchanged, as JSON text in pieces of at most [`TOOL_RESULT_CHUNK`] bytes
+//! ([`ToServer::ToolResult`]), at most [`TRANSFER_WINDOW`] bytes ahead of [`ToClient::ToolResultAck`].
 //! The client proves knowledge of the code first, so a fake server learns nothing it can brute-force within the handshake;
 //! the server then proves it too, so a fake server can't get the client to run commands. Both proofs cover the certificate
 //! fingerprint the client actually saw, so a man in the middle with its own certificate fails both.
@@ -101,7 +105,48 @@ pub enum ToServer {
     UploadEnd { id: u64 },
     /// Stop a download or upload (an unfinished upload leaves nothing behind)
     TransferCancel { id: u64 },
+    /// The tools of the MCP servers running on this computer that the agent may call (all of them, replacing the last
+    /// announcement). Sent after connecting and whenever a server starts, stops or changes its tools
+    Tools { servers: Vec<RelayServer> },
+    /// A piece of the result of [`ToClient::ToolCall`] `id`: `data` is the JSON text of the MCP `CallToolResult` from
+    /// byte `offset` on; `last` ends it. Offset 0 starts over (resent after a reconnect)
+    ToolResult { id: u64, offset: u64, data: String, last: bool },
 }
+
+/// A tool of an MCP server on the client computer, as that server describes it (passed to the agent unchanged apart
+/// from the name and a prefix on the description)
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RelayTool {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    pub input_schema: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<serde_json::Value>,
+}
+
+impl RelayTool {
+    /// `annotations.readOnlyHint`: shown on the client only; it never skips an approval
+    pub fn read_only(&self) -> bool {
+        self.annotations.as_ref().and_then(|a| a.get("readOnlyHint")).and_then(serde_json::Value::as_bool).unwrap_or(false)
+    }
+}
+
+/// A running MCP server on the client computer and its tools
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RelayServer {
+    pub name: String,
+    pub tools: Vec<RelayTool>,
+}
+
+/// Bytes of tool-result JSON per [`ToServer::ToolResult`] frame
+pub const TOOL_RESULT_CHUNK: usize = 128 * 1024;
+/// Largest tool result (JSON text) that crosses the link; a bigger one is replaced by an error result saying so
+pub const MAX_TOOL_RESULT: usize = 32 * 1024 * 1024;
 
 /// Most bytes of one transfer in flight without an acknowledgement: bounds memory on both sides and how long screen
 /// updates on the same link can queue behind file data
@@ -143,6 +188,11 @@ pub enum ToClient {
     UploadDone { id: u64, name: String },
     /// A transfer failed or was stopped on the server (revoked, pane gone, disk error…)
     TransferError { id: u64, error: FsError },
+    /// Call `tool` of the MCP server `server` running on the client with `args` (the agent's `arguments`, unchanged).
+    /// Answered with [`ToServer::ToolResult`]; [`ToClient::Cancel`] stops it
+    ToolCall { id: u64, server: String, tool: String, args: serde_json::Value },
+    /// Bytes of tool result `id` received so far
+    ToolResultAck { id: u64, upto: u64 },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -359,6 +409,15 @@ mod tests {
             let json = serde_json::to_string(&m).unwrap();
             assert_eq!(serde_json::from_str::<ToClient>(&json).unwrap(), m);
         }
+        let call = ToClient::ToolCall { id: 9, server: "blender".into(), tool: "render".into(), args: serde_json::json!({"w": 640}) };
+        assert_eq!(serde_json::from_str::<ToClient>(&serde_json::to_string(&call).unwrap()).unwrap(), call);
+        let tools = ToServer::Tools {
+            servers: vec![RelayServer {
+                name: "blender".into(),
+                tools: vec![RelayTool { name: "render".into(), title: None, description: "d".into(), input_schema: serde_json::json!({"type":"object"}), output_schema: None, annotations: Some(serde_json::json!({"readOnlyHint": true})) }],
+            }],
+        };
+        assert_eq!(serde_json::from_str::<ToServer>(&serde_json::to_string(&tools).unwrap()).unwrap(), tools);
         let hello = ToServer::Hello { version: VERSION, auth: Auth::Pair { nonce: "n".into() }, info: ClientInfo::default() };
         let json = serde_json::to_string(&hello).unwrap();
         assert!(json.contains(r#""t":"hello""#) && json.contains(r#""kind":"pair""#));

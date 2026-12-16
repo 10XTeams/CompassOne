@@ -340,6 +340,27 @@ impl CompassOneApp {
             if !connected {
                 ui.label(RichText::new(t("执行设备没连上:请求会等它重连,等不到就失败", "The executor isn't connected: requests wait for it to reconnect, then fail")).font(style::small()).color(p.warn));
             }
+            // MCP servers running on the executor computer itself, whose tools the agent gets next to the remote tools
+            let relayed = hub.relayed(pane);
+            if !relayed.servers.is_empty() {
+                let tools: usize = relayed.servers.iter().map(|s| s.tools.len()).sum();
+                let names = relayed.servers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ");
+                ui.label(
+                    RichText::new(tr!(
+                        "那台电脑上的 MCP:{} 个服务器、{} 个工具({})",
+                        "MCP on that computer: {} servers, {} tools ({})",
+                        relayed.servers.len(),
+                        tools,
+                        names
+                    ))
+                    .font(style::small())
+                    .color(p.text2),
+                )
+                .on_hover_text(t(
+                    "这些 MCP 服务器在 Client 那台电脑上配置和运行,Agent 可以调用它们的工具(名字是「服务器__工具」),每次调用 Claude 都会照常询问。",
+                    "These MCP servers are set up and run on the Client's computer; the agent can call their tools (named server__tool), and Claude asks before each call as usual.",
+                ));
+            }
             let recent = hub.recent(pane);
             if !recent.is_empty() {
                 let busy = hub.busy(pane);

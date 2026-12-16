@@ -3,8 +3,12 @@
 //!
 //! Commands keep running while the link is down; their results are queued and sent after the reconnect, so the agent
 //! still gets them if it is waiting.
+//!
+//! With an [`McpHost`], the tools of this computer's own MCP servers are announced to the server (again whenever they
+//! change) and its tool calls run through the same approval as commands; results go back unchanged, in pieces, paced by
+//! the server's acknowledgements.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -16,8 +20,12 @@ use std::time::{Duration, Instant};
 
 use crate::exec::Executor;
 use crate::files::{self, b64, FsError, Partial};
+use crate::mcp_host::McpHost;
 use crate::pair::{self, Role};
-use crate::proto::{Auth, FilesResult, Output, PaneInfo, Request, Screen, ToClient, ToServer, TRANSFER_WINDOW, VERSION};
+use crate::proto::{
+    Auth, FilesResult, Output, PaneInfo, RelayServer, Request, Screen, ToClient, ToServer, MAX_TOOL_RESULT, TOOL_RESULT_CHUNK, TRANSFER_WINDOW, VERSION,
+};
+use serde_json::Value;
 use crate::tls::{client_config, Expect};
 use crate::wire::{Link, LinkSender};
 
@@ -75,10 +83,55 @@ pub enum ActState {
     Declined,
 }
 
+/// What the server asked for: a built-in request, or a tool of one of this computer's MCP servers
+#[derive(Debug, Clone, PartialEq)]
+pub enum Work {
+    Exec(Request),
+    Tool {
+        server: String,
+        tool: String,
+        args: Value,
+        /// The tool says it only reads (`readOnlyHint`): shown, never used to skip the approval
+        read_only: bool,
+    },
+}
+
+impl Work {
+    /// One line for the activity list: `$ ls`, `blender/get_scene_info {"limit":3}`
+    pub fn summary(&self) -> String {
+        match self {
+            Work::Exec(r) => r.summary(),
+            Work::Tool { server, tool, args, .. } => {
+                let args = match args {
+                    Value::Object(m) if m.is_empty() => String::new(),
+                    Value::Null => String::new(),
+                    other => {
+                        let s = other.to_string();
+                        let mut a: String = s.chars().take(120).collect();
+                        if a.len() < s.len() {
+                            a.push('…');
+                        }
+                        format!(" {a}")
+                    }
+                };
+                format!("{server}/{tool}{args}")
+            }
+        }
+    }
+
+    /// Key for "allow this tool from now on": `server/tool`
+    pub fn tool_key(&self) -> Option<String> {
+        match self {
+            Work::Tool { server, tool, .. } => Some(format!("{server}/{tool}")),
+            Work::Exec(_) => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Activity {
     pub id: u64,
-    pub req: Request,
+    pub req: Work,
     pub state: ActState,
     pub output: Option<String>,
     pub started: Instant,
@@ -152,6 +205,14 @@ struct Shared {
     transfers: Mutex<VecDeque<Transfer>>,
     downs: Mutex<HashMap<u64, Down>>,
     ups: Mutex<HashMap<u64, Arc<Up>>>,
+    /// This computer's MCP servers, whose tools the agent may call
+    host: Option<Arc<McpHost>>,
+    /// `server/tool` keys the user allowed without asking again
+    allowed_tools: Mutex<HashSet<String>>,
+    /// Tool results finished while the link was down (JSON text), sent after the reconnect
+    unsent_tools: Mutex<Vec<(u64, Arc<String>)>>,
+    /// Tool results being sent: bytes the server acknowledged
+    tool_acks: Mutex<HashMap<u64, Arc<AtomicU64>>>,
 }
 
 impl Shared {
@@ -202,6 +263,18 @@ pub struct Session {
 impl Session {
     /// `notify` is called from background threads whenever something visible changed (repaint)
     pub fn start(target: Target, executor: Arc<Executor>, version: &str, ask: bool, notify: impl Fn() + Send + Sync + 'static) -> Session {
+        Session::start_with_host(target, executor, None, version, ask, notify)
+    }
+
+    /// Like [`Session::start`], also offering the tools of `host`'s MCP servers to the server's agents
+    pub fn start_with_host(
+        target: Target,
+        executor: Arc<Executor>,
+        host: Option<Arc<McpHost>>,
+        version: &str,
+        ask: bool,
+        notify: impl Fn() + Send + Sync + 'static,
+    ) -> Session {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             ask: AtomicBool::new(ask),
@@ -223,6 +296,10 @@ impl Session {
             transfers: Mutex::new(VecDeque::new()),
             downs: Mutex::new(HashMap::new()),
             ups: Mutex::new(HashMap::new()),
+            host,
+            allowed_tools: Mutex::new(HashSet::new()),
+            unsent_tools: Mutex::new(Vec::new()),
+            tool_acks: Mutex::new(HashMap::new()),
         });
         let thread = {
             let shared = shared.clone();
@@ -278,6 +355,31 @@ impl Session {
 
     pub fn set_ask(&self, ask: bool) {
         self.shared.ask.store(ask, Ordering::SeqCst);
+    }
+
+    /// Tools (`server/tool`) that run without asking even in ask mode
+    pub fn allowed_tools(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.shared.allowed_tools.lock().unwrap().iter().cloned().collect();
+        v.sort();
+        v
+    }
+
+    pub fn set_allowed_tools(&self, keys: impl IntoIterator<Item = String>) {
+        *self.shared.allowed_tools.lock().unwrap() = keys.into_iter().collect();
+    }
+
+    /// "Allow this tool and stop asking": approves every waiting call of the same tool too
+    pub fn allow_tool(&self, key: &str) {
+        self.shared.allowed_tools.lock().unwrap().insert(key.to_string());
+        let waiting: Vec<u64> =
+            self.activity().iter().filter(|a| a.state == ActState::Asking && a.req.tool_key().as_deref() == Some(key)).map(|a| a.id).collect();
+        for id in waiting {
+            self.approve(id, true);
+        }
+    }
+
+    pub fn host(&self) -> Option<&Arc<McpHost>> {
+        self.shared.host.as_ref()
     }
 
     /// Answer a pending approval
@@ -644,12 +746,40 @@ fn connected(link: Link<ToServer, ToClient>, shared: &Arc<Shared>) -> Option<Str
             shared.unsent.lock().unwrap().push((id, out));
         }
     }
+    // The tool catalog: announced now (even empty) and again whenever it changes
+    let mut announced: Option<(u64, Vec<RelayServer>)> = None;
+    let mut announce = |link: &Link<ToServer, ToClient>| {
+        let gen = shared.host.as_ref().map(|h| h.generation()).unwrap_or(0);
+        if announced.as_ref().is_some_and(|(g, _)| *g == gen) {
+            return;
+        }
+        let servers = shared.host.as_ref().map(|h| h.catalog()).unwrap_or_default();
+        if announced.as_ref().is_none_or(|(_, s)| *s != servers) {
+            link.send(&ToServer::Tools { servers: servers.clone() });
+        }
+        announced = Some((gen, servers));
+    };
+    announce(&link);
+    for (id, text) in std::mem::take(&mut *shared.unsent_tools.lock().unwrap()) {
+        let shared = shared.clone();
+        std::thread::spawn(move || send_tool_result(&shared, id, text));
+    }
     let result = loop {
         if shared.stop.load(Ordering::SeqCst) {
             break None;
         }
+        announce(&link);
         match link.recv_timeout(Duration::from_millis(200)) {
-            Some(ToClient::Exec { id, req }) => start_request(id, req, shared),
+            Some(ToClient::Exec { id, req }) => start_request(id, Work::Exec(req), shared),
+            Some(ToClient::ToolCall { id, server, tool, args }) => {
+                let read_only = shared.host.as_ref().and_then(|h| h.tool(&server, &tool)).is_some_and(|t| t.read_only());
+                start_request(id, Work::Tool { server, tool, args, read_only }, shared);
+            }
+            Some(ToClient::ToolResultAck { id, upto }) => {
+                if let Some(a) = shared.tool_acks.lock().unwrap().get(&id) {
+                    a.fetch_max(upto, Ordering::SeqCst);
+                }
+            }
             Some(ToClient::Cancel { id }) => {
                 if let Some(tx) = shared.approvals.lock().unwrap().remove(&id) {
                     let _ = tx.send(false);
@@ -775,8 +905,75 @@ fn download_end(shared: &Shared, id: u64) {
     }
 }
 
-fn start_request(id: u64, req: Request, shared: &Arc<Shared>) {
-    let ask = shared.ask.load(Ordering::SeqCst);
+/// Send a tool result in pieces, at most [`TRANSFER_WINDOW`] bytes ahead of the server's acknowledgements, so other
+/// traffic keeps flowing; kept for after the reconnect when the link drops
+fn send_tool_result(shared: &Shared, id: u64, text: Arc<String>) {
+    let acked = Arc::new(AtomicU64::new(0));
+    shared.tool_acks.lock().unwrap().insert(id, acked.clone());
+    let keep = |shared: &Shared| {
+        shared.tool_acks.lock().unwrap().remove(&id);
+        if !shared.stop.load(Ordering::SeqCst) {
+            shared.unsent_tools.lock().unwrap().push((id, text.clone()));
+        }
+    };
+    let Some(link) = shared.link.lock().unwrap().clone() else { return keep(shared) };
+    let mut off = 0usize;
+    loop {
+        let since = Instant::now();
+        while (off as u64).saturating_sub(acked.load(Ordering::SeqCst)) >= TRANSFER_WINDOW {
+            if !link.is_alive() || shared.stop.load(Ordering::SeqCst) || since.elapsed() > STALL {
+                return keep(shared);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut end = (off + TOOL_RESULT_CHUNK).min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        let last = end == text.len();
+        if !link.send(&ToServer::ToolResult { id, offset: off as u64, data: text[off..end].to_string(), last }) {
+            return keep(shared);
+        }
+        off = end;
+        if last {
+            break;
+        }
+    }
+    shared.tool_acks.lock().unwrap().remove(&id);
+}
+
+/// Run a tool call on this computer's MCP host; the result JSON as the server will get it, and the activity line
+fn run_tool(shared: &Shared, server: &str, tool: &str, args: &Value, cancel: &AtomicBool) -> (String, Output) {
+    use crate::mcp_host::{error_result, result_summary};
+    let result = match shared.host.as_ref() {
+        None => Err("This CompassOne Client runs no MCP servers.".to_string()),
+        Some(h) => h.call(server, tool, args.clone(), cancel),
+    };
+    let (value, failed) = match result {
+        Ok(v) => {
+            let failed = v.get("isError").and_then(Value::as_bool).unwrap_or(false);
+            (v, failed)
+        }
+        Err(e) => (error_result(&e), true),
+    };
+    let mut json = serde_json::to_string(&value).unwrap_or_default();
+    if json.len() > MAX_TOOL_RESULT {
+        let mb = |n: usize| n as f64 / 1024.0 / 1024.0;
+        let msg = format!(
+            "The result of {server}/{tool} is too large to send ({:.1} MB; the limit is {:.0} MB). Ask for a smaller result (e.g. a smaller image or fewer items).",
+            mb(json.len()),
+            mb(MAX_TOOL_RESULT)
+        );
+        json = error_result(&msg).to_string();
+        return (json, Output::err(msg));
+    }
+    let summary = result_summary(&value, 4000);
+    (json, Output { text: summary, is_error: failed })
+}
+
+fn start_request(id: u64, req: Work, shared: &Arc<Shared>) {
+    let allowed = req.tool_key().is_some_and(|k| shared.allowed_tools.lock().unwrap().contains(&k));
+    let ask = shared.ask.load(Ordering::SeqCst) && !allowed;
     {
         let mut act = shared.activity.lock().unwrap();
         act.push_back(Activity {
@@ -809,12 +1006,20 @@ fn start_request(id: u64, req: Request, shared: &Arc<Shared>) {
             true
         };
         let before = shared.executor.cwd();
-        let (out, state) = if approved {
-            let out = shared.executor.run(&req, &cancel);
-            let state = if out.is_error { ActState::Failed } else { ActState::Done };
-            (out, state)
-        } else {
-            (Output::err("The user on the remote computer declined to run this request."), ActState::Declined)
+        let declined = Output::err("The user on the remote computer declined to run this request.");
+        let (out, tool_json) = match (&req, approved) {
+            (Work::Exec(r), true) => (shared.executor.run(r, &cancel), None),
+            (Work::Tool { server, tool, args, .. }, true) => {
+                let (json, out) = run_tool(&shared, server, tool, args, &cancel);
+                (out, Some(json))
+            }
+            (Work::Exec(_), false) => (declined, None),
+            (Work::Tool { .. }, false) => (declined.clone(), Some(crate::mcp_host::error_result(&declined.text).to_string())),
+        };
+        let state = match (approved, out.is_error) {
+            (false, _) => ActState::Declined,
+            (true, true) => ActState::Failed,
+            (true, false) => ActState::Done,
         };
         shared.running.lock().unwrap().remove(&id);
         let text = out.text.clone();
@@ -823,7 +1028,10 @@ fn start_request(id: u64, req: Request, shared: &Arc<Shared>) {
             a.output = Some(text);
             a.took = Some(a.started.elapsed());
         });
-        shared.deliver(id, out);
+        match tool_json {
+            Some(json) => send_tool_result(&shared, id, Arc::new(json)),
+            None => shared.deliver(id, out),
+        }
         let after = shared.executor.cwd();
         if after != before {
             if let Some(l) = shared.link.lock().unwrap().as_ref() {
