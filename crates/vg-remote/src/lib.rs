@@ -14,6 +14,11 @@
 //! Reading state and writing input both happen directly on the connection thread, without waiting for the App to
 //! repaint: works even when the Mac is locked or the window is minimized.
 //!
+//! Files: `/api/files` lists a folder of the selected pane's working directory, `/api/files/upload` streams a request
+//! body into it, and downloads stream from disk through `/api/files/download` (see [`vg_link::files`] for the path rules).
+//! A plain link can't carry the token header, so the page first asks `/api/files/ticket` (with the header) for a
+//! single-use ticket valid for [`TICKET_TTL`], and the browser downloads `/api/files/download?ticket=…` natively.
+//!
 //! Security constraints: every device pairs with the app-wide 8-character code (`vg_link::devices`) and gets its own
 //! token, revocable one by one; no third-party servers. Listens only on the address the caller picked, never on 0.0.0.0.
 //! TLS uses a self-signed certificate (see [`tls`]): stops passive sniffing, but on the web page not an active
@@ -34,6 +39,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use vg_core::i18n::t;
 use vg_link::devices::{Devices, Kind, PairError};
+use vg_link::files::{self, Access, ErrorCode, FsError};
 use vg_link::server::HubHandle;
 
 pub use net::lan_addresses;
@@ -180,7 +186,25 @@ struct Shared {
     hub: Option<HubHandle>,
     /// Web device id → (last request, from where)
     seen: Mutex<HashMap<String, (Instant, IpAddr)>>,
+    /// Download tickets → what they open
+    tickets: Mutex<HashMap<String, Ticket>>,
 }
+
+/// A single-use permission to download one file, so a plain link (which can't send the token header) can start a
+/// native browser download. The file is resolved again, under the device guard, when the ticket is used
+struct Ticket {
+    device: String,
+    pane: u64,
+    path: String,
+    until: Instant,
+}
+
+/// How long a download ticket can be used
+pub const TICKET_TTL: Duration = Duration::from_secs(60);
+/// Most tickets outstanding (old ones are dropped)
+const MAX_TICKETS: usize = 64;
+/// Read / write timeout while a file streams: a slow phone on Wi-Fi may stall a while, longer than between requests
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The running listener; on drop it stops listening and waits for in-flight commands to finish (all later requests are
 /// rejected). Client links already served keep running until the [`vg_link::server::Hub`] is dropped too
@@ -209,7 +233,14 @@ impl Server {
         let addr = listener.local_addr()?;
         // Polled accept: stopping never depends on a wake-up connection (the address may be gone after a network change)
         listener.set_nonblocking(true)?;
-        let shared = Arc::new(Shared { closed: AtomicBool::new(false), devices, panes, hub, seen: Mutex::new(HashMap::new()) });
+        let shared = Arc::new(Shared {
+            closed: AtomicBool::new(false),
+            devices,
+            panes,
+            hub,
+            seen: Mutex::new(HashMap::new()),
+            tickets: Mutex::new(HashMap::new()),
+        });
         let thread = {
             let shared = shared.clone();
             std::thread::Builder::new().name("vg-remote".into()).spawn(move || accept_loop(listener, shared, tls))?
@@ -343,7 +374,7 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     let mut buf = Vec::new();
     let mut first = true;
     loop {
-        let req = match http::read_request(&mut tls, &mut buf) {
+        let mut req = match http::read_head(&mut tls, &mut buf) {
             Ok(r) => r,
             // An idle kept-alive connection closing (or timing out) between requests is normal
             Err(e) if !first && buf.is_empty() && is_idle_end(&e) => break,
@@ -353,10 +384,28 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
             }
         };
         first = false;
-        let (status, kind, body) = route(&req, peer, shared);
-        // Errors (bad token, revoked, stopped) end the connection
-        let keep = req.keep_alive && status < 300 && !shared.closed.load(Ordering::SeqCst);
-        http::respond(&mut tls, status, kind, &body, keep)?;
+        let keep = match (req.method.as_str(), req.path.as_str()) {
+            // Streamed both ways: the file never sits in memory
+            ("GET", "/api/files/download") => download(&mut tls, &req, peer, shared)?,
+            ("POST", "/api/files/upload") => {
+                let ((status, kind, body), read_all) = upload(&mut tls, &mut buf, &req, peer, shared);
+                // A body not read to the end leaves the connection out of step: close it
+                let keep = read_all && req.keep_alive && status < 300 && !shared.closed.load(Ordering::SeqCst);
+                http::respond(&mut tls, status, kind, &body, keep)?;
+                keep
+            }
+            _ => {
+                if let Err(e) = http::read_body(&mut tls, &mut buf, &mut req) {
+                    let _ = http::respond(&mut tls, 400, "text/plain; charset=utf-8", b"bad request", false);
+                    return Err(e);
+                }
+                let (status, kind, body) = route(&req, peer, shared);
+                // Errors (bad token, revoked, stopped) end the connection
+                let keep = req.keep_alive && status < 300 && !shared.closed.load(Ordering::SeqCst);
+                http::respond(&mut tls, status, kind, &body, keep)?;
+                keep
+            }
+        };
         if !keep {
             break;
         }
@@ -401,6 +450,10 @@ fn route(req: &http::Request, peer: IpAddr, shared: &Shared) -> Reply {
     }
     if req.path == "/api/pair" && req.method == "POST" {
         return pair(req, shared);
+    }
+    // File operations check the device under the guard themselves, one step at a time
+    if req.path == "/api/files" || req.path == "/api/files/ticket" {
+        return files_route(req, peer, shared);
     }
     // Hold the guard until done reading/writing panes: revoking / stopping waits for this one, and everything after is refused.
     // The token is only accepted from request headers: one in the URL ends up in browser history, screenshots, and copied links
@@ -458,6 +511,186 @@ fn long_poll(shared: &Shared, device: &str, peer: IpAddr, pane: Option<u64>, sin
 fn forbidden() -> Reply {
     (403, JSON, br#"{"error":"forbidden"}"#.to_vec())
 }
+
+/// The web device sending this request (token header), recorded as seen. Not under the guard: what it does next checks
+/// the device again under the guard ([`Access::hold`])
+fn web_device(req: &http::Request, peer: IpAddr, shared: &Shared) -> Option<String> {
+    let device = req.header("x-vg-token").and_then(|t| shared.devices.authenticate(t, Kind::Web))?;
+    if shared.closed.load(Ordering::SeqCst) {
+        return None;
+    }
+    shared.seen.lock().unwrap().insert(device.id.clone(), (Instant::now(), peer));
+    Some(device.id)
+}
+
+fn access<'a>(shared: &'a Shared, device: &'a str) -> Access<'a> {
+    Access { devices: &shared.devices, device, closed: &shared.closed, cancel: None }
+}
+
+/// `{"error":"not_found","detail":"…"}`; a revoked device gets the usual 403 (the page asks for a new code)
+fn fs_error(e: FsError) -> Reply {
+    let status = match e.code {
+        ErrorCode::Revoked => return forbidden(),
+        ErrorCode::NotFound => 404,
+        ErrorCode::NoRoot => 409,
+        ErrorCode::Busy => 429,
+        ErrorCode::Io => 500,
+        _ => 400,
+    };
+    json(status, serde_json::json!({ "error": e.code, "detail": e.detail }))
+}
+
+fn pane_of(req: &http::Request) -> Option<u64> {
+    req.query("pane").and_then(|p| p.parse().ok())
+}
+
+/// Listing, and download tickets
+fn files_route(req: &http::Request, peer: IpAddr, shared: &Shared) -> Reply {
+    let Some(device) = web_device(req, peer, shared) else { return forbidden() };
+    let access = access(shared, &device);
+    match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/files") => {
+            let Some(pane) = pane_of(req) else { return json(400, serde_json::json!({ "error": "bad_path" })) };
+            let hidden = req.query("hidden") == Some("1");
+            match files::list(&access, || shared.panes.cwd(pane), req.query("path").unwrap_or(""), hidden) {
+                Ok(listing) => json(200, serde_json::to_value(listing).unwrap_or_default()),
+                Err(e) => fs_error(e),
+            }
+        }
+        ("POST", "/api/files/ticket") => {
+            #[derive(Deserialize)]
+            struct Body {
+                pane: u64,
+                path: String,
+            }
+            let Ok(body) = serde_json::from_slice::<Body>(&req.body) else { return json(400, serde_json::json!({ "error": "bad_path" })) };
+            // Opened (and closed) now so the page gets errors right away instead of a failed browser download
+            let dl = match files::open_download(&access, || shared.panes.cwd(body.pane), &body.path) {
+                Ok(dl) => dl,
+                Err(e) => return fs_error(e),
+            };
+            let ticket = format!("{}{}", vg_link::pair::new_nonce(), vg_link::pair::new_nonce());
+            let mut tickets = shared.tickets.lock().unwrap();
+            tickets.retain(|_, t| t.until > Instant::now());
+            if tickets.len() >= MAX_TICKETS {
+                return fs_error(FsError::new(ErrorCode::Busy, ""));
+            }
+            tickets.insert(ticket.clone(), Ticket { device, pane: body.pane, path: body.path, until: Instant::now() + TICKET_TTL });
+            json(200, serde_json::json!({ "ticket": ticket, "name": dl.name, "size": dl.size }))
+        }
+        _ => json(404, serde_json::json!({ "error": "not found" })),
+    }
+}
+
+/// Stream a file: by ticket (a plain browser download) or with the token header plus `pane` and `path`. Supports one
+/// `Range`, so an interrupted download can resume (with the header; a ticket works once). Every chunk is read under the
+/// device guard: after a revoke nothing more is read and the connection is cut. Returns whether to keep the connection
+fn download(tls: &mut TlsStream, req: &http::Request, peer: IpAddr, shared: &Shared) -> io::Result<bool> {
+    let fail = |tls: &mut TlsStream, (status, kind, body): Reply| http::respond(tls, status, kind, &body, false).map(|()| false);
+    let (device, pane, path) = match req.query("ticket") {
+        Some(ticket) => {
+            let found = shared.tickets.lock().unwrap().remove(ticket).filter(|t| t.until > Instant::now());
+            let Some(t) = found else {
+                return fail(tls, json(404, serde_json::json!({ "error": "expired" })));
+            };
+            shared.seen.lock().unwrap().insert(t.device.clone(), (Instant::now(), peer));
+            (t.device, t.pane, t.path)
+        }
+        None => {
+            let Some(device) = web_device(req, peer, shared) else { return fail(tls, forbidden()) };
+            let Some(pane) = pane_of(req) else { return fail(tls, json(400, serde_json::json!({ "error": "bad_path" }))) };
+            (device, pane, req.query("path").unwrap_or("").to_string())
+        }
+    };
+    let access = access(shared, &device);
+    let mut dl = match files::open_download(&access, || shared.panes.cwd(pane), &path) {
+        Ok(dl) => dl,
+        Err(e) => return fail(tls, fs_error(e)),
+    };
+    let size = dl.size;
+    let mut headers = vec![("Content-Disposition", http::content_disposition(&dl.name)), ("Accept-Ranges", "bytes".to_string())];
+    let (status, len) = match http::parse_range(req.header("range"), size) {
+        http::Range::Full => (200, size),
+        http::Range::Part(start, len) => {
+            if let Err(e) = dl.range(start, len) {
+                return fail(tls, fs_error(e));
+            }
+            headers.push(("Content-Range", format!("bytes {start}-{}/{size}", start + len - 1)));
+            (206, len)
+        }
+        http::Range::Unsatisfiable => {
+            let head = [("Content-Range", format!("bytes */{size}"))];
+            http::respond_head(tls, 416, JSON, 0, &head, false)?;
+            return Ok(false);
+        }
+    };
+    let keep = req.keep_alive && !shared.closed.load(Ordering::SeqCst);
+    http::respond_head(tls, status, files::content_type(&dl.name), len, &headers, keep)?;
+    tls.sock.set_write_timeout(Some(TRANSFER_TIMEOUT))?;
+    let mut buf = vec![0u8; files::CHUNK];
+    let mut seen_at = Instant::now();
+    loop {
+        match dl.read_chunk(&access, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => tls.write_all(&buf[..n])?,
+            // Revoked / stopped / file shrank: cut the connection, the browser sees an incomplete download
+            Err(e) => return Err(io::Error::other(e.to_string())),
+        }
+        if seen_at.elapsed() > Duration::from_secs(1) {
+            shared.seen.lock().unwrap().insert(device.clone(), (Instant::now(), peer));
+            seen_at = Instant::now();
+        }
+    }
+    tls.flush()?;
+    tls.sock.set_write_timeout(Some(IO_TIMEOUT))?;
+    Ok(keep)
+}
+
+/// Stream the request body into a new file: `?pane=&path=<folder>&name=<file name>`, Content-Length = file size.
+/// Never replaces a file (`name (1).ext`); a body that stops early, a revoke or Remote turning off leaves nothing behind.
+/// Returns the reply and whether the whole body was read (only then can the connection carry another request)
+fn upload(tls: &mut TlsStream, buf: &mut Vec<u8>, req: &http::Request, peer: IpAddr, shared: &Shared) -> (Reply, bool) {
+    let Some(device) = web_device(req, peer, shared) else { return (forbidden(), false) };
+    let Some(pane) = pane_of(req) else { return (json(400, serde_json::json!({ "error": "bad_path" })), false) };
+    let access = access(shared, &device);
+    let name = req.query("name").unwrap_or("");
+    let up = files::begin_upload(&access, || shared.panes.cwd(pane), req.query("path").unwrap_or(""), name, req.content_length);
+    let mut up = match up {
+        Ok(up) => up,
+        Err(e) => return (fs_error(e), false),
+    };
+    if req.header("expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) && tls.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err() {
+        return (fs_error(FsError::new(ErrorCode::Io, "connection lost")), false);
+    }
+    let _ = tls.sock.set_read_timeout(Some(TRANSFER_TIMEOUT));
+    let mut chunk = vec![0u8; files::CHUNK];
+    let mut body = http::Body::new(tls, buf, req.content_length);
+    let mut seen_at = Instant::now();
+    loop {
+        let n = match body.read_full(&mut chunk) {
+            Ok(n) => n,
+            // The page cancelled, or the link dropped: `up` is dropped with its partial file
+            Err(e) => return (fs_error(FsError::new(ErrorCode::Size, e.to_string())), false),
+        };
+        if n == 0 {
+            break;
+        }
+        if let Err(e) = up.write_chunk(&access, &chunk[..n]) {
+            return (fs_error(e), false);
+        }
+        if seen_at.elapsed() > Duration::from_secs(1) {
+            shared.seen.lock().unwrap().insert(device.clone(), (Instant::now(), peer));
+            seen_at = Instant::now();
+        }
+    }
+    let _ = tls.sock.set_read_timeout(Some(IO_TIMEOUT));
+    match up.finish(&access) {
+        Ok(name) => (json(200, serde_json::json!({ "name": name })), true),
+        Err(e) => (fs_error(e), true),
+    }
+}
+
+type TlsStream = rustls::StreamOwned<rustls::ServerConnection, TcpStream>;
 
 /// Exchange the pairing code for this browser's own token
 fn pair(req: &http::Request, shared: &Shared) -> Reply {
@@ -605,6 +838,8 @@ mod tests {
         focused: Mutex<Vec<u64>>,
         reads: AtomicUsize,
         app_cursor: AtomicBool,
+        /// Working directory of pane 7
+        cwd: Mutex<Option<std::path::PathBuf>>,
     }
 
     impl FakePanes {
@@ -636,6 +871,9 @@ mod tests {
         fn focus(&self, pane: u64) -> bool {
             self.focused.lock().unwrap().push(pane);
             pane == 7
+        }
+        fn cwd(&self, pane: u64) -> Option<std::path::PathBuf> {
+            (pane == 7).then(|| self.cwd.lock().unwrap().clone()).flatten()
         }
     }
 
@@ -959,8 +1197,212 @@ mod tests {
         assert_eq!(host.typed().len(), 2);
     }
 
+    /// Response head (as text) and its Content-Length
+    fn read_head(s: &mut test_client::Stream) -> (String, usize) {
+        let mut out = Vec::new();
+        let mut byte = [0u8; 1];
+        while !out.ends_with(b"\r\n\r\n") {
+            assert_eq!(s.read(&mut byte).unwrap(), 1, "connection closed in the head: {}", String::from_utf8_lossy(&out));
+            out.push(byte[0]);
+        }
+        let head = String::from_utf8(out).unwrap();
+        let len = head.to_ascii_lowercase().lines().find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap())).unwrap_or(0);
+        (head, len)
+    }
+
+    fn read_reply(s: &mut test_client::Stream) -> (String, Vec<u8>) {
+        let (head, len) = read_head(s);
+        let mut body = vec![0u8; len];
+        s.read_exact(&mut body).unwrap();
+        (head, body)
+    }
+
+    fn enc(s: &str) -> String {
+        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b == b'.' { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    }
+
+    struct FilesFixture {
+        _tmp: tempfile::TempDir,
+        root: std::path::PathBuf,
+        devices: Arc<Devices>,
+        server: Option<Server>,
+        token: String,
+        addr: SocketAddr,
+    }
+
+    fn files_fixture() -> FilesFixture {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("项目");
+        std::fs::create_dir_all(root.join("docs")).unwrap();
+        std::fs::write(root.join(".env"), "x").unwrap();
+        let devices = Arc::new(Devices::in_memory());
+        let host = Arc::new(FakePanes::default());
+        *host.cwd.lock().unwrap() = Some(root.clone());
+        let server = start(&devices, host);
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+        let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
+        FilesFixture { _tmp: tmp, root, devices, server: Some(server), token, addr }
+    }
+
+    fn parts_in(dir: &std::path::Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".part")).collect()
+    }
+
+    /// Upload a file far bigger than the in-memory body cap with a Chinese name, list, download it again (whole, by
+    /// range, by ticket), all on one kept-alive connection; names never clash; errors come back as JSON
+    #[test]
+    fn files_stream_both_ways_over_https() {
+        let f = files_fixture();
+        let tok = &f.token;
+        let data: Vec<u8> = (0..(5 * http::MAX_BODY as usize + 321)).map(|i| (i * 31 % 251) as u8).collect();
+        let mut c = test_client::connect(f.addr).unwrap();
+        let name = "报告 v1.bin";
+        for expect_name in ["报告 v1.bin", "报告 v1 (1).bin"] {
+            write!(c, "POST /api/files/upload?pane=7&path=docs&name={} HTTP/1.1\r\nX-VG-Token: {tok}\r\nContent-Length: {}\r\n\r\n", enc(name), data.len()).unwrap();
+            c.write_all(&data).unwrap();
+            let (head, body) = read_reply(&mut c);
+            assert!(head.starts_with("HTTP/1.1 200") && head.contains("keep-alive"), "{head}");
+            assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["name"], expect_name);
+        }
+        assert_eq!(std::fs::read(f.root.join("docs/报告 v1.bin")).unwrap(), data);
+
+        // Same connection: list
+        write!(c, "GET /api/files?pane=7&path=docs HTTP/1.1\r\nX-VG-Token: {tok}\r\n\r\n").unwrap();
+        let (head, body) = read_reply(&mut c);
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let l: files::Listing = serde_json::from_slice(&body).unwrap();
+        assert_eq!(l.entries.iter().map(|e| (e.name.as_str(), e.size)).collect::<Vec<_>>(), [("报告 v1 (1).bin", data.len() as u64), ("报告 v1.bin", data.len() as u64)]);
+        assert!(l.root.ends_with("项目"), "{}", l.root);
+        write!(c, "GET /api/files?pane=7 HTTP/1.1\r\nX-VG-Token: {tok}\r\n\r\n").unwrap();
+        assert!(!String::from_utf8_lossy(&read_reply(&mut c).1).contains(".env"));
+        write!(c, "GET /api/files?pane=7&hidden=1 HTTP/1.1\r\nX-VG-Token: {tok}\r\n\r\n").unwrap();
+        assert!(String::from_utf8_lossy(&read_reply(&mut c).1).contains(".env"));
+
+        // Same connection: download it whole, then the tail by range
+        let path = enc("docs/报告 v1.bin");
+        write!(c, "GET /api/files/download?pane=7&path={path} HTTP/1.1\r\nX-VG-Token: {tok}\r\n\r\n").unwrap();
+        let (head, body) = read_reply(&mut c);
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains("filename*=UTF-8''%E6%8A%A5%E5%91%8A%20v1.bin"), "{head}");
+        assert!(head.contains("Accept-Ranges: bytes") && head.contains("Connection: keep-alive"), "{head}");
+        assert!(body == data);
+        write!(c, "GET /api/files/download?pane=7&path={path} HTTP/1.1\r\nX-VG-Token: {tok}\r\nRange: bytes=1000-\r\n\r\n").unwrap();
+        let (head, body) = read_reply(&mut c);
+        assert!(head.starts_with("HTTP/1.1 206") && head.contains(&format!("Content-Range: bytes 1000-{}/{}", data.len() - 1, data.len())), "{head}");
+        assert!(body == data[1000..]);
+        write!(c, "GET /api/files/download?pane=7&path={path} HTTP/1.1\r\nX-VG-Token: {tok}\r\nRange: bytes={}-\r\n\r\n", data.len()).unwrap();
+        assert!(read_reply(&mut c).0.starts_with("HTTP/1.1 416"));
+
+        // Ticket: fetched with the header, then a plain GET without it, once
+        let mut c = test_client::connect(f.addr).unwrap();
+        let req = r#"{"pane":7,"path":"docs/报告 v1.bin"}"#;
+        write!(c, "POST /api/files/ticket HTTP/1.1\r\nX-VG-Token: {tok}\r\nContent-Length: {}\r\n\r\n{req}", req.len()).unwrap();
+        let (head, body) = read_reply(&mut c);
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        let ticket = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["ticket"].as_str().unwrap().to_string();
+        assert!(!ticket.contains(tok.as_str()) && ticket.len() == 64);
+        write!(c, "GET /api/files/download?ticket={ticket} HTTP/1.1\r\n\r\n").unwrap();
+        let (head, body) = read_reply(&mut c);
+        assert!(head.starts_with("HTTP/1.1 200") && head.contains("Content-Disposition: attachment") && body == data, "{head}");
+        let again = test_client::request(f.addr, &format!("GET /api/files/download?ticket={ticket} HTTP/1.1\r\n\r\n")).unwrap();
+        assert!(again.starts_with("HTTP/1.1 404"), "{again}");
+
+        // Errors: outside, missing, a folder, no token, the token in the URL, no working directory
+        let get = |q: &str, h: &str| test_client::request(f.addr, &format!("GET {q} HTTP/1.1\r\n{h}\r\n")).unwrap();
+        let auth = format!("X-VG-Token: {tok}\r\n");
+        assert!(get("/api/files?pane=7&path=..", &auth).starts_with("HTTP/1.1 400"));
+        assert!(get("/api/files?pane=7&path=%2Fetc", &auth).starts_with("HTTP/1.1 400"));
+        assert!(get("/api/files?pane=7&path=nope", &auth).contains(r#""error":"not_found""#));
+        assert!(get("/api/files/download?pane=7&path=docs", &auth).contains(r#""error":"not_file""#));
+        assert!(get("/api/files?pane=8", &auth).starts_with("HTTP/1.1 409"));
+        assert!(get(&format!("/api/files/download?pane=7&path={path}"), "").starts_with("HTTP/1.1 403"));
+        assert!(get(&format!("/api/files/download?pane=7&path={path}&t={tok}"), "").starts_with("HTTP/1.1 403"));
+        let r = test_client::request(f.addr, &format!("POST /api/files/upload?pane=7&name=..%2Fx HTTP/1.1\r\n{auth}Content-Length: 1\r\n\r\nx")).unwrap();
+        assert!(r.contains(r#""error":"bad_name""#), "{r}");
+        // Other endpoints keep the small body cap
+        let big = test_client::request(f.addr, &format!("POST /api/command HTTP/1.1\r\n{auth}Content-Length: {}\r\n\r\n", http::MAX_BODY + 1)).unwrap();
+        assert!(big.starts_with("HTTP/1.1 400"), "{big}");
+        assert!(parts_in(&f.root.join("docs")).is_empty());
+    }
+
+    /// An upload cut off halfway leaves no file and no temporary file
+    #[test]
+    fn aborted_upload_leaves_nothing() {
+        let f = files_fixture();
+        let mut c = test_client::connect(f.addr).unwrap();
+        write!(c, "POST /api/files/upload?pane=7&name=half.bin HTTP/1.1\r\nX-VG-Token: {}\r\nContent-Length: 4000000\r\n\r\n", f.token).unwrap();
+        c.write_all(&vec![1u8; 1_000_000]).unwrap();
+        c.flush().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while parts_in(&f.root).is_empty() {
+            assert!(Instant::now() < until, "upload never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(c);
+        let until = Instant::now() + Duration::from_secs(10);
+        while !parts_in(&f.root).is_empty() {
+            assert!(Instant::now() < until, "partial file left: {:?}", parts_in(&f.root));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!f.root.join("half.bin").exists());
+    }
+
+    /// Revoking (or turning Remote off) doesn't wait for a running download / upload, and stops it at the next chunk
+    #[test]
+    fn revoke_stops_transfers() {
+        for stop in [false, true] {
+            let mut f = files_fixture();
+            let size = 256 * 1024 * 1024u64;
+            std::fs::File::create(f.root.join("huge.bin")).unwrap().set_len(size).unwrap();
+            // Download, read slowly
+            let mut down = test_client::connect(f.addr).unwrap();
+            write!(down, "GET /api/files/download?pane=7&path=huge.bin HTTP/1.1\r\nX-VG-Token: {}\r\n\r\n", f.token).unwrap();
+            let (head, len) = read_head(&mut down);
+            assert!(head.starts_with("HTTP/1.1 200") && len as u64 == size, "{head}");
+            let mut buf = vec![0u8; 64 * 1024];
+            down.read_exact(&mut buf).unwrap();
+            // Upload, half sent
+            let mut up = test_client::connect(f.addr).unwrap();
+            write!(up, "POST /api/files/upload?pane=7&name=up.bin HTTP/1.1\r\nX-VG-Token: {}\r\nContent-Length: 2000000\r\n\r\n", f.token).unwrap();
+            up.write_all(&vec![2u8; 1_000_000]).unwrap();
+            up.flush().unwrap();
+            let until = Instant::now() + Duration::from_secs(5);
+            while parts_in(&f.root).is_empty() {
+                assert!(Instant::now() < until, "upload never started");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let t0 = Instant::now();
+            if stop {
+                f.server = None;
+            } else {
+                f.devices.revoke_all();
+            }
+            assert!(t0.elapsed() < Duration::from_millis(1500), "stopping waited for the transfers: {:?}", t0.elapsed());
+            // The download ends early
+            let mut got = 64 * 1024u64;
+            loop {
+                match down.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got += n as u64,
+                }
+            }
+            assert!(got < size / 2, "download kept going: {got}");
+            // The rest of the upload goes nowhere
+            let _ = up.write_all(&vec![2u8; 1_000_000]);
+            let _ = up.flush();
+            let reply = test_client::read_all(&mut up).unwrap_or_default();
+            assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
+            let until = Instant::now() + Duration::from_secs(10);
+            while !parts_in(&f.root).is_empty() {
+                assert!(Instant::now() < until, "partial file left");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!f.root.join("up.bin").exists());
+        }
+    }
+
     /// A server with two demo panes (colors, CJK, a cursor, a counter that ticks) for trying the page in a real browser.
     /// Skipped by default: VG_DEMO_SECS=300 cargo test -p vg-remote demo_server -- --ignored --nocapture
+    /// (`VG_DEMO_DIR=<folder>`: what the Files view shows; uploads land there)
     #[test]
     #[ignore]
     fn demo_server() {
@@ -1005,6 +1447,9 @@ mod tests {
             fn focus(&self, pane: u64) -> bool {
                 eprintln!("focus {pane}");
                 true
+            }
+            fn cwd(&self, _: u64) -> Option<std::path::PathBuf> {
+                std::env::var_os("VG_DEMO_DIR").map(Into::into)
             }
         }
         let Some(secs) = std::env::var("VG_DEMO_SECS").ok().and_then(|s| s.parse().ok()) else {

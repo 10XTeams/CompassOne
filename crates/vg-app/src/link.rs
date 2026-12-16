@@ -266,6 +266,109 @@ mod tests {
         assert!(h.state().remote.server.is_none() && h.state().remote.hub.is_none());
     }
 
+    /// Files of a real pane over both front ends: the root is the shell's working directory and follows `cd`; list,
+    /// download and upload through the client link and the web page; nothing outside the folder is reachable
+    #[test]
+    fn files_of_a_real_pane_end_to_end() {
+        use std::io::{Read, Write};
+        use vg_link::client::TransferState;
+        use vg_link::proto::FilesResult;
+        let mut h = Harness::builder().with_size(egui::vec2(900.0, 600.0)).build_eframe(|cc| {
+            let mut app = CompassOneApp::new(cc);
+            app.settings.save_history = false;
+            app
+        });
+        step_until(&mut h, "pane", |h| h.state().ws.active_pane_id().is_some());
+        let pane = h.state().ws.active_pane_id().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().canonicalize().unwrap();
+        let root = base.join("项目");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("README.md"), "hello").unwrap();
+        std::fs::write(base.join("outside.txt"), "secret").unwrap();
+        let here = base.join("client");
+        std::fs::create_dir_all(&here).unwrap();
+
+        // The shell cds into the project: that becomes the root
+        h.state().ws.panes[&pane].session.write(format!("cd '{}'\r", root.display()).into_bytes());
+        step_until(&mut h, "cwd", |h| h.state().ws.panes[&pane].session.shared.cwd().is_some_and(|d| d.canonicalize().ok() == Some(root.clone())));
+        let (client, device, port) = paired_client(&mut h, &here);
+
+        let list = |h: &mut Harness<'_, CompassOneApp>, path: &str| {
+            let id = client.list_files(pane, path, false).unwrap();
+            let mut got = None;
+            step_until(h, "listing", |_| {
+                got = client.files().filter(|(i, _)| *i == id).map(|(_, r)| r);
+                got.is_some()
+            });
+            got.unwrap()
+        };
+        match list(&mut h, "") {
+            FilesResult::Ok(l) => {
+                assert_eq!(l.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["src", "README.md"]);
+                assert!(l.root.ends_with("项目"), "{}", l.root);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(list(&mut h, ".."), FilesResult::Err(_)));
+        let finished = |h: &mut Harness<'_, CompassOneApp>, id: u64| {
+            let mut t = None;
+            step_until(h, "transfer", |_| {
+                t = client.transfers().into_iter().find(|t| t.id == id && !matches!(t.state, TransferState::Starting | TransferState::Running));
+                t.is_some()
+            });
+            t.unwrap()
+        };
+        // Client: download, then upload into src
+        let t = finished(&mut h, client.download(pane, "README.md", &here));
+        assert_eq!(t.state, TransferState::Done);
+        assert_eq!(std::fs::read_to_string(here.join("README.md")).unwrap(), "hello");
+        std::fs::write(here.join("notes.txt"), "from the client").unwrap();
+        let t = finished(&mut h, client.upload(pane, "src", &here.join("notes.txt")));
+        assert_eq!(t.state, TransferState::Done);
+        assert_eq!(std::fs::read_to_string(root.join("src/notes.txt")).unwrap(), "from the client");
+
+        // Web page: pair, list, upload (name clash), download by ticket
+        let vg_link::devices::Code::Active { code, .. } = h.state().remote.devices.code() else { panic!("locked") };
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+        let body = format!(r#"{{"code":"{code}","name":"web"}}"#);
+        let reply = vg_remote::test_client::request(addr, &format!("POST /api/pair HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len())).unwrap();
+        let token = serde_json::from_str::<serde_json::Value>(&reply[reply.find("\r\n\r\n").unwrap() + 4..]).unwrap()["token"].as_str().unwrap().to_string();
+        let ls = vg_remote::test_client::request(addr, &format!("GET /api/files?pane={pane}&path=src HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n")).unwrap();
+        assert!(ls.starts_with("HTTP/1.1 200") && ls.contains(r#""name":"notes.txt""#), "{ls}");
+        let up = vg_remote::test_client::request(addr, &format!("POST /api/files/upload?pane={pane}&path=src&name=notes.txt HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: 3\r\n\r\nweb")).unwrap();
+        assert!(up.contains(r#""name":"notes (1).txt""#), "{up}");
+        assert_eq!(std::fs::read_to_string(root.join("src/notes (1).txt")).unwrap(), "web");
+        let req = r#"{"pane":PANE,"path":"src/notes (1).txt"}"#.replace("PANE", &pane.to_string());
+        let ticket = vg_remote::test_client::request(addr, &format!("POST /api/files/ticket HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{req}", req.len())).unwrap();
+        let ticket = serde_json::from_str::<serde_json::Value>(&ticket[ticket.find("\r\n\r\n").unwrap() + 4..]).unwrap()["ticket"].as_str().unwrap().to_string();
+        let mut c = vg_remote::test_client::connect(addr).unwrap();
+        write!(c, "GET /api/files/download?ticket={ticket} HTTP/1.1\r\nConnection: close\r\n\r\n").unwrap();
+        let mut got = Vec::new();
+        let _ = c.read_to_end(&mut got);
+        let got = String::from_utf8_lossy(&got);
+        assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("\r\n\r\nweb"), "{got}");
+        let out = vg_remote::test_client::request(addr, &format!("GET /api/files?pane={pane}&path=.. HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n")).unwrap();
+        assert!(out.starts_with("HTTP/1.1 400"), "{out}");
+
+        // cd into src: the root follows, the old top level is out of reach
+        h.state().ws.panes[&pane].session.write(b"cd src\r".to_vec());
+        step_until(&mut h, "cwd follows", |h| h.state().ws.panes[&pane].session.shared.cwd().is_some_and(|d| d.ends_with("src")));
+        match list(&mut h, "") {
+            FilesResult::Ok(l) => assert_eq!(l.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["notes (1).txt", "notes.txt"]),
+            other => panic!("{other:?}"),
+        }
+        let t = finished(&mut h, client.download(pane, "../README.md", &here));
+        assert!(matches!(t.state, TransferState::Failed(_)), "{t:?}");
+
+        // Revoked: the client is cut off, the web token stops working for files
+        assert!(h.state().remote.devices.revoke(&device));
+        step_until(&mut h, "client stopped", |_| matches!(client.conn(), vg_link::client::Conn::Stopped { .. }));
+        h.state().remote.devices.revoke_all();
+        let gone = vg_remote::test_client::request(addr, &format!("GET /api/files?pane={pane} HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n")).unwrap();
+        assert!(gone.starts_with("HTTP/1.1 403"), "{gone}");
+    }
+
     #[test]
     fn claude_args_end_with_a_single_value_option() {
         let args = super::claude_args(std::path::Path::new("/x/1.state"), None);

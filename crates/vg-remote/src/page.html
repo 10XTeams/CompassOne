@@ -88,12 +88,55 @@ textarea#text:focus{border-color:var(--accent)}
 .pair .send{width:260px}
 .pair .msg{min-height:20px;color:#ffb4ae}
 body.pairing .pair{display:flex}
-body.pairing #panes,body.pairing #status,body.pairing #wrap,body.pairing #keys,body.pairing .opts,body.pairing #form{display:none}
+body.pairing #panes,body.pairing #status,body.pairing #wrap,body.pairing #keys,body.pairing .opts,body.pairing #form,body.pairing #views{display:none}
+/* Screen / Files switch */
+.views{display:flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
+.views button{border:0;background:none;color:var(--text2);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer}
+.views button.on{background:var(--control);color:var(--text)}
+#files{display:none;flex:1;min-height:0;flex-direction:column;margin:0 10px 10px;border:1px solid var(--border);border-radius:10px;
+  background:var(--term);position:relative;overflow:hidden}
+body.files #files{display:flex}
+body.files #status,body.files #wrap,body.files #keys,body.files .opts,body.files #form{display:none}
+body.pairing #files{display:none}
+.fbar{display:flex;align-items:center;gap:6px;padding:8px 10px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.crumbs{flex:1;min-width:0;display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;white-space:nowrap;font-size:13px}
+.crumbs::-webkit-scrollbar{display:none}
+.crumbs button{border:0;background:none;color:var(--accent);font:inherit;padding:6px 4px;cursor:pointer;flex:none;max-width:60vw;overflow:hidden;text-overflow:ellipsis}
+.crumbs button:last-child{color:var(--text);font-weight:600;cursor:default}
+.crumbs span{color:var(--text3);flex:none}
+.fbtn{flex:none;height:32px;min-width:32px;padding:0 10px;border-radius:8px;border:1px solid var(--border);background:var(--control);
+  color:var(--text);font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.fbtn.on{border-color:var(--accent);color:var(--accent)}
+.fbtn.primary{background:var(--accent);border-color:var(--accent);color:#06202e;font-weight:600}
+#flist{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.frow{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 12px;border:0;border-bottom:1px solid #26292f;
+  background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.frow:hover{background:#20232a}
+.frow:disabled{cursor:not-allowed;opacity:.5}
+.frow .ic{flex:none;width:22px;text-align:center;font-size:17px}
+.frow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+.frow .nm.dim{color:var(--text3)}
+.frow .mt{flex:none;text-align:right;color:var(--text3);font-size:12px;line-height:1.35}
+.fmsg{padding:24px 16px;text-align:center;color:var(--text3);font-size:13px}
+.fmsg.err{color:#ffb4ae}
+#xfers{flex:none;max-height:38%;overflow:auto;border-top:1px solid var(--border);background:var(--chrome)}
+#xfers:empty{display:none}
+.xf{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:12px;border-bottom:1px solid #2a2d34}
+.xf .xn{flex:1;min-width:0}
+.xf .xn b{display:block;font-weight:500;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.xf .xn small{color:var(--text3)}
+.xf .xn small.err{color:#ffb4ae}
+.xf progress{width:100%;height:5px;margin-top:3px;accent-color:var(--accent)}
+.xf button{flex:none;border:0;background:none;color:var(--text2);font:inherit;font-size:18px;width:32px;height:32px;cursor:pointer}
+#drop{display:none;position:absolute;inset:0;background:rgba(92,200,255,.12);border:2px dashed var(--accent);border-radius:10px;
+  place-items:center;color:var(--accent);font-weight:600;pointer-events:none}
+#files.dragging #drop{display:grid}
 </style>
 </head>
 <body>
 <header>
   <h1>CompassOne</h1>
+  <div class="views" id="views"><button type="button" data-view="screen"></button><button type="button" data-view="files"></button></div>
   <div class="conn" id="conn"><i></i><span></span></div>
 </header>
 <div class="banner" id="banner"></div>
@@ -110,6 +153,18 @@ body.pairing #panes,body.pairing #status,body.pairing #wrap,body.pairing #keys,b
   <div id="grid"><div id="rows"><div id="cursor"></div><textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1"></textarea></div></div>
   <div id="empty"></div>
 </div>
+<section id="files">
+  <div class="fbar">
+    <nav class="crumbs" id="crumbs"></nav>
+    <button type="button" class="fbtn" id="fhidden">.*</button>
+    <button type="button" class="fbtn" id="frefresh">⟳</button>
+    <button type="button" class="fbtn primary" id="fupload"></button>
+    <input type="file" id="fpick" multiple hidden>
+  </div>
+  <div id="flist"></div>
+  <div id="xfers"></div>
+  <div id="drop"></div>
+</section>
 <div class="keys" id="keys">
   <button type="button" data-key="Enter"></button>
   <button type="button" data-key="Escape">Esc</button>
@@ -402,6 +457,7 @@ var VG = (function () {
     rowKeys = [];
     renderPanes();
     restart();
+    if (view === "files") loadFiles("");
   }
 
   // ---- screen ----
@@ -521,6 +577,7 @@ var VG = (function () {
       panes = s.panes || [];
       if (!current()) selected = s.pane;
       renderPanes();
+      if (view === "files" && fpane !== selected && !fbusy) loadFiles("");
       if (s.pane === selected) renderScreen(s.screen);
       else version = ""; // answer for a pane we just left: ask again at once
     }).catch(function (e) {
@@ -641,6 +698,261 @@ var VG = (function () {
       $("form").requestSubmit();
     }
   });
+
+  // ---- files: the selected pane's working directory on the computer (and below); tap a folder to enter it, a file to
+  // download it; upload into the folder shown. Paths are relative to the pane's folder; the server refuses anything outside
+  var view = sessionStorage.getItem("vg-view") === "files" ? "files" : "screen";
+  var fpath = "", fhidden = localStorage.getItem("vg-hidden") === "1", listing = null, fseq = 0, fpane = null, fbusy = false;
+  var xfers = [], xseq = 0;
+  var FERR = {
+    no_root: t("这个窗格的工作目录未知", "This pane's working directory is unknown"),
+    bad_path: t("路径不合法", "Invalid path"), bad_name: t("文件名不合法", "Invalid file name"),
+    outside: t("超出了这个窗格的工作目录", "Outside this pane's working directory"),
+    not_found: t("找不到这个文件或文件夹", "File or folder not found"), not_dir: t("不是文件夹", "Not a folder"),
+    not_file: t("不是普通文件", "Not a regular file"), busy: t("同时传输的文件太多,请稍后再试", "Too many transfers at once; try again shortly"),
+    size: t("传输不完整", "Transfer incomplete"), io: t("读写失败", "Read / write failed"), expired: t("下载链接已过期,请重试", "The download link expired; try again")
+  };
+  function ferr(code) { return FERR[code] || t("出错了", "Something went wrong"); }
+  $("views").querySelector('[data-view="screen"]').textContent = t("屏幕", "Screen");
+  $("views").querySelector('[data-view="files"]').textContent = t("文件", "Files");
+  $("fhidden").title = t("显示隐藏文件", "Show hidden files");
+  $("frefresh").title = t("刷新", "Refresh");
+  $("fupload").textContent = t("上传", "Upload");
+  $("fupload").title = t("把这台设备上的文件上传到当前文件夹(同名不会覆盖)", "Upload files from this device into this folder (never replaces a file)");
+  $("drop").textContent = t("松开即上传到这个文件夹", "Drop to upload into this folder");
+
+  function setView(v) {
+    view = v;
+    sessionStorage.setItem("vg-view", v);
+    document.body.classList.toggle("files", v === "files");
+    Array.prototype.forEach.call($("views").children, function (b) { b.classList.toggle("on", b.dataset.view === v); });
+    if (v === "files") loadFiles(fpane === selected ? fpath : "");
+    else { layout(); follow(); }
+  }
+  $("views").addEventListener("click", function (ev) { var b = ev.target.closest("button"); if (b) setView(b.dataset.view); });
+  $("fhidden").classList.toggle("on", fhidden);
+  $("fhidden").onclick = function () { fhidden = !fhidden; localStorage.setItem("vg-hidden", fhidden ? "1" : "0"); $("fhidden").classList.toggle("on", fhidden); loadFiles(fpath); };
+  $("frefresh").onclick = function () { loadFiles(fpath); };
+  $("fupload").onclick = function () { $("fpick").click(); };
+  $("fpick").onchange = function () { enqueue($("fpick").files); $("fpick").value = ""; };
+
+  // Requests with the token header; errors come back as {code} (403 = revoked)
+  function fapi(method, path, body) {
+    return fetch(path, { method: method, headers: { "X-VG-Token": token, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined, cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 403) { revoked(); throw { code: "forbidden" }; }
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) throw { code: j.error || "io" };
+          return j;
+        });
+      }, function () { throw { code: "offline" }; });
+  }
+  function q(s) { return encodeURIComponent(s); }
+  function join(dir, name) { return dir ? dir + "/" + name : name; }
+
+  function loadFiles(path, quiet) {
+    if (!token || !selected) return;
+    var seq = ++fseq, pane = selected;
+    if (!quiet) { fbusy = true; if (fpane !== pane || fpath !== path) { listing = null; renderFiles(t("正在读取…", "Loading…")); } }
+    fapi("GET", "/api/files?pane=" + pane + "&path=" + q(path) + (fhidden ? "&hidden=1" : "")).then(function (l) {
+      if (seq !== fseq) return;
+      fbusy = false; fpane = pane; fpath = l.path; listing = l;
+      renderFiles();
+    }).catch(function (e) {
+      if (seq !== fseq || e.code === "forbidden") return;
+      fbusy = false;
+      // The folder went away (or the pane changed directory): back to the pane's folder
+      if (path && (e.code === "not_found" || e.code === "not_dir" || e.code === "outside")) { loadFiles(""); return; }
+      if (quiet && listing) return;
+      listing = null; fpane = pane; fpath = "";
+      renderFiles(e.code === "offline" ? t("连不上电脑", "Can't reach your computer") : ferr(e.code), true);
+    });
+  }
+
+  function fmtSize(n) {
+    if (n < 1000) return n + " B";
+    var u = ["KB", "MB", "GB", "TB"], v = n / 1000, i = 0;
+    while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+    return (v < 10 ? v.toFixed(1) : Math.round(v)) + " " + u[i];
+  }
+  function fmtTime(s) {
+    if (!s) return "";
+    var d = new Date(s * 1000), now = new Date(), p = function (x) { return (x < 10 ? "0" : "") + x; };
+    var hm = p(d.getHours()) + ":" + p(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return t("今天 ", "Today ") + hm;
+    return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
+  }
+
+  function renderFiles(msg, isErr) {
+    var crumbs = $("crumbs"), list = $("flist");
+    crumbs.textContent = "";
+    var parts = listing && listing.path ? listing.path.split("/") : [];
+    var root = document.createElement("button");
+    root.type = "button";
+    // The folder's own name (the whole path is in the tooltip): long paths don't fit a phone
+    root.textContent = listing ? (listing.root.split("/").filter(Boolean).pop() || listing.root) : t("工作目录", "Working directory");
+    root.title = (listing ? listing.root + "\n" : "") + t("这个窗格的工作目录:只能访问它和它下面的文件", "This pane's working directory: only it and what's below it are reachable");
+    root.onclick = function () { if (parts.length) loadFiles(""); };
+    crumbs.appendChild(root);
+    parts.forEach(function (part, i) {
+      var sep = document.createElement("span"); sep.textContent = "/"; crumbs.appendChild(sep);
+      var b = document.createElement("button"); b.type = "button"; b.textContent = part;
+      b.onclick = function () { if (i < parts.length - 1) loadFiles(parts.slice(0, i + 1).join("/")); };
+      crumbs.appendChild(b);
+    });
+    crumbs.scrollLeft = crumbs.scrollWidth;
+    list.textContent = "";
+    if (msg || !listing) {
+      var m = document.createElement("div"); m.className = "fmsg" + (isErr ? " err" : ""); m.textContent = msg || "";
+      list.appendChild(m);
+      return;
+    }
+    if (parts.length) {
+      var up = document.createElement("button"); up.type = "button"; up.className = "frow";
+      up.innerHTML = '<span class="ic">↩</span><span class="nm dim"></span>';
+      up.querySelector(".nm").textContent = t("上一级", "Up one level");
+      up.onclick = function () { loadFiles(parts.slice(0, -1).join("/")); };
+      list.appendChild(up);
+    }
+    if (!listing.entries.length) {
+      var e = document.createElement("div"); e.className = "fmsg"; e.textContent = t("这个文件夹是空的", "This folder is empty"); list.appendChild(e);
+    }
+    listing.entries.forEach(function (f) {
+      var b = document.createElement("button"); b.type = "button"; b.className = "frow";
+      var ic = document.createElement("span"); ic.className = "ic"; ic.textContent = f.blocked ? "⤳" : f.dir ? "📁" : "📄";
+      var nm = document.createElement("span"); nm.className = "nm" + (f.hidden || f.blocked ? " dim" : ""); nm.textContent = f.name + (f.link && !f.blocked ? " ↗" : "");
+      var mt = document.createElement("span"); mt.className = "mt";
+      mt.textContent = f.blocked ? t("指向工作目录之外", "Points outside") : (f.dir ? "" : fmtSize(f.size) + "\n") + fmtTime(f.modified);
+      mt.style.whiteSpace = "pre";
+      b.appendChild(ic); b.appendChild(nm); b.appendChild(mt);
+      if (f.blocked) { b.disabled = true; b.title = t("符号链接指向这个窗格工作目录之外,不能打开", "A link pointing outside this pane's working directory: can't be opened"); }
+      else if (f.dir) b.onclick = function () { loadFiles(join(listing.path, f.name)); };
+      else { b.title = t("下载到这台设备", "Download to this device"); b.onclick = function () { download(join(listing.path, f.name), f.name); }; }
+      list.appendChild(b);
+    });
+    if (listing.truncated) {
+      var tr = document.createElement("div"); tr.className = "fmsg"; tr.textContent = t("文件太多,只列出了前 " + listing.entries.length + " 个", "Too many files: showing the first " + listing.entries.length); list.appendChild(tr);
+    }
+  }
+
+  // Downloads: a single-use ticket (asked for with the token header) in a plain link, so the browser downloads natively
+  // with its own progress, and the token never goes into a URL
+  function download(path, name) {
+    fapi("POST", "/api/files/ticket", { pane: selected, path: path }).then(function (r) {
+      var a = document.createElement("a");
+      a.href = "/api/files/download?ticket=" + q(r.ticket);
+      a.download = name;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      note(t("开始下载 ", "Downloading ") + name);
+    }).catch(function (e) {
+      if (e.code !== "forbidden") note(name + ": " + (e.code === "offline" ? t("连不上电脑", "Can't reach your computer") : ferr(e.code)), true);
+    });
+  }
+  // A short line in the transfers area (downloads show their progress in the browser)
+  function note(text, isErr) {
+    var x = { id: ++xseq, name: text, state: isErr ? "error" : "note", note: true };
+    xfers.push(x);
+    renderXfers();
+    setTimeout(function () { xfers = xfers.filter(function (o) { return o !== x; }); renderXfers(); }, isErr ? 8000 : 4000);
+  }
+
+  // Uploads: one at a time, raw body (XHR for progress), name in the query; cancel aborts the request and the server
+  // throws the partial file away
+  function enqueue(list) {
+    if (!selected || !listing) return;
+    Array.prototype.forEach.call(list || [], function (file) {
+      xfers.push({ id: ++xseq, file: file, name: file.name, pane: selected, dir: listing.path, size: file.size, loaded: 0, state: "queued" });
+    });
+    renderXfers();
+    pump();
+  }
+  function pump() {
+    if (xfers.some(function (x) { return x.state === "sending"; })) return;
+    var x = xfers.filter(function (o) { return o.state === "queued"; })[0];
+    if (!x) return;
+    x.state = "sending";
+    var xhr = new XMLHttpRequest();
+    x.xhr = xhr;
+    xhr.open("POST", "/api/files/upload?pane=" + x.pane + "&path=" + q(x.dir) + "&name=" + q(x.name));
+    xhr.setRequestHeader("X-VG-Token", token);
+    xhr.upload.onprogress = function (ev) { x.loaded = ev.loaded; renderXfers(); };
+    xhr.onload = function () {
+      var j = {};
+      try { j = JSON.parse(xhr.responseText); } catch (e) {}
+      if (xhr.status === 200) {
+        x.state = "done"; x.loaded = x.size; x.saved = j.name;
+        if (view === "files" && fpane === x.pane && fpath === x.dir) loadFiles(fpath, true);
+      } else if (xhr.status === 403) { x.state = "error"; x.error = ferr(""); revoked(); }
+      else { x.state = "error"; x.error = ferr(j.error); }
+      done();
+    };
+    xhr.onerror = function () { x.state = "error"; x.error = t("连接断开", "Connection lost"); done(); };
+    xhr.onabort = function () { x.state = "cancelled"; done(); };
+    function done() { x.xhr = null; x.file = null; renderXfers(); pump(); }
+    xhr.send(x.file);
+    renderXfers();
+  }
+  function cancelXfer(x) {
+    if (x.xhr) x.xhr.abort();
+    else if (x.state === "queued") { x.state = "cancelled"; renderXfers(); }
+    else { xfers = xfers.filter(function (o) { return o !== x; }); renderXfers(); }
+  }
+  var xfersKey = "";
+  function renderXfers() {
+    // Finished ones stay a while, then go
+    var now = Date.now();
+    xfers = xfers.filter(function (x) { if (x.note || x.state === "queued" || x.state === "sending") return true; x.ended = x.ended || now; return now - x.ended < 15000; });
+    var box = $("xfers");
+    box.textContent = "";
+    xfers.forEach(function (x) {
+      var row = document.createElement("div"); row.className = "xf";
+      var n = document.createElement("div"); n.className = "xn";
+      var b = document.createElement("b"); b.textContent = x.note ? x.name : "↑ " + x.name; n.appendChild(b);
+      if (!x.note) {
+        var sm = document.createElement("small");
+        var pct = x.size ? Math.floor(x.loaded * 100 / x.size) : 100;
+        sm.textContent = x.state === "queued" ? t("等待上传", "Waiting") :
+          x.state === "sending" ? pct + "% · " + fmtSize(x.loaded) + " / " + fmtSize(x.size) :
+          x.state === "done" ? t("已上传", "Uploaded") + (x.saved && x.saved !== x.name ? t(",保存为 ", " as ") + x.saved : "") :
+          x.state === "cancelled" ? t("已取消", "Cancelled") : (x.error || t("失败", "Failed"));
+        if (x.state === "error") sm.className = "err";
+        n.appendChild(sm);
+        if (x.state === "sending") { var pr = document.createElement("progress"); pr.max = 100; pr.value = pct; n.appendChild(pr); }
+      } else if (x.state === "error") b.style.color = "#ffb4ae";
+      row.appendChild(n);
+      var c = document.createElement("button"); c.type = "button";
+      c.textContent = "×";
+      c.title = x.state === "sending" || x.state === "queued" ? t("取消", "Cancel") : t("移除", "Dismiss");
+      c.onclick = function () { cancelXfer(x); };
+      row.appendChild(c);
+      box.appendChild(row);
+    });
+    if (xfers.some(function (x) { return !x.note && x.state !== "queued" && x.state !== "sending"; })) { clearTimeout(xfersKey); xfersKey = setTimeout(renderXfers, 15500); }
+  }
+  // Leaving the page while uploading would abort them
+  window.addEventListener("beforeunload", function (ev) {
+    if (xfers.some(function (x) { return x.state === "sending" || x.state === "queued"; })) { ev.preventDefault(); ev.returnValue = ""; }
+  });
+
+  // Drag and drop (desktop): onto the file list uploads into the folder shown; dropping anywhere else does nothing
+  var fbox = $("files"), dragDepth = 0;
+  window.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+  window.addEventListener("drop", function (ev) { ev.preventDefault(); });
+  fbox.addEventListener("dragenter", function (ev) { if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types, "Files") >= 0) { dragDepth++; fbox.classList.add("dragging"); } });
+  fbox.addEventListener("dragleave", function () { if (--dragDepth <= 0) { dragDepth = 0; fbox.classList.remove("dragging"); } });
+  fbox.addEventListener("drop", function (ev) {
+    ev.preventDefault();
+    dragDepth = 0; fbox.classList.remove("dragging");
+    if (ev.dataTransfer && ev.dataTransfer.files.length) enqueue(ev.dataTransfer.files);
+  });
+
+  // While the files are shown, pick up changes made on the computer (new files, a cd in the pane)
+  setInterval(function () { if (view === "files" && token && !document.hidden && !fbusy) loadFiles(fpane === selected ? fpath : "", true); }, 5000);
+  setView(view);
 
   // Already paired: keep using the token (a scanned code is only used if the token turns out stale)
   if (token) poll();

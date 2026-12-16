@@ -5,22 +5,28 @@
 //! still gets them if it is waiting.
 
 use std::collections::{HashMap, VecDeque};
+use std::io::Read;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::exec::Executor;
+use crate::files::{self, b64, FsError, Partial};
 use crate::pair::{self, Role};
-use crate::proto::{Auth, Output, PaneInfo, Request, Screen, ToClient, ToServer, VERSION};
+use crate::proto::{Auth, FilesResult, Output, PaneInfo, Request, Screen, ToClient, ToServer, TRANSFER_WINDOW, VERSION};
 use crate::tls::{client_config, Expect};
 use crate::wire::{Link, LinkSender};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 const ACTIVITY_KEEP: usize = 200;
+const TRANSFERS_KEEP: usize = 50;
+/// The server stopped answering an upload for this long: give up
+const STALL: Duration = Duration::from_secs(60);
 
 /// What to connect with
 #[derive(Debug, Clone)]
@@ -79,6 +85,48 @@ pub struct Activity {
     pub took: Option<Duration>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferState {
+    /// Asked; waiting for the server
+    Starting,
+    Running,
+    Done,
+    Failed(String),
+    Cancelled,
+}
+
+/// A file going between the server computer and this one
+#[derive(Debug, Clone)]
+pub struct Transfer {
+    pub id: u64,
+    /// true: from this computer to the server
+    pub upload: bool,
+    pub name: String,
+    pub size: u64,
+    /// Bytes done (downloads: written here; uploads: written on the server)
+    pub done: u64,
+    pub state: TransferState,
+    /// Downloads: the folder, then the saved file once done; uploads: the local file
+    pub local: PathBuf,
+}
+
+/// A download being written here
+struct Down {
+    dir: PathBuf,
+    partial: Option<Partial>,
+    size: u64,
+}
+
+/// An upload being sent from its own thread
+#[derive(Default)]
+struct Up {
+    ready: AtomicBool,
+    acked: AtomicU64,
+    cancel: AtomicBool,
+    /// The server's final word: the name it got, or why not
+    result: Mutex<Option<Result<String, FsError>>>,
+}
+
 struct Shared {
     stop: AtomicBool,
     ask: AtomicBool,
@@ -97,6 +145,13 @@ struct Shared {
     unsent: Mutex<Vec<(u64, Output)>>,
     running: Mutex<HashMap<u64, Arc<AtomicBool>>>,
     approvals: Mutex<HashMap<u64, Sender<bool>>>,
+    /// Ids for file requests
+    next_id: AtomicU64,
+    /// Latest folder listing answer
+    files: Mutex<Option<(u64, FilesResult)>>,
+    transfers: Mutex<VecDeque<Transfer>>,
+    downs: Mutex<HashMap<u64, Down>>,
+    ups: Mutex<HashMap<u64, Arc<Up>>>,
 }
 
 impl Shared {
@@ -110,6 +165,25 @@ impl Shared {
             f(a);
         }
         (self.notify)();
+    }
+
+    fn transfer(&self, id: u64, f: impl FnOnce(&mut Transfer)) {
+        if let Some(t) = self.transfers.lock().unwrap().iter_mut().find(|t| t.id == id) {
+            f(t);
+        }
+        (self.notify)();
+    }
+
+    fn fail(&self, id: u64, why: String) {
+        self.transfer(id, |t| {
+            if matches!(t.state, TransferState::Starting | TransferState::Running) {
+                t.state = TransferState::Failed(why);
+            }
+        });
+    }
+
+    fn send(&self, msg: &ToServer) -> bool {
+        self.link.lock().unwrap().as_ref().is_some_and(|l| l.send(msg))
     }
 
     fn deliver(&self, id: u64, out: Output) {
@@ -144,6 +218,11 @@ impl Session {
             unsent: Mutex::new(Vec::new()),
             running: Mutex::new(HashMap::new()),
             approvals: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+            files: Mutex::new(None),
+            transfers: Mutex::new(VecDeque::new()),
+            downs: Mutex::new(HashMap::new()),
+            ups: Mutex::new(HashMap::new()),
         });
         let thread = {
             let shared = shared.clone();
@@ -233,6 +312,166 @@ impl Session {
 
     pub fn executor(&self) -> &Arc<Executor> {
         &self.shared.executor
+    }
+
+    /// Ask for a folder listing of the server computer (relative to `pane`'s working directory); the answer shows up in
+    /// [`Session::files`] under the returned id. None when not connected
+    pub fn list_files(&self, pane: u64, path: &str, hidden: bool) -> Option<u64> {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        self.shared.send(&ToServer::FilesList { id, pane, path: path.to_string(), hidden }).then_some(id)
+    }
+
+    /// The latest listing answer: (request id, result)
+    pub fn files(&self) -> Option<(u64, FilesResult)> {
+        self.shared.files.lock().unwrap().clone()
+    }
+
+    fn add_transfer(&self, t: Transfer) {
+        let mut list = self.shared.transfers.lock().unwrap();
+        list.push_back(t);
+        while list.len() > TRANSFERS_KEEP {
+            let Some(i) = list.iter().position(|t| !matches!(t.state, TransferState::Starting | TransferState::Running)) else { break };
+            list.remove(i);
+        }
+    }
+
+    /// Download `path` (relative to `pane`'s working directory) into `dir` on this computer; never replaces a file
+    /// there (`name (1).ext`). Progress in [`Session::transfers`]
+    pub fn download(&self, pane: u64, path: &str, dir: &Path) -> u64 {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let name = path.rsplit('/').next().unwrap_or(path).to_string();
+        self.add_transfer(Transfer { id, upload: false, name, size: 0, done: 0, state: TransferState::Starting, local: dir.to_path_buf() });
+        self.shared.downs.lock().unwrap().insert(id, Down { dir: dir.to_path_buf(), partial: None, size: 0 });
+        if !self.shared.send(&ToServer::Download { id, pane, path: path.to_string() }) {
+            self.shared.downs.lock().unwrap().remove(&id);
+            self.shared.fail(id, vg_t("没有连接", "Not connected"));
+        }
+        (self.shared.notify)();
+        id
+    }
+
+    /// Upload the local file `local` into the folder `dir` (relative to `pane`'s working directory) on the server
+    pub fn upload(&self, pane: u64, dir: &str, local: &Path) -> u64 {
+        let id = self.shared.next_id.fetch_add(1, Ordering::Relaxed);
+        let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.add_transfer(Transfer { id, upload: true, name, size: 0, done: 0, state: TransferState::Starting, local: local.to_path_buf() });
+        let up = Arc::new(Up::default());
+        self.shared.ups.lock().unwrap().insert(id, up.clone());
+        let (shared, dir, local) = (self.shared.clone(), dir.to_string(), local.to_path_buf());
+        std::thread::spawn(move || {
+            let result = run_upload(&shared, id, pane, &dir, &local, &up);
+            shared.ups.lock().unwrap().remove(&id);
+            match result {
+                Ok(name) => shared.transfer(id, |t| {
+                    t.state = TransferState::Done;
+                    t.done = t.size;
+                    t.name = name;
+                }),
+                Err(None) => shared.transfer(id, |t| t.state = TransferState::Cancelled),
+                Err(Some(why)) => shared.fail(id, why),
+            }
+        });
+        (self.shared.notify)();
+        id
+    }
+
+    /// Stop a download (the partial file is removed) or an upload (nothing is left on the server)
+    pub fn cancel_transfer(&self, id: u64) {
+        if self.shared.downs.lock().unwrap().remove(&id).is_some() {
+            self.shared.send(&ToServer::TransferCancel { id });
+            self.shared.transfer(id, |t| t.state = TransferState::Cancelled);
+        }
+        if let Some(up) = self.shared.ups.lock().unwrap().get(&id) {
+            up.cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Recent transfers, oldest first
+    pub fn transfers(&self) -> Vec<Transfer> {
+        self.shared.transfers.lock().unwrap().iter().cloned().collect()
+    }
+
+    /// Forget finished / failed / cancelled transfers
+    pub fn clear_transfers(&self) {
+        self.shared.transfers.lock().unwrap().retain(|t| matches!(t.state, TransferState::Starting | TransferState::Running));
+        (self.shared.notify)();
+    }
+}
+
+fn fs_text(e: &FsError) -> String {
+    let (zh, en) = e.text();
+    if ENGLISH.load(Ordering::Relaxed) { en } else { zh }
+}
+
+/// Upload thread: announce, wait for the server, send chunks within the window, finish. Ok(name it got);
+/// Err(None) = cancelled here; Err(Some(why)) = failed
+fn run_upload(shared: &Shared, id: u64, pane: u64, dir: &str, local: &Path, up: &Up) -> Result<String, Option<String>> {
+    let mut file = std::fs::File::open(local).map_err(|e| Some(e.to_string()))?;
+    let meta = file.metadata().map_err(|e| Some(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(Some(vg_t("只能上传文件(不能上传文件夹)", "Only files can be uploaded (not folders)")));
+    }
+    let size = meta.len();
+    let name = local.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    shared.transfer(id, |t| t.size = size);
+    let Some(link) = shared.link.lock().unwrap().clone() else { return Err(Some(vg_t("没有连接", "Not connected"))) };
+    let lost = || Some(vg_t("连接断开", "Connection lost"));
+    if !link.send(&ToServer::Upload { id, pane, dir: dir.to_string(), name, size }) {
+        return Err(lost());
+    }
+    // Waits until `ready` holds, the server answered, or it's time to give up (cancel wins). Ok = go on
+    let wait = |ready: &dyn Fn() -> bool| -> Result<(), Option<String>> {
+        let since = Instant::now();
+        loop {
+            if let Some(r) = up.result.lock().unwrap().clone() {
+                return match r {
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(Some(fs_text(&e))),
+                };
+            }
+            if up.cancel.load(Ordering::SeqCst) || shared.stop.load(Ordering::SeqCst) {
+                link.send(&ToServer::TransferCancel { id });
+                return Err(None);
+            }
+            if ready() {
+                return Ok(());
+            }
+            if !link.is_alive() {
+                return Err(lost());
+            }
+            if since.elapsed() > STALL {
+                link.send(&ToServer::TransferCancel { id });
+                return Err(Some(vg_t("服务端没有响应", "The server stopped responding")));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait(&|| up.ready.load(Ordering::SeqCst))?;
+    shared.transfer(id, |t| t.state = TransferState::Running);
+    let mut buf = vec![0u8; files::CHUNK];
+    let mut sent = 0u64;
+    loop {
+        wait(&|| sent.saturating_sub(up.acked.load(Ordering::SeqCst)) < TRANSFER_WINDOW)?;
+        let n = file.read(&mut buf).map_err(|e| Some(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        if sent + n as u64 > size || !link.send(&ToServer::UploadChunk { id, data: b64::encode(&buf[..n]) }) {
+            link.send(&ToServer::TransferCancel { id });
+            return Err(if sent + n as u64 > size { Some(vg_t("文件在上传时变了", "The file changed while uploading")) } else { lost() });
+        }
+        sent += n as u64;
+    }
+    if sent != size {
+        link.send(&ToServer::TransferCancel { id });
+        return Err(Some(vg_t("文件在上传时变了", "The file changed while uploading")));
+    }
+    link.send(&ToServer::UploadEnd { id });
+    wait(&|| false)?;
+    match up.result.lock().unwrap().clone() {
+        Some(Ok(name)) => Ok(name),
+        Some(Err(e)) => Err(Some(fs_text(&e))),
+        None => Err(lost()),
     }
 }
 
@@ -427,13 +666,113 @@ fn connected(link: Link<ToServer, ToClient>, shared: &Arc<Shared>) -> Option<Str
                 *shared.panes.lock().unwrap() = panes;
             }
             Some(ToClient::Unbound { reason }) => break Some(pick(&reason)),
+            Some(ToClient::Files { id, result }) => {
+                *shared.files.lock().unwrap() = Some((id, result));
+                (shared.notify)();
+            }
+            Some(ToClient::DownloadStart { id, name, size }) => download_start(shared, id, name, size),
+            Some(ToClient::DownloadChunk { id, data }) => download_chunk(shared, id, &data),
+            Some(ToClient::DownloadEnd { id }) => download_end(shared, id),
+            Some(ToClient::UploadReady { id }) => {
+                if let Some(up) = shared.ups.lock().unwrap().get(&id) {
+                    up.ready.store(true, Ordering::SeqCst);
+                }
+            }
+            Some(ToClient::UploadAck { id, upto }) => {
+                if let Some(up) = shared.ups.lock().unwrap().get(&id) {
+                    up.acked.fetch_max(upto, Ordering::SeqCst);
+                }
+                shared.transfer(id, |t| t.done = upto);
+            }
+            Some(ToClient::UploadDone { id, name }) => {
+                if let Some(up) = shared.ups.lock().unwrap().get(&id) {
+                    *up.result.lock().unwrap() = Some(Ok(name));
+                }
+            }
+            Some(ToClient::TransferError { id, error }) => {
+                if shared.downs.lock().unwrap().remove(&id).is_some() {
+                    shared.fail(id, fs_text(&error));
+                }
+                if let Some(up) = shared.ups.lock().unwrap().get(&id) {
+                    *up.result.lock().unwrap() = Some(Err(error));
+                }
+            }
             Some(_) => {}
             None if !link.is_alive() => break None,
             None => {}
         }
     };
     *shared.link.lock().unwrap() = None;
+    // Downloads in flight can't continue on a new link: drop their partial files
+    let gone: Vec<u64> = shared.downs.lock().unwrap().drain().map(|(id, _)| id).collect();
+    for id in gone {
+        shared.fail(id, vg_t("连接断开", "Connection lost"));
+    }
     result
+}
+
+fn download_start(shared: &Shared, id: u64, name: String, size: u64) {
+    let mut downs = shared.downs.lock().unwrap();
+    let Some(d) = downs.get_mut(&id) else { return };
+    // The name comes from the server: only ever a plain file name inside the chosen folder
+    let name = if files::check_name(&name).is_ok() { name } else { "download".to_string() };
+    match Partial::create(&d.dir, &name) {
+        Ok(p) => {
+            d.partial = Some(p);
+            d.size = size;
+            drop(downs);
+            shared.transfer(id, |t| {
+                t.name = name;
+                t.size = size;
+                t.state = TransferState::Running;
+            });
+        }
+        Err(e) => {
+            downs.remove(&id);
+            drop(downs);
+            shared.send(&ToServer::TransferCancel { id });
+            shared.fail(id, e.to_string());
+        }
+    }
+}
+
+fn download_chunk(shared: &Shared, id: u64, data: &str) {
+    let mut downs = shared.downs.lock().unwrap();
+    let Some(d) = downs.get_mut(&id) else { return };
+    let written = match (b64::decode(data), d.partial.as_mut()) {
+        (Some(bytes), Some(p)) if p.written + bytes.len() as u64 <= d.size => p.write(&bytes).map(|()| p.written).map_err(|e| e.to_string()),
+        _ => Err(vg_t("收到的数据不对", "Received bad data")),
+    };
+    match written {
+        Ok(upto) => {
+            drop(downs);
+            shared.send(&ToServer::DownloadAck { id, upto });
+            shared.transfer(id, |t| t.done = upto);
+        }
+        Err(why) => {
+            downs.remove(&id);
+            drop(downs);
+            shared.send(&ToServer::TransferCancel { id });
+            shared.fail(id, why);
+        }
+    }
+}
+
+fn download_end(shared: &Shared, id: u64) {
+    let Some(d) = shared.downs.lock().unwrap().remove(&id) else { return };
+    let done = match d.partial {
+        Some(p) if p.written == d.size => p.commit().map_err(|e| e.to_string()),
+        _ => Err(vg_t("传输不完整", "Transfer incomplete")),
+    };
+    match done {
+        Ok(path) => shared.transfer(id, |t| {
+            t.state = TransferState::Done;
+            t.done = t.size;
+            t.name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            t.local = path;
+        }),
+        Err(why) => shared.fail(id, why),
+    }
 }
 
 fn start_request(id: u64, req: Request, shared: &Arc<Shared>) {

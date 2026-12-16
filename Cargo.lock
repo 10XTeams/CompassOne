@@ -4640,12 +4640,14 @@ dependencies = [
 name = "vg-client"
 version = "3.6.1"
 dependencies = [
+ "chrono",
  "dirs",
  "eframe",
  "egui",
  "egui_kittest",
  "env_logger",
  "log",
+ "rfd",
  "serde",
  "serde_json",
  "vg-link",

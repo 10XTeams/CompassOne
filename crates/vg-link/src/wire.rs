@@ -23,6 +23,8 @@ pub const DEAD_AFTER: Duration = Duration::from_secs(15);
 /// Handshake / blocking-write timeout
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(15);
+/// Plaintext bytes written per pump round before reading again
+const ROUND: usize = 64 * 1024;
 /// Largest frame accepted (a file being written can be big; a screen is tens of KB)
 pub const MAX_FRAME: usize = 32 * 1024 * 1024;
 
@@ -202,22 +204,45 @@ fn pump<R: DeserializeOwned>(
     let mut last_tx = Instant::now();
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = vec![0u8; 64 * 1024];
+    // The frame being written and how far it got: big frames (file chunks) go out over several rounds
+    let mut out: Vec<u8> = Vec::new();
+    let mut pos = 0;
+    let mut fast = false;
     loop {
         let mut closing = state.closing.load(Ordering::SeqCst);
-        loop {
-            match out_rx.try_recv() {
-                Ok(frame) => {
-                    conn.writer().write_all(&frame)?;
-                    last_tx = Instant::now();
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    closing = true;
-                    break;
+        // At most ROUND bytes per round, then read: both sides keep reading while sending bulk data, so two transfers
+        // in opposite directions can't fill both socket buffers and block each other
+        let mut budget = if closing { usize::MAX } else { ROUND };
+        while budget > 0 {
+            if pos == out.len() {
+                match out_rx.try_recv() {
+                    Ok(frame) => (out, pos) = (frame, 0),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        closing = true;
+                        break;
+                    }
                 }
             }
+            let end = pos + (out.len() - pos).min(budget);
+            let n = conn.writer().write(&out[pos..end])?;
+            if n == 0 {
+                // rustls' plaintext buffer is full: move it to the socket first
+                while conn.wants_write() {
+                    conn.write_tls(sock)?;
+                }
+                continue;
+            }
+            pos += n;
+            budget = budget.saturating_sub(n);
+            last_tx = Instant::now();
         }
-        if last_tx.elapsed() >= HEARTBEAT {
+        if closing && pos < out.len() {
+            conn.writer().write_all(&out[pos..])?;
+            pos = out.len();
+        }
+        // Heartbeats only between frames
+        if pos == out.len() && last_tx.elapsed() >= HEARTBEAT {
             conn.writer().write_all(&0u32.to_be_bytes())?;
             last_tx = Instant::now();
         }
@@ -229,6 +254,12 @@ fn pump<R: DeserializeOwned>(
         }
         if closing {
             return Ok(());
+        }
+        // More to send: only glance at the socket for incoming data instead of waiting a whole poll interval
+        let busy = pos < out.len();
+        if busy != fast {
+            sock.set_read_timeout(Some(if busy { Duration::from_millis(1) } else { POLL }))?;
+            fast = busy;
         }
 
         match conn.read_tls(sock) {
@@ -265,12 +296,17 @@ fn pump<R: DeserializeOwned>(
                 break;
             }
             if len > 0 {
-                let msg: R = serde_json::from_slice(&buf[4..4 + len]).map_err(io::Error::other)?;
-                if in_tx.send(msg).is_err() {
-                    // Receiver dropped: nobody's listening any more
-                    state.closing.store(true, Ordering::SeqCst);
+                // A message this side doesn't know (newer peer) is skipped: frames are length-delimited, the rest stays in sync
+                match serde_json::from_slice::<R>(&buf[4..4 + len]) {
+                    Ok(msg) => {
+                        if in_tx.send(msg).is_err() {
+                            // Receiver dropped: nobody's listening any more
+                            state.closing.store(true, Ordering::SeqCst);
+                        }
+                        got = true;
+                    }
+                    Err(e) => log::debug!("link {}: skipped a frame: {e}", state.peer),
                 }
-                got = true;
             }
             buf.drain(..4 + len);
         }

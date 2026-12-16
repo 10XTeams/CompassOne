@@ -19,6 +19,7 @@
 //! - [`client`]: the session in compassone-client: connect / resume, run requests, reconnect
 //! - [`ipc`] + [`mcp`]: the `compassone mcp` bridge that claude / codex start, talking to the hub over a local socket
 //! - [`exec`]: runs requests on the client (shell commands, file reads/writes/edits, directory listings)
+//! - [`files`]: the server computer's files for both front ends (browse / download / upload within a pane's folder)
 //! - [`keys`]: one key -> terminal bytes table for the App, the client mirror and the web page
 //!
 //! The hub has no listener of its own: `vg-remote` accepts every connection on one port and hands TLS connections that
@@ -29,6 +30,7 @@
 pub mod client;
 pub mod devices;
 pub mod exec;
+pub mod files;
 #[cfg(unix)]
 pub mod ipc;
 pub mod keys;

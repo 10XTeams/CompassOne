@@ -8,6 +8,9 @@
 //! A client pairs with the App, not with a pane. After the handshake the server pushes the pane list ([`ToClient::Panes`])
 //! whenever it changes and the screen of the pane the client watches ([`ToClient::Screen`]); the client picks that pane
 //! with [`ToServer::Watch`]. Panes whose executor device is this client send it [`ToClient::Exec`] requests.
+//! Files of the server computer (a pane's working directory) are listed with [`ToServer::FilesList`] and move in base64
+//! chunks of [`crate::files::CHUNK`] bytes, at most [`TRANSFER_WINDOW`] bytes ahead of the receiver's acknowledgements,
+//! so a big file can't fill memory or hold up screen updates on the same link; either side can stop a transfer.
 //! The client proves knowledge of the code first, so a fake server learns nothing it can brute-force within the handshake;
 //! the server then proves it too, so a fake server can't get the client to run commands. Both proofs cover the certificate
 //! fingerprint the client actually saw, so a man in the middle with its own certificate fails both.
@@ -75,7 +78,34 @@ pub enum ToServer {
     Focus { pane: u64 },
     /// The client's working directory changed (shown on the server)
     Cwd { cwd: String },
+    /// List a folder of the server computer, relative to `pane`'s working directory. Answered with [`ToClient::Files`]
+    FilesList {
+        id: u64,
+        pane: u64,
+        path: String,
+        #[serde(default)]
+        hidden: bool,
+    },
+    /// Send me this file (relative to `pane`'s working directory): [`ToClient::DownloadStart`], chunks, then
+    /// [`ToClient::DownloadEnd`] or [`ToClient::TransferError`]. The server keeps at most [`TRANSFER_WINDOW`] bytes
+    /// unacknowledged ([`ToServer::DownloadAck`])
+    Download { id: u64, pane: u64, path: String },
+    /// Bytes of download `id` received and written so far
+    DownloadAck { id: u64, upto: u64 },
+    /// Put a file named `name` of `size` bytes into the folder `dir`: wait for [`ToClient::UploadReady`], then send
+    /// [`ToServer::UploadChunk`]s (at most [`TRANSFER_WINDOW`] bytes ahead of [`ToClient::UploadAck`]) and
+    /// [`ToServer::UploadEnd`]
+    Upload { id: u64, pane: u64, dir: String, name: String, size: u64 },
+    /// Base64 data
+    UploadChunk { id: u64, data: String },
+    UploadEnd { id: u64 },
+    /// Stop a download or upload (an unfinished upload leaves nothing behind)
+    TransferCancel { id: u64 },
 }
+
+/// Most bytes of one transfer in flight without an acknowledgement: bounds memory on both sides and how long screen
+/// updates on the same link can queue behind file data
+pub const TRANSFER_WINDOW: u64 = 1024 * 1024;
 
 /// Server → client
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -100,7 +130,29 @@ pub enum ToClient {
     Screen { pane: u64, screen: Screen },
     /// The server revoked this device: forget the token
     Unbound { reason: String },
+    /// Answer to [`ToServer::FilesList`]
+    Files { id: u64, result: FilesResult },
+    DownloadStart { id: u64, name: String, size: u64 },
+    /// Base64 data
+    DownloadChunk { id: u64, data: String },
+    DownloadEnd { id: u64 },
+    UploadReady { id: u64 },
+    /// Bytes of upload `id` written so far
+    UploadAck { id: u64, upto: u64 },
+    /// The upload is in place under `name` (may differ from the one asked for: `name (1).ext` when taken)
+    UploadDone { id: u64, name: String },
+    /// A transfer failed or was stopped on the server (revoked, pane gone, disk error…)
+    TransferError { id: u64, error: FsError },
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesResult {
+    Ok(Listing),
+    Err(FsError),
+}
+
+pub use crate::files::{FileEntry, FsError, Listing};
 
 /// A pane as both front ends see it (the client over the link, the web page as JSON from `/api/state`)
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

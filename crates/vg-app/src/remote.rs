@@ -108,6 +108,11 @@ impl vg_link::server::Panes for AppPanes {
             .collect()
     }
 
+    /// Same directory the Files panel follows: the shell's working directory as the monitor thread last saw it
+    fn cwd(&self, pane: u64) -> Option<PathBuf> {
+        self.handle(pane)?.shared.cwd()
+    }
+
     fn focus(&self, pane: u64) -> bool {
         if self.handle(pane).is_none() {
             return false;

@@ -18,6 +18,9 @@ log.workspace = true
 env_logger.workspace = true
 eframe = "0.36"
 egui = "0.36"
+# Same versions CompassOne itself uses (already in Cargo.lock): file picker for uploads, local times in the file list
+rfd = "0.17"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [dev-dependencies]
 vg-remote.workspace = true

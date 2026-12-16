@@ -1,9 +1,11 @@
 //! CompassOne Client: the native Remote front end. Runs on a second computer (Mac / Windows): pair with CompassOne using
-//! its address and pairing code, pick a pane to mirror (both sides can type), and run the agent commands of every pane
-//! that picked this computer as its executor device.
+//! its address and pairing code, pick a pane to mirror (both sides can type), browse / download / upload the files in
+//! that pane's working directory on the server, and run the agent commands of every pane that picked this computer as
+//! its executor device.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod files;
 mod fonts;
 mod mirror;
 
@@ -100,6 +102,9 @@ struct ClientApp {
     form_error: Option<String>,
     show_activity: bool,
     expanded: Option<u64>,
+    /// The Files view instead of the mirrored screen
+    show_files: bool,
+    files: files::FilesView,
     ctx: egui::Context,
 }
 
@@ -119,6 +124,8 @@ impl ClientApp {
             form_error: None,
             show_activity: true,
             expanded: None,
+            show_files: false,
+            files: files::FilesView::default(),
             ctx: cc.egui_ctx.clone(),
         };
         // Paired before: reconnect right away
@@ -311,13 +318,26 @@ impl ClientApp {
         }
 
         let asking = activity.iter().any(|a| a.state == ActState::Asking);
+        let show_files = &mut self.show_files;
+        let files_view = &mut self.files;
         egui::CentralPanel::default().show(ui, |ui| {
-            let (_, screen) = session.screen();
-            match screen {
-                Some(screen) => {
+            ui.horizontal(|ui| {
+                ui.selectable_value(show_files, false, t("屏幕", "Screen"));
+                ui.selectable_value(show_files, true, t("文件", "Files"))
+                    .on_hover_text(t("服务端这个窗格工作目录里的文件:点文件下载,也可以上传", "Files in this pane's working directory on the server: click to download, or upload"));
+                if !*show_files {
                     if let Some(p) = panes.iter().find(|p| Some(p.id) == shown) {
+                        ui.separator();
                         pane_status_line(ui, p, session);
                     }
+                }
+            });
+            if *show_files {
+                files_view.show(ui, session, shown);
+                return;
+            }
+            match session.screen().1 {
+                Some(screen) => {
                     egui::Frame::new().show(ui, |ui| {
                         mirror::show(ui, &screen, session, !asking);
                     });
@@ -613,6 +633,9 @@ mod shots {
         fn focus(&self, _: u64) -> bool {
             true
         }
+        fn cwd(&self, _: u64) -> Option<PathBuf> {
+            std::env::var_os("VG_DEMO_DIR").map(PathBuf::from)
+        }
     }
 
     fn save(h: &mut Harness<'_, ClientApp>, dir: &std::path::Path, name: &str) {
@@ -676,6 +699,19 @@ mod shots {
         let id = s.activity().last().unwrap().id;
         s.approve(id, false);
         t.join().unwrap();
+
+        // Files view (VG_DEMO_DIR = the pane's working directory): list, one download done, one upload running
+        if std::env::var_os("VG_DEMO_DIR").is_some() {
+            h.state_mut().show_files = true;
+            h.state_mut().show_activity = false;
+            save(&mut h, &dir, "44-client-files");
+            let into = dir.join("downloads");
+            std::fs::create_dir_all(&into).unwrap();
+            let s = h.state().session.as_ref().unwrap();
+            s.download(1, "big.bin", &into);
+            s.download(1, "missing.txt", &into);
+            save(&mut h, &dir, "45-client-transfers");
+        }
         // The test session must not write the real client config
         h.state_mut().session = None;
     }

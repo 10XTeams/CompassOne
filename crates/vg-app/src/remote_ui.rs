@@ -60,8 +60,8 @@ impl CompassOneApp {
                 ui,
                 t("远程", "Remote"),
                 Some(t(
-                    "在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、向终端输入;Client 还能替窗格执行 Claude / Codex 的命令 · 只在局域网内,不经第三方服务器",
-                    "See and type into panes from a phone browser or CompassOne Client on another computer; the Client can also run a pane's Claude / Codex commands · local network only, no third-party servers",
+                    "在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、向终端输入、下载和上传窗格工作目录里的文件;Client 还能替窗格执行 Claude / Codex 的命令 · 只在局域网内,不经第三方服务器",
+                    "See and type into panes from a phone browser or CompassOne Client on another computer, and download / upload files in a pane's working directory; the Client can also run a pane's Claude / Codex commands · local network only, no third-party servers",
                 )),
             ) {
                 open = false;
@@ -92,6 +92,10 @@ impl CompassOneApp {
                         "配对码等同于这台电脑终端的控制权,不要发给别人。每台设备有自己的凭证,可单独撤销;配对码用过一次、10 分钟后或连错 5 次就会换。",
                         "The pairing code gives control of this computer's terminal. Don't share it. Every device gets its own credential and can be revoked on its own; the code changes after one use, after 10 minutes, or after 5 wrong tries.",
                     ),
+                    t(
+                        "文件:配对过的设备能浏览所选窗格的工作目录和它下面的文件夹,点文件下载到设备,也能把设备上的文件上传进来(同名不覆盖,自动改成「名称 (1)」)。指向工作目录之外的符号链接打不开。撤销设备或关闭远程后,正在进行的传输会立即停止,没传完的上传不会留下文件。",
+                        "Files: paired devices can browse the selected pane's working directory and the folders below it, download files to the device and upload files from it (never replacing a file: a clash becomes \"name (1)\"). Links pointing outside the working directory can't be opened. Revoking a device or turning Remote off stops its transfers at once; an unfinished upload leaves nothing behind.",
+                    ),
                 ] {
                     ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
                 }
@@ -109,7 +113,10 @@ impl CompassOneApp {
         kit::setting_row(
             ui,
             t("允许局域网内的设备向终端发送命令", "Let devices on the local network send commands"),
-            Some(t("配对过的设备可以在这台电脑的终端里执行任何命令", "Paired devices can run any command in this computer's terminal")),
+            Some(t(
+                "配对过的设备可以在这台电脑的终端里执行任何命令,并能下载、上传每个窗格工作目录(及其子文件夹)里的文件",
+                "Paired devices can run any command in this computer's terminal, and download / upload files in each pane's working directory (and its subfolders)",
+            )),
             |ui| {
                 if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
                     *changed = true;

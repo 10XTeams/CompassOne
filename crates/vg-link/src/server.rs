@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -17,8 +18,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::devices::{Devices, Kind, PairError};
+use crate::files::{self, b64, Access, ErrorCode, FsError};
 use crate::pair::{self, Role};
-use crate::proto::{Auth, ClientInfo, Output, PaneInfo, Request, Screen, ToClient, ToServer, VERSION};
+use crate::proto::{Auth, ClientInfo, FilesResult, Output, PaneInfo, Request, Screen, ToClient, ToServer, TRANSFER_WINDOW, VERSION};
 use crate::wire::{Link, LinkSender};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -26,6 +28,10 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 const RECONNECT_WAIT: Duration = Duration::from_secs(20);
 const MIRROR_EVERY: Duration = Duration::from_millis(60);
 const RECENT_KEEP: usize = 20;
+/// Downloads and uploads running at once on one client connection
+const MAX_TRANSFERS: usize = 4;
+/// A download whose client stops acknowledging for this long is given up
+const STALL: Duration = Duration::from_secs(60);
 
 /// What both Remote front ends (the hub here, the web page in `vg-remote`) need from the app. Called concurrently from
 /// connection threads, without waiting for the UI thread
@@ -38,6 +44,11 @@ pub trait Panes: Send + Sync + 'static {
     fn list(&self) -> Vec<PaneInfo>;
     /// Switch to the pane on the server; false when it no longer exists
     fn focus(&self, pane: u64) -> bool;
+    /// The pane's shell working directory: devices may browse, download and upload inside it (and nowhere else).
+    /// None when unknown or the pane no longer exists
+    fn cwd(&self, _pane: u64) -> Option<PathBuf> {
+        None
+    }
 }
 
 struct Conn {
@@ -364,6 +375,12 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
     }
     inner.changed();
 
+    let sender = link.sender();
+    // Uploads into the server computer write on this thread (one chunk per message); downloads each get a thread
+    let mut uploads: HashMap<u64, files::Upload> = HashMap::new();
+    let downloads: Downloads = Arc::new(Mutex::new(HashMap::new()));
+    let access = Access { devices: &inner.devices, device: &me, closed: &inner.closed, cancel: None };
+
     loop {
         let msg = link.recv_timeout(Duration::from_millis(500));
         if inner.closed.load(Ordering::SeqCst) {
@@ -398,6 +415,67 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
                     c.watch = Some(pane);
                 }
             }
+            Some(ToServer::FilesList { id, pane, path, hidden }) => {
+                let result = files::list(&access, || inner.panes.cwd(pane), &path, hidden);
+                let revoked = matches!(&result, Err(e) if e.code == ErrorCode::Revoked);
+                link.send(&ToClient::Files { id, result: result.map_or_else(FilesResult::Err, FilesResult::Ok) });
+                if revoked {
+                    break;
+                }
+            }
+            Some(ToServer::Download { id, pane, path }) => start_download(inner, &me, &sender, &downloads, id, pane, &path),
+            Some(ToServer::DownloadAck { id, upto }) => {
+                if let Some(d) = downloads.lock().unwrap().get(&id) {
+                    d.acked.fetch_max(upto, Ordering::SeqCst);
+                }
+            }
+            Some(ToServer::Upload { id, pane, dir, name, size }) => {
+                let busy = uploads.len() + downloads.lock().unwrap().len() >= MAX_TRANSFERS;
+                let started = match busy {
+                    true => Err(FsError::new(ErrorCode::Busy, "")),
+                    false => files::begin_upload(&access, || inner.panes.cwd(pane), &dir, &name, size),
+                };
+                match started {
+                    Ok(up) => {
+                        uploads.insert(id, up);
+                        link.send(&ToClient::UploadReady { id });
+                    }
+                    Err(error) => {
+                        link.send(&ToClient::TransferError { id, error });
+                    }
+                }
+            }
+            Some(ToServer::UploadChunk { id, data }) => {
+                let Some(up) = uploads.get_mut(&id) else { continue };
+                let written = match b64::decode(&data) {
+                    Some(bytes) => up.write_chunk(&access, &bytes).map(|()| up.written()),
+                    None => Err(FsError::new(ErrorCode::Io, "bad chunk")),
+                };
+                match written {
+                    Ok(upto) => {
+                        link.send(&ToClient::UploadAck { id, upto });
+                    }
+                    Err(error) => {
+                        // Dropping it removes the partial file
+                        uploads.remove(&id);
+                        link.send(&ToClient::TransferError { id, error });
+                    }
+                }
+            }
+            Some(ToServer::UploadEnd { id }) => {
+                if let Some(up) = uploads.remove(&id) {
+                    match up.finish(&access) {
+                        Ok(name) => link.send(&ToClient::UploadDone { id, name }),
+                        Err(error) => link.send(&ToClient::TransferError { id, error }),
+                    };
+                }
+            }
+            Some(ToServer::TransferCancel { id }) => {
+                uploads.remove(&id);
+                if let Some(d) = downloads.lock().unwrap().remove(&id) {
+                    d.cancel.store(true, Ordering::SeqCst);
+                }
+            }
             Some(ToServer::Cwd { cwd }) => {
                 if let Some(mut info) = inner.devices.get(&me).and_then(|d| d.info) {
                     info.cwd = cwd;
@@ -416,6 +494,11 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
             }
         }
     }
+    // Unfinished uploads leave nothing behind; downloads stop at their next chunk
+    drop(uploads);
+    for d in downloads.lock().unwrap().values() {
+        d.cancel.store(true, Ordering::SeqCst);
+    }
     {
         let mut st = inner.state.lock().unwrap();
         if st.conns.get(&me).is_some_and(|c| c.id == conn_id) {
@@ -425,6 +508,82 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
     inner.devices.touch(&me);
     inner.changed();
     Ok(())
+}
+
+#[derive(Default)]
+struct DownState {
+    /// Bytes the client wrote so far
+    acked: AtomicU64,
+    cancel: AtomicBool,
+}
+
+type Downloads = Arc<Mutex<HashMap<u64, Arc<DownState>>>>;
+
+/// Open the file now (so errors come back at once), then stream it from its own thread
+fn start_download(inner: &Arc<Inner>, me: &str, sender: &LinkSender<ToClient>, downloads: &Downloads, id: u64, pane: u64, path: &str) {
+    let access = Access { devices: &inner.devices, device: me, closed: &inner.closed, cancel: None };
+    let opened = match downloads.lock().unwrap().len() >= MAX_TRANSFERS {
+        true => Err(FsError::new(ErrorCode::Busy, "")),
+        false => files::open_download(&access, || inner.panes.cwd(pane), path),
+    };
+    let dl = match opened {
+        Ok(dl) => dl,
+        Err(error) => {
+            sender.send(&ToClient::TransferError { id, error });
+            return;
+        }
+    };
+    let st = Arc::new(DownState::default());
+    downloads.lock().unwrap().insert(id, st.clone());
+    let spawned = {
+        let (inner, me, sender, downloads) = (inner.clone(), me.to_string(), sender.clone(), downloads.clone());
+        std::thread::Builder::new().name("vg-link-download".into()).spawn(move || {
+            run_download(&inner, &me, &sender, id, dl, &st);
+            downloads.lock().unwrap().remove(&id);
+        })
+    };
+    if spawned.is_err() {
+        downloads.lock().unwrap().remove(&id);
+        sender.send(&ToClient::TransferError { id, error: FsError::new(ErrorCode::Busy, "no thread") });
+    }
+}
+
+/// Send chunks while the client keeps up (at most [`TRANSFER_WINDOW`] unacknowledged). Every chunk is read under the
+/// device guard, so nothing is read after a revoke; a cancel or a dead link stops it at once
+fn run_download(inner: &Inner, me: &str, sender: &LinkSender<ToClient>, id: u64, mut dl: files::Download, st: &DownState) {
+    let access = Access { devices: &inner.devices, device: me, closed: &inner.closed, cancel: Some(&st.cancel) };
+    sender.send(&ToClient::DownloadStart { id, name: dl.name.clone(), size: dl.size });
+    let mut buf = vec![0u8; files::CHUNK];
+    let mut sent = 0u64;
+    loop {
+        let waiting = Instant::now();
+        while sent.saturating_sub(st.acked.load(Ordering::SeqCst)) >= TRANSFER_WINDOW {
+            if !sender.is_alive() || st.cancel.load(Ordering::SeqCst) {
+                return;
+            }
+            if waiting.elapsed() > STALL {
+                sender.send(&ToClient::TransferError { id, error: FsError::new(ErrorCode::Io, "the other side stopped receiving") });
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        match dl.read_chunk(&access, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if !sender.send(&ToClient::DownloadChunk { id, data: b64::encode(&buf[..n]) }) {
+                    return;
+                }
+                sent += n as u64;
+            }
+            Err(error) => {
+                if error.code != ErrorCode::Cancelled {
+                    sender.send(&ToClient::TransferError { id, error });
+                }
+                return;
+            }
+        }
+    }
+    sender.send(&ToClient::DownloadEnd { id });
 }
 
 /// Which pane a client mirrors: the one it asked for, else one it executes for, else the active pane
@@ -503,6 +662,8 @@ mod tests {
     struct FakePanes {
         typed: Mutex<HashMap<u64, String>>,
         focused: Mutex<Vec<u64>>,
+        /// Working directory of pane 7
+        cwd: Mutex<Option<PathBuf>>,
     }
 
     impl Panes for FakePanes {
@@ -520,6 +681,9 @@ mod tests {
         fn focus(&self, pane: u64) -> bool {
             self.focused.lock().unwrap().push(pane);
             true
+        }
+        fn cwd(&self, pane: u64) -> Option<PathBuf> {
+            (pane == 7).then(|| self.cwd.lock().unwrap().clone()).flatten()
         }
     }
 
@@ -699,5 +863,114 @@ mod tests {
         wait("mirror an executor pane", || s.screen_pane() == Some(7));
         hub.forget_pane(7);
         assert_eq!(hub.executors().into_keys().collect::<Vec<_>>(), [8]);
+    }
+
+    /// Files of the server over the link: list, download and upload (bigger than the flow-control window, CJK names,
+    /// no overwriting), errors, cancelling both ways, and a revoke in the middle of a transfer
+    #[test]
+    fn files_go_both_ways_over_the_link() {
+        use crate::client::TransferState;
+        use crate::files::ErrorCode;
+        let (tls, cert) = crate::wire::tests::test_server_config();
+        let panes = Arc::new(FakePanes::default());
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), pair::fingerprint(&cert), panes.clone()).unwrap();
+        let addr = listen(&hub, tls);
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap().join("server");
+        let here = tmp.path().canonicalize().unwrap().join("downloads");
+        std::fs::create_dir_all(root.join("子目录")).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        let big: Vec<u8> = (0..(3 * TRANSFER_WINDOW as usize + 12345)).map(|i| (i * 7 % 256) as u8).collect();
+        std::fs::write(root.join("子目录/大文件.bin"), &big).unwrap();
+        std::fs::write(root.join(".secret"), "x").unwrap();
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/sh".into()), tmp.path().to_path_buf()));
+        let s = Session::start(Target::Pair { addr, code: code(&devices) }, exec, "t", false, || {});
+        wait("connected", || matches!(s.conn(), Conn::Connected { .. }));
+
+        let listing = |pane: u64, path: &str, hidden: bool| {
+            let id = s.list_files(pane, path, hidden).unwrap();
+            let mut got = None;
+            wait("listing", || {
+                got = s.files().filter(|(i, _)| *i == id).map(|(_, r)| r);
+                got.is_some()
+            });
+            got.unwrap()
+        };
+        // No known working directory yet
+        assert!(matches!(listing(7, "", false), FilesResult::Err(e) if e.code == ErrorCode::NoRoot));
+        *panes.cwd.lock().unwrap() = Some(root.clone());
+        match listing(7, "", false) {
+            FilesResult::Ok(l) => assert_eq!(l.entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["子目录"]),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(listing(7, "", true), FilesResult::Ok(l) if l.entries.len() == 2));
+        assert!(matches!(listing(7, "..", false), FilesResult::Err(e) if e.code == ErrorCode::BadPath));
+        assert!(matches!(listing(8, "", false), FilesResult::Err(e) if e.code == ErrorCode::NoRoot));
+
+        let finished = |id: u64| {
+            let mut t = None;
+            wait(&format!("transfer {id}: {:?}", s.transfers().iter().find(|t| t.id == id)), || {
+                t = s.transfers().into_iter().find(|t| t.id == id && !matches!(t.state, TransferState::Starting | TransferState::Running));
+                t.is_some()
+            });
+            t.unwrap()
+        };
+        let parts_in = |dir: &std::path::Path| std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".part")).count();
+
+        // Download twice: the second doesn't replace the first
+        let t = finished(s.download(7, "子目录/大文件.bin", &here));
+        assert_eq!(t.state, TransferState::Done, "{t:?}");
+        assert_eq!((t.name.as_str(), t.size, t.done), ("大文件.bin", big.len() as u64, big.len() as u64));
+        assert_eq!(std::fs::read(&t.local).unwrap(), big);
+        let t = finished(s.download(7, "子目录/大文件.bin", &here));
+        assert_eq!(t.local, here.join("大文件 (1).bin"));
+        // Errors come back as transfer failures
+        let t = finished(s.download(7, "../x", &here));
+        assert!(matches!(t.state, TransferState::Failed(_)), "{t:?}");
+        let t = finished(s.download(7, "子目录", &here));
+        assert!(matches!(t.state, TransferState::Failed(_)), "{t:?}");
+
+        // Upload twice into the subfolder
+        let local = here.join("上传.bin");
+        std::fs::write(&local, &big[..2 * TRANSFER_WINDOW as usize + 7]).unwrap();
+        let t = finished(s.upload(7, "子目录", &local));
+        assert_eq!((t.state.clone(), t.name.as_str()), (TransferState::Done, "上传.bin"), "{t:?}");
+        assert_eq!(std::fs::read(root.join("子目录/上传.bin")).unwrap(), std::fs::read(&local).unwrap());
+        let t = finished(s.upload(7, "子目录", &local));
+        assert_eq!(t.name, "上传 (1).bin");
+        let t = finished(s.upload(7, "nope", &local));
+        assert!(matches!(t.state, TransferState::Failed(_)), "{t:?}");
+
+        // Both directions at once on the same link (each side keeps reading while it sends)
+        let (down, up) = (s.download(7, "子目录/大文件.bin", &here), s.upload(7, "", &here.join("大文件.bin")));
+        assert_eq!((finished(down).state, finished(up).state), (TransferState::Done, TransferState::Done));
+        assert_eq!(std::fs::read(root.join("大文件.bin")).unwrap(), big);
+
+        // Cancel from the client, both directions: nothing left behind on either side
+        let huge = root.join("huge.bin");
+        std::fs::File::create(&huge).unwrap().set_len(512 * 1024 * 1024).unwrap();
+        let id = s.download(7, "huge.bin", &here);
+        wait("download running", || s.transfers().iter().any(|t| t.id == id && t.done > 0));
+        s.cancel_transfer(id);
+        assert_eq!(finished(id).state, TransferState::Cancelled);
+        let local_huge = here.join("huge-up.bin");
+        std::fs::File::create(&local_huge).unwrap().set_len(512 * 1024 * 1024).unwrap();
+        let id = s.upload(7, "", &local_huge);
+        wait("upload running", || s.transfers().iter().any(|t| t.id == id && t.done > 0));
+        s.cancel_transfer(id);
+        assert_eq!(finished(id).state, TransferState::Cancelled);
+        wait("server cleaned up", || parts_in(&root) == 0 && !root.join("huge-up.bin").exists());
+        assert_eq!(parts_in(&here), 0);
+
+        // Revoked in the middle of a download: it stops, no partial file stays here
+        let id = s.download(7, "huge.bin", &here);
+        wait("download running", || s.transfers().iter().any(|t| t.id == id && t.done > 0));
+        let t0 = Instant::now();
+        assert!(devices.revoke(&devices.list()[0].id));
+        assert!(t0.elapsed() < Duration::from_millis(500), "revoke waited for the transfer: {:?}", t0.elapsed());
+        assert!(matches!(finished(id).state, TransferState::Failed(_)));
+        wait("partial removed", || parts_in(&here) == 0);
+        assert!(!here.join("huge.bin").exists());
     }
 }

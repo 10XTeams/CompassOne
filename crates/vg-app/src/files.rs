@@ -12,6 +12,8 @@ use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Ui, Vec2};
 
 use vg_core::i18n::t;
 use vg_core::tr;
+// Same name order as the Remote file views
+use vg_link::files::name_cmp;
 
 use super::CompassOneApp;
 use crate::icons::{self, Icon};
@@ -129,10 +131,6 @@ pub(crate) fn list_dir(dir: &Path, hidden: bool) -> std::io::Result<Vec<Entry>> 
         });
     }
     Ok(out)
-}
-
-fn name_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
 /// Folders always first; within each group sort by the chosen column, ties broken by name
