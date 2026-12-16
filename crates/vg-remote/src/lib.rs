@@ -1,17 +1,18 @@
-//! Phone input: runs a small HTTP server on the LAN. After scanning a QR code and opening the web page, the phone can send text and keys to panes on the Mac and see pane status and screens.
+//! Remote: one HTTPS listener on the LAN for both front ends, the web page (any browser) and CompassOne Client.
 //!
 //! ```text
-//! Phone browser ──HTTPS (LAN, with token)──> server thread ──channel──> App main loop ──> session.write() ──> pane
-//!           <──── pane list / status lights / screen text (snapshot published by the App each frame) ────
+//! browser ──HTTPS (no ALPN / http/1.1)──> HTTP handler ──[`Host`]──> panes      (polling, token header per device)
+//! client  ──TLS, ALPN "compassone-link"──> vg_link Hub (frames: pane list, screens, input, agent requests)
 //! ```
 //!
 //! Uses only std threads and blocking IO; no async runtime. The web page polls `/api/state` once a second.
-//! Reading state and writing input both happen directly in the server thread via [`Host`], without waiting for the App to repaint: works even when the Mac is locked or the window is minimized.
+//! Reading state and writing input both happen directly on the connection thread via [`Host`], without waiting for the
+//! App to repaint: works even when the Mac is locked or the window is minimized.
 //!
-//! Security constraints: no token means reject (there is no unauthenticated option); the token is persisted by the caller and can be revoked at any time;
-//! no third-party servers involved. Listens only on the address the caller picked, never on 0.0.0.0.
-//! Uses HTTPS (self-signed certificate, see [`tls`]): stops passive sniffing on the same subnet, but not an active man-in-the-middle; the UI must say so.
-//! Plain HTTP received on the same port only gets a 301 redirect to https; the token is not checked and panes are not touched.
+//! Security constraints: every device pairs with the app-wide 8-character code (`vg_link::devices`) and gets its own
+//! token, revocable one by one; no third-party servers. Listens only on the address the caller picked, never on 0.0.0.0.
+//! TLS uses a self-signed certificate (see [`tls`]): stops passive sniffing, but on the web page not an active
+//! man-in-the-middle; the UI must say so. Plain HTTP on the same port only gets a 301 redirect to https.
 
 mod http;
 mod net;
@@ -21,25 +22,21 @@ use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use vg_core::i18n::t;
+use vg_link::devices::{Devices, Kind, PairError};
+use vg_link::server::HubHandle;
 
 pub use net::lan_addresses;
 /// HTTPS configuration (see [`tls::Identity::server_config`])
 pub use rustls::ServerConfig as TlsConfig;
 
-/// Default port. Avoids 5000 / 7000 (taken by the macOS AirPlay receiver)
-pub const DEFAULT_PORT: u16 = 8787;
-/// Devices that polled within this window count as "connected"
-const CLIENT_TTL: Duration = Duration::from_secs(6);
-/// After this many wrong codes, rotate the code and pause verification for a while: 6 digits can't be brute-forced even on a LAN
-const MAX_CODE_FAILURES: u32 = 5;
-/// How long to pause verification after too many wrong codes
-const CODE_LOCKOUT: Duration = Duration::from_secs(60);
+/// Default port (web page and clients). Avoids 5000 / 7000 (taken by the macOS AirPlay receiver)
+pub const DEFAULT_PORT: u16 = vg_link::DEFAULT_PORT;
 
 /// How a pane looks on the web page
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -122,68 +119,21 @@ pub trait Host: Send + Sync + 'static {
     fn execute(&self, command: Command) -> bool;
 }
 
+/// Devices that polled within this window count as "connected"
+const WEB_TTL: Duration = Duration::from_secs(6);
+
 struct Shared {
-    token: String,
-    /// Server has stopped (token revoked, feature turned off, address changed): reject any requests still in flight
+    /// Server has stopped (feature turned off, address changed): reject any requests still in flight
     closed: AtomicBool,
-    /// Hold the read lock while reading/writing panes; stopping takes the write lock, waits for the current command to finish, and everything after sees `closed`
-    gate: RwLock<()>,
-    clients: Mutex<HashMap<IpAddr, Instant>>,
-    pairing: Mutex<Pairing>,
+    devices: Arc<Devices>,
     host: Arc<dyn Host>,
+    hub: Option<HubHandle>,
+    /// Web device id → (last request, from where)
+    seen: Mutex<HashMap<String, (Instant, IpAddr)>>,
 }
 
-/// Pairing code: enter the 6 digits shown on the computer into the web page to get a token. In memory only; changes when the server restarts
-struct Pairing {
-    code: String,
-    failures: u32,
-    locked_until: Option<Instant>,
-}
-
-impl Pairing {
-    fn new() -> Pairing {
-        Pairing { code: new_code(), failures: 0, locked_until: None }
-    }
-
-    fn locked(&self) -> Option<Duration> {
-        self.locked_until.and_then(|t| t.checked_duration_since(Instant::now())).filter(|d| !d.is_zero())
-    }
-
-    /// Check the pairing code. On success, rotate to a new code (one use per code); after too many failures, rotate and pause verification
-    fn check(&mut self, code: &str) -> PairResult {
-        if let Some(left) = self.locked() {
-            return PairResult::Locked(left);
-        }
-        let code: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
-        if constant_time_eq(code.as_bytes(), self.code.as_bytes()) {
-            *self = Pairing::new();
-            return PairResult::Ok;
-        }
-        self.failures += 1;
-        if self.failures >= MAX_CODE_FAILURES {
-            *self = Pairing { locked_until: Some(Instant::now() + CODE_LOCKOUT), ..Pairing::new() };
-            return PairResult::Locked(CODE_LOCKOUT);
-        }
-        PairResult::Wrong(MAX_CODE_FAILURES - self.failures)
-    }
-}
-
-enum PairResult {
-    Ok,
-    /// Attempts left
-    Wrong(u32),
-    Locked(Duration),
-}
-
-/// Pairing code state shown on the computer
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PairingCode {
-    Code(String),
-    /// Too many wrong attempts, verification paused; still have to wait this long
-    Locked(Duration),
-}
-
-/// The running server; on drop it stops listening and waits for in-flight commands to finish (all later requests are rejected)
+/// The running listener; on drop it stops listening and waits for in-flight commands to finish (all later requests are
+/// rejected). Client links already served keep running until the [`vg_link::server::Hub`] is dropped too
 pub struct Server {
     shared: Arc<Shared>,
     addr: SocketAddr,
@@ -191,25 +141,25 @@ pub struct Server {
 }
 
 impl Server {
-    /// Start listening for HTTPS on `ip:port` (when `port` is 0 the OS picks one).
+    /// Start listening on `ip:port` (when `port` is 0 the OS picks one). `tls` must come from
+    /// [`tls::Identity::server_config`] (ALPN). `hub`: where client connections go (None = web page only).
     /// `ip` is the address in the QR code: devices on other interfaces (VPN, VM bridges) can't connect
-    pub fn start(ip: Ipv4Addr, port: u16, token: &str, host: Arc<dyn Host>, tls: Arc<rustls::ServerConfig>) -> io::Result<Server> {
-        if token.len() < 16 {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, t("token 太短", "Token is too short")));
-        }
+    pub fn start(
+        ip: Ipv4Addr,
+        port: u16,
+        tls: Arc<rustls::ServerConfig>,
+        devices: Arc<Devices>,
+        host: Arc<dyn Host>,
+        hub: Option<HubHandle>,
+    ) -> io::Result<Server> {
         if ip.is_unspecified() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "0.0.0.0"));
         }
         let listener = TcpListener::bind(SocketAddr::from((ip, port)))?;
         let addr = listener.local_addr()?;
-        let shared = Arc::new(Shared {
-            token: token.to_string(),
-            closed: AtomicBool::new(false),
-            gate: RwLock::new(()),
-            clients: Mutex::new(HashMap::new()),
-            pairing: Mutex::new(Pairing::new()),
-            host,
-        });
+        // Polled accept: stopping never depends on a wake-up connection (the address may be gone after a network change)
+        listener.set_nonblocking(true)?;
+        let shared = Arc::new(Shared { closed: AtomicBool::new(false), devices, host, hub, seen: Mutex::new(HashMap::new()) });
         let thread = {
             let shared = shared.clone();
             std::thread::Builder::new().name("vg-remote".into()).spawn(move || accept_loop(listener, shared, tls))?
@@ -226,27 +176,11 @@ impl Server {
         self.addr.ip()
     }
 
-    /// The pairing code to enter on the web page
-    pub fn pairing_code(&self) -> PairingCode {
-        let p = self.shared.pairing.lock().unwrap();
-        match p.locked() {
-            Some(left) => PairingCode::Locked(left),
-            None => PairingCode::Code(p.code.clone()),
-        }
-    }
-
-    /// Rotate the pairing code (the old code stops working immediately)
-    pub fn renew_code(&self) {
-        let mut p = self.shared.pairing.lock().unwrap();
-        let locked_until = p.locked_until;
-        *p = Pairing { locked_until, ..Pairing::new() };
-    }
-
-    /// Addresses of devices that polled recently
-    pub fn clients(&self) -> Vec<IpAddr> {
-        let mut clients = self.shared.clients.lock().unwrap();
-        clients.retain(|_, at| at.elapsed() < CLIENT_TTL);
-        let mut list: Vec<IpAddr> = clients.keys().copied().collect();
+    /// Web devices that polled recently: (device id, address)
+    pub fn web_seen(&self) -> Vec<(String, IpAddr)> {
+        let mut seen = self.shared.seen.lock().unwrap();
+        seen.retain(|_, (at, _)| at.elapsed() < WEB_TTL);
+        let mut list: Vec<(String, IpAddr)> = seen.iter().map(|(id, (_, ip))| (id.clone(), *ip)).collect();
         list.sort();
         list
     }
@@ -255,50 +189,23 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.shared.closed.store(true, Ordering::SeqCst);
-        // Wait for requests that are reading/writing panes to finish; once we hold the write lock, no request will touch a pane again
-        drop(self.shared.gate.write().unwrap_or_else(|e| e.into_inner()));
-        // accept is blocking: connect to ourselves once to wake it up
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(300));
+        // Wait for requests that are reading/writing panes to finish; after that every request sees `closed`
+        self.shared.devices.wait_idle();
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
     }
 }
 
-/// New token: 128 random bits as hex
-pub fn new_token() -> String {
-    let mut buf = [0u8; 16];
-    if getrandom::fill(&mut buf).is_err() {
-        // System random source unavailable (almost never happens): fall back to a hash of time + address, still unpredictable enough
-        use std::hash::{BuildHasher, Hasher};
-        for chunk in buf.chunks_mut(8) {
-            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-            h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
-            chunk.copy_from_slice(&h.finish().to_le_bytes()[..chunk.len()]);
-        }
-    }
-    buf.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// 6-digit pairing code
-fn new_code() -> String {
-    let mut buf = [0u8; 4];
-    let n = if getrandom::fill(&mut buf).is_ok() {
-        u32::from_le_bytes(buf)
-    } else {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().subsec_nanos()
-    };
-    format!("{:06}", n % 1_000_000)
-}
-
-/// Address without the token: typed into a browser by hand, then the pairing code is entered
+/// Address without the code: typed into a browser by hand, then the pairing code is entered
 pub fn base_url(ip: Ipv4Addr, port: u16) -> String {
     format!("https://{ip}:{port}/")
 }
 
-/// Address the phone opens by scanning. The token goes after `#`: the browser never sends it to the server, and the page wipes it from the address bar as soon as it reads it
-pub fn pairing_url(ip: Ipv4Addr, port: u16, token: &str) -> String {
-    format!("https://{ip}:{port}/#t={token}")
+/// Address the phone opens by scanning. The code goes after `#`: the browser never sends it to the server, and the page
+/// wipes it from the address bar as soon as it reads it
+pub fn pairing_url(ip: Ipv4Addr, port: u16, code: &str) -> String {
+    format!("https://{ip}:{port}/#c={code}")
 }
 
 /// QR code: side length (in modules) and dark cells flattened row by row; None when the content is too long to encode
@@ -309,17 +216,29 @@ pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
     Some((width, cells))
 }
 
-/// Cap on concurrent connections: the phone page only has one or two requests in flight; extra ones are dropped,
-/// so nobody on the LAN can exhaust threads by opening lots of idle connections (the token is checked after the request is read)
+/// Cap on concurrent connections (web requests and client links together): a page has one or two requests in flight
+/// and a client holds one link; extra ones are dropped, so nobody on the LAN can exhaust threads with idle connections
 const MAX_CONNECTIONS: usize = 32;
+/// How often the accept loop checks whether the server stopped
+const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// TLS handshake / request read timeout
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Arc<rustls::ServerConfig>) {
     let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        if shared.closed.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(stream) = stream else { continue };
+    while !shared.closed.load(Ordering::SeqCst) {
+        let stream = match listener.accept() {
+            // Accepted sockets may inherit non-blocking mode (BSD): connection threads use blocking IO with timeouts
+            Ok((s, _)) if s.set_nonblocking(false).is_ok() => s,
+            Ok(_) => continue,
+            Err(e) => {
+                if e.kind() != io::ErrorKind::WouldBlock {
+                    log::debug!("remote accept: {e}");
+                }
+                std::thread::sleep(ACCEPT_POLL);
+                continue;
+            }
+        };
         if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
             active.fetch_sub(1, Ordering::AcqRel);
             continue; // stream is dropped here, closing the connection
@@ -346,8 +265,8 @@ impl Drop for Slot {
 }
 
 fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>) -> io::Result<()> {
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let peer = stream.peer_addr()?.ip();
     // The first byte of a TLS handshake is 0x16 (handshake record); anything else is treated as plain HTTP and only gets a redirect
     let mut first = [0u8; 1];
@@ -357,7 +276,18 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     if first[0] != 0x16 {
         return redirect_to_https(&mut stream);
     }
-    let conn = rustls::ServerConnection::new(tls).map_err(io::Error::other)?;
+    let mut conn = rustls::ServerConnection::new(tls).map_err(io::Error::other)?;
+    while conn.is_handshaking() {
+        conn.complete_io(&mut stream)?;
+    }
+    // ALPN decides who this is: CompassOne Client offers its protocol, browsers offer http/1.1 or nothing
+    if conn.alpn_protocol() == Some(vg_link::ALPN) {
+        let Some(hub) = &shared.hub else { return Ok(()) };
+        if shared.closed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        return hub.serve(vg_link::wire::Link::from_server(conn, stream)?);
+    }
     let mut tls = rustls::StreamOwned::new(conn, stream);
     let req = match http::read_request(&mut tls) {
         Ok(r) => r,
@@ -366,9 +296,7 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
             return Err(e);
         }
     };
-    // The token is only accepted from request headers: one in the URL ends up in browser history, screenshots, and copied links
-    let authorized = req.header("x-vg-token").is_some_and(|t| constant_time_eq(t.as_bytes(), shared.token.as_bytes()));
-    let (status, kind, body) = route(&req, authorized, peer, shared);
+    let (status, kind, body) = route(&req, peer, shared);
     http::respond(&mut tls, status, kind, &body)?;
     tls.conn.send_close_notify();
     tls.flush()
@@ -389,12 +317,14 @@ fn redirect_to_https(stream: &mut TcpStream) -> io::Result<()> {
 
 type Reply = (u16, &'static str, Vec<u8>);
 
-
-
 const JSON: &str = "application/json; charset=utf-8";
 const HTML: &str = "text/html; charset=utf-8";
 
-fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -> Reply {
+fn json(status: u16, v: serde_json::Value) -> Reply {
+    (status, JSON, serde_json::to_vec(&v).unwrap_or_default())
+}
+
+fn route(req: &http::Request, peer: IpAddr, shared: &Shared) -> Reply {
     // The page itself contains no secrets: without a token, the page shows the pairing code input
     if req.path == "/" && req.method == "GET" {
         return (200, HTML, page().into_bytes());
@@ -405,15 +335,14 @@ fn route(req: &http::Request, authorized: bool, peer: IpAddr, shared: &Shared) -
     if req.path == "/api/pair" && req.method == "POST" {
         return pair(req, shared);
     }
-    if !authorized {
+    // Hold the guard until done reading/writing panes: revoking / stopping waits for this one, and everything after is refused.
+    // The token is only accepted from request headers: one in the URL ends up in browser history, screenshots, and copied links
+    let _guard = shared.devices.guard();
+    let device = req.header("x-vg-token").and_then(|t| shared.devices.authenticate(t, Kind::Web));
+    let Some(device) = device.filter(|_| !shared.closed.load(Ordering::SeqCst)) else {
         return forbidden();
-    }
-    // Hold the read lock until done reading/writing panes: stopping waits for this one to finish, and everything after sees closed
-    let _gate = shared.gate.read().unwrap_or_else(|e| e.into_inner());
-    if shared.closed.load(Ordering::SeqCst) {
-        return forbidden();
-    }
-    shared.clients.lock().unwrap().insert(peer, Instant::now());
+    };
+    shared.seen.lock().unwrap().insert(device.id, (Instant::now(), peer));
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/state") => {
             let pane = req.query("pane").and_then(|p| p.parse().ok());
@@ -435,34 +364,29 @@ fn forbidden() -> Reply {
     (403, JSON, br#"{"error":"forbidden"}"#.to_vec())
 }
 
-/// Exchange a pairing code for a token
+/// Exchange the pairing code for this browser's own token
 fn pair(req: &http::Request, shared: &Shared) -> Reply {
     #[derive(Deserialize)]
     struct Body {
         code: String,
+        #[serde(default)]
+        name: String,
     }
     let Ok(body) = serde_json::from_slice::<Body>(&req.body) else {
-        return (400, JSON, br#"{"error":"bad request"}"#.to_vec());
+        return json(400, serde_json::json!({ "error": "bad request" }));
     };
-    let _gate = shared.gate.read().unwrap_or_else(|e| e.into_inner());
     if shared.closed.load(Ordering::SeqCst) {
         return forbidden();
     }
-    let result = shared.pairing.lock().unwrap().check(&body.code);
-    match result {
-        PairResult::Ok => (200, JSON, serde_json::to_vec(&serde_json::json!({ "token": shared.token })).unwrap_or_default()),
-        PairResult::Wrong(left) => (403, JSON, serde_json::to_vec(&serde_json::json!({ "error": "wrong code", "left": left })).unwrap_or_default()),
-        PairResult::Locked(d) => {
-            (429, JSON, serde_json::to_vec(&serde_json::json!({ "error": "locked", "retry": d.as_secs().max(1) })).unwrap_or_default())
+    match shared.devices.redeem_typed(&body.code) {
+        Ok(_) => {
+            let name = if body.name.trim().is_empty() { t("浏览器", "Browser") } else { body.name.as_str() };
+            let (_, token) = shared.devices.add(Kind::Web, name, None);
+            json(200, serde_json::json!({ "token": token }))
         }
+        Err(PairError::Wrong { left }) => json(403, serde_json::json!({ "error": "wrong code", "left": left })),
+        Err(PairError::Locked(d)) => json(429, serde_json::json!({ "error": "locked", "retry": d.as_secs().max(1) })),
     }
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 const PAGE: &str = include_str!("page.html");
@@ -553,6 +477,7 @@ pub mod test_client {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+    use vg_link::devices::Code;
 
     /// App for tests: records received commands, has only pane 7
     #[derive(Default)]
@@ -589,25 +514,33 @@ mod tests {
         out
     }
 
-    fn start(token: &str, host: Arc<dyn Host>) -> Server {
+    fn start(devices: &Arc<Devices>, host: Arc<dyn Host>) -> Server {
         let tls = tls::generate(&[Ipv4Addr::LOCALHOST]).unwrap().server_config().unwrap();
-        Server::start(Ipv4Addr::LOCALHOST, 0, token, host, tls).unwrap()
+        Server::start(Ipv4Addr::LOCALHOST, 0, tls, devices.clone(), host, None).unwrap()
     }
 
-    #[test]
-    fn tokens_are_random_hex() {
-        let (a, b) = (new_token(), new_token());
-        assert_eq!(a.len(), 32);
-        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
-        assert_ne!(a, b);
+    fn code(devices: &Devices) -> String {
+        match devices.code() {
+            Code::Active { code, .. } => code,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn pair_with(port: u16, code: &str, name: &str) -> String {
+        let body = serde_json::json!({ "code": code, "name": name }).to_string();
+        request(port, &format!("POST /api/pair HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+    }
+
+    fn token_of(reply: &str) -> String {
+        let body = &reply[reply.find("\r\n\r\n").unwrap() + 4..];
+        serde_json::from_str::<serde_json::Value>(body).unwrap()["token"].as_str().unwrap().to_string()
     }
 
     #[test]
     fn qr_encodes_pairing_url() {
-        let token = new_token();
-        let url = pairing_url(Ipv4Addr::new(192, 168, 1, 23), DEFAULT_PORT, &token);
-        // The token is after #, so it isn't sent to the server with the request
-        assert_eq!(url, format!("https://192.168.1.23:{DEFAULT_PORT}/#t={token}"));
+        let url = pairing_url(Ipv4Addr::new(192, 168, 1, 23), DEFAULT_PORT, "ABCD-EFGH");
+        // The code is after #, so it isn't sent to the server with the request
+        assert_eq!(url, format!("https://192.168.1.23:{DEFAULT_PORT}/#c=ABCD-EFGH"));
         let (w, cells) = qr_matrix(&url).unwrap();
         assert_eq!(cells.len(), w * w);
         assert!(cells.iter().any(|c| *c));
@@ -642,84 +575,76 @@ mod tests {
 
     #[test]
     fn rejects_requests_without_token() {
-        let token = new_token();
+        let devices = Arc::new(Devices::in_memory());
         let host = Arc::new(FakeHost::default());
-        let server = start(&token, host.clone());
+        let server = start(&devices, host.clone());
         let port = server.port();
 
-        // The page itself can be opened (asks for the pairing code), but contains no token
+        // The page itself can be opened (asks for the pairing code)
         let page = request(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(page.starts_with("HTTP/1.1 200"), "{page}");
-        assert!(!page.contains(&token));
-        let wrong = request(port, "GET /api/state?t=0000000000000000ffffffffffffffff HTTP/1.1\r\n\r\n");
+        let wrong = request(port, "GET /api/state HTTP/1.1\r\nX-VG-Token: 0000000000000000ffffffffffffffff\r\n\r\n");
         assert!(wrong.starts_with("HTTP/1.1 403"));
         let body = r#"{"type":"text","pane":1,"text":"rm -rf ~","enter":true}"#;
         let post = request(port, &format!("POST /api/command HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(post.starts_with("HTTP/1.1 403"));
         assert!(host.got.lock().unwrap().is_empty());
         assert!(host.asked.lock().unwrap().is_empty());
-        assert!(server.clients().is_empty());
-    }
-
-    fn pair_with(port: u16, code: &str) -> String {
-        let body = format!(r#"{{"code":"{code}"}}"#);
-        request(port, &format!("POST /api/pair HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+        assert!(server.web_seen().is_empty());
     }
 
     #[test]
-    fn codes_are_six_digits() {
-        let c = new_code();
-        assert_eq!(c.len(), 6);
-        assert!(c.chars().all(|c| c.is_ascii_digit()));
-    }
-
-    #[test]
-    fn pairing_code_trades_for_token_once() {
-        let token = new_token();
-        let server = start(&token, Arc::new(FakeHost::default()));
-        let PairingCode::Code(code) = server.pairing_code() else { panic!("不该一开始就锁住") };
-
-        let spaced = format!("{} {}", &code[..3], &code[3..]);
-        let ok = pair_with(server.port(), &spaced);
+    fn pairing_gives_each_browser_its_own_token() {
+        let devices = Arc::new(Devices::in_memory());
+        let server = start(&devices, Arc::new(FakeHost::default()));
+        let first = code(&devices);
+        let ok = pair_with(server.port(), &first.to_lowercase(), "iPhone · Safari");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
-        assert!(ok.contains(&token));
+        let a = token_of(&ok);
 
-        // One use per code: rotated after use
-        let PairingCode::Code(next) = server.pairing_code() else { panic!() };
-        assert_ne!(next, code);
-        let again = pair_with(server.port(), &code);
-        assert!(again.starts_with("HTTP/1.1 403") && !again.contains(&token), "{again}");
+        // One use per code
+        let again = pair_with(server.port(), &first, "x");
+        assert!(again.starts_with("HTTP/1.1 403"), "{again}");
+        let b = token_of(&pair_with(server.port(), &code(&devices), ""));
+        assert_ne!(a, b);
+        let list = devices.list();
+        assert_eq!(list.iter().map(|d| (d.name.as_str(), d.kind)).collect::<Vec<_>>(), [("iPhone · Safari", Kind::Web), ("浏览器", Kind::Web)]);
+
+        // Revoking one leaves the other working
+        let state = |tok: &str| request(server.port(), &format!("GET /api/state HTTP/1.1\r\nX-VG-Token: {tok}\r\n\r\n"));
+        assert!(state(&a).starts_with("HTTP/1.1 200") && state(&b).starts_with("HTTP/1.1 200"));
+        devices.revoke(&list[0].id);
+        assert!(state(&a).starts_with("HTTP/1.1 403"));
+        assert!(state(&b).starts_with("HTTP/1.1 200"));
+        assert_eq!(server.web_seen().len(), 2);
     }
 
     #[test]
-    fn wrong_codes_lock_pairing_and_rotate_code() {
-        let token = new_token();
-        let server = start(&token, Arc::new(FakeHost::default()));
-        let PairingCode::Code(code) = server.pairing_code() else { panic!() };
-        let wrong = if code == "000000" { "111111" } else { "000000" };
-        for left in (1..MAX_CODE_FAILURES).rev() {
-            let r = pair_with(server.port(), wrong);
+    fn wrong_codes_lock_pairing() {
+        let devices = Arc::new(Devices::in_memory());
+        let server = start(&devices, Arc::new(FakeHost::default()));
+        let right = code(&devices);
+        for left in (1..vg_link::devices::MAX_FAILURES).rev() {
+            let r = pair_with(server.port(), "2222-2222", "x");
             assert!(r.starts_with("HTTP/1.1 403") && r.contains(&format!(r#""left":{left}"#)), "{r}");
         }
-        let r = pair_with(server.port(), wrong);
-        assert!(r.contains("locked"), "{r}");
-        assert!(matches!(server.pairing_code(), PairingCode::Locked(_)));
+        let r = pair_with(server.port(), "2222-2222", "x");
+        assert!(r.starts_with("HTTP/1.1 429") && r.contains("retry"), "{r}");
+        assert!(matches!(devices.code(), Code::Locked(_)));
         // While locked, even the old correct code is rejected
-        let r = pair_with(server.port(), &code);
-        assert!(!r.contains(&token), "{r}");
+        let r = pair_with(server.port(), &right, "x");
+        assert!(!r.contains("token"), "{r}");
     }
 
     #[test]
     fn delivers_commands_and_snapshots_with_token() {
-        let token = new_token();
+        let devices = Arc::new(Devices::in_memory());
         let host = Arc::new(FakeHost::default());
-        let server = start(&token, host.clone());
+        let server = start(&devices, host.clone());
         let port = server.port();
+        let token = token_of(&pair_with(port, &code(&devices), "t"));
 
-        let page = request(port, "GET / HTTP/1.1\r\n\r\n");
-        assert!(page.starts_with("HTTP/1.1 200"));
-        assert!(page.contains("<html"));
-        // A token in the URL is no longer accepted (request headers only)
+        // A token in the URL is not accepted (request headers only)
         let in_query = request(port, &format!("GET /api/state?t={token} HTTP/1.1\r\n\r\n"));
         assert!(in_query.starts_with("HTTP/1.1 403"), "{in_query}");
 
@@ -727,30 +652,25 @@ mod tests {
         assert!(state.starts_with("HTTP/1.1 200"));
         assert!(state.contains(r#""title":"proj""#) && state.contains(r#""screen":"hello""#), "{state}");
         assert_eq!(*host.asked.lock().unwrap(), [Some(7)]);
-        assert_eq!(server.clients().len(), 1);
+        assert_eq!(server.web_seen().len(), 1);
 
         let body = r#"{"type":"text","pane":7,"text":"你好","enter":false}"#;
-        let post = request(
-            port,
-            &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
-        );
+        let post = request(port, &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(post.starts_with("HTTP/1.1 200"), "{post}");
         assert_eq!(host.got.lock().unwrap()[0], Command::Text { pane: 7, text: "你好".into(), enter: false });
 
         let body = r#"{"type":"key","pane":9,"key":"esc"}"#;
-        let missing = request(
-            port,
-            &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
-        );
+        let missing = request(port, &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
     }
 
     #[test]
     fn plain_http_only_redirects() {
-        let token = new_token();
+        let devices = Arc::new(Devices::in_memory());
         let host = Arc::new(FakeHost::default());
-        let server = start(&token, host.clone());
+        let server = start(&devices, host.clone());
         let port = server.port();
+        let token = token_of(&pair_with(port, &code(&devices), "t"));
         // Old-version link: token in the URL, over plain HTTP. Only redirect, without the token, and don't touch panes
         let old = plain_request(port, &format!("GET /?t={token} HTTP/1.1\r\nHost: 192.168.1.23:{port}\r\n\r\n"));
         assert!(old.starts_with("HTTP/1.1 301"), "{old}");
@@ -770,31 +690,108 @@ mod tests {
 
     #[test]
     fn listens_only_on_the_given_address() {
-        let server = start(&new_token(), Arc::new(FakeHost::default()));
+        let devices = Arc::new(Devices::in_memory());
+        let server = start(&devices, Arc::new(FakeHost::default()));
         assert_eq!(server.ip(), IpAddr::from(Ipv4Addr::LOCALHOST));
         let tls = tls::generate(&[]).unwrap().server_config().unwrap();
-        assert!(Server::start(Ipv4Addr::UNSPECIFIED, 0, &new_token(), Arc::new(FakeHost::default()), tls).is_err());
+        assert!(Server::start(Ipv4Addr::UNSPECIFIED, 0, tls, devices, Arc::new(FakeHost::default()), None).is_err());
     }
 
-    /// Connections that were already open before the server stopped (link revoked) but hadn't finished sending the request: can't execute even after finishing
+    /// Connections that were already open before the device was revoked / the server stopped, but hadn't finished
+    /// sending the request: can't execute even after finishing
     #[test]
-    fn requests_in_flight_are_refused_after_stop() {
-        let token = new_token();
-        let host = Arc::new(FakeHost::default());
-        let server = start(&token, host.clone());
+    fn requests_in_flight_are_refused_after_revoke_or_stop() {
+        for stop in [false, true] {
+            let devices = Arc::new(Devices::in_memory());
+            let host = Arc::new(FakeHost::default());
+            let server = start(&devices, host.clone());
+            let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+            let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
+            let body = r#"{"type":"text","pane":7,"text":"rm -rf ~","enter":true}"#;
+            let raw = format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            // Handshake and send the request headers first; send the body only after the revocation / stop
+            let (head, tail) = raw.split_at(raw.len() - body.len());
+            let mut conn = test_client::connect(addr).unwrap();
+            conn.write_all(head.as_bytes()).unwrap();
+            conn.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+            let _keep = if stop {
+                drop(server);
+                None
+            } else {
+                devices.revoke_all();
+                Some(server)
+            };
+            conn.write_all(tail.as_bytes()).unwrap();
+            let reply = test_client::read_all(&mut conn).unwrap();
+            assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
+            assert!(host.got.lock().unwrap().is_empty(), "作废之后不该再执行");
+        }
+    }
+
+    /// Native clients reach the hub on the same port; the pairing code and the lockout are shared with the web page
+    #[cfg(unix)]
+    #[test]
+    fn clients_and_browsers_share_the_port_and_the_code() {
+        use vg_link::client::{Conn, Session, Target};
+        use vg_link::exec::{Executor, Shell};
+        use vg_link::proto::{PaneInfo as LinkPane, Screen};
+
+        struct OnePane;
+        impl vg_link::server::Panes for OnePane {
+            fn write(&self, _: u64, _: &str, _: bool) -> bool {
+                true
+            }
+            fn screen(&self, _: u64) -> Option<Screen> {
+                Some(Screen { cols: 1, rows: 1, title: "p".into(), ..Screen::default() })
+            }
+            fn list(&self) -> Vec<LinkPane> {
+                vec![LinkPane { id: 1, tab: 1, title: "p".into(), status: "normal".into(), active: true, executor: false }]
+            }
+        }
+
+        let devices = Arc::new(Devices::in_memory());
+        let id = tls::generate(&[]).unwrap();
+        let hub = vg_link::server::Hub::new(devices.clone(), vg_link::pair::fingerprint(&id.cert), Arc::new(OnePane)).unwrap();
+        let server =
+            Server::start(Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(FakeHost::default()), Some(hub.handle()))
+                .unwrap();
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
-        let body = r#"{"type":"text","pane":7,"text":"rm -rf ~","enter":true}"#;
-        let raw = format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
-        // Handshake and send the request headers first; send the body only after the server stops
-        let (head, tail) = raw.split_at(raw.len() - body.len());
-        let mut conn = test_client::connect(addr).unwrap();
-        conn.write_all(head.as_bytes()).unwrap();
-        conn.flush().unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        drop(server);
-        conn.write_all(tail.as_bytes()).unwrap();
-        let reply = test_client::read_all(&mut conn).unwrap();
-        assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
-        assert!(host.got.lock().unwrap().is_empty(), "作废之后不该再执行");
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/sh".into()), std::env::temp_dir()));
+        let wait = |s: &Session| {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                match s.conn() {
+                    Conn::Connected { .. } | Conn::Stopped { .. } => return s.conn(),
+                    _ if Instant::now() > until => panic!("timeout"),
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
+        };
+
+        // A browser uses the code; the client can't reuse it
+        let used = code(&devices);
+        assert!(pair_with(server.port(), &used, "web").starts_with("HTTP/1.1 200"));
+        let s = Session::start(Target::Pair { addr, code: used }, exec.clone(), "t", false, || {});
+        assert!(matches!(wait(&s), Conn::Stopped { .. }));
+        // The next code works for the client
+        let s = Session::start(Target::Pair { addr, code: code(&devices) }, exec.clone(), "t", false, || {});
+        assert!(matches!(wait(&s), Conn::Connected { .. }), "{:?}", s.conn());
+        assert_eq!(devices.list().iter().map(|d| d.kind).collect::<Vec<_>>(), [Kind::Web, Kind::Client]);
+        // Wrong attempts from both front ends add up
+        for _ in 0..2 {
+            let bad = Session::start(Target::Pair { addr, code: "2222-2222".into() }, exec.clone(), "t", false, || {});
+            assert!(matches!(wait(&bad), Conn::Stopped { .. }));
+        }
+        for _ in 0..3 {
+            pair_with(server.port(), "3333-3333", "x");
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        while !matches!(devices.code(), Code::Locked(_)) {
+            assert!(Instant::now() < until, "not locked");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The page still loads on the same port
+        assert!(request(server.port(), "GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 200"));
     }
 }

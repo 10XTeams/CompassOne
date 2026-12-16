@@ -1,32 +1,31 @@
-//! Server side: listens for clients, pairs them with panes, forwards agent requests, pushes pane screens.
+//! Server side: client handshakes, pane lists and screens for every connected client, and forwarding agent requests
+//! to the executor device a pane picked.
 //!
-//! A pane is *bound* when the user asks for a client on it: it gets a pairing code; the first client that proves the
-//! code takes the binding and receives a token, which it uses to reconnect after a dropped link. One client per pane.
-//! Requests made while the client is briefly away wait for it to come back; results finished during the outage are
-//! delivered after the reconnect.
+//! The hub has no listener: the shared Remote listener (`vg-remote`) hands it TLS connections that negotiated
+//! [`crate::ALPN`] ([`HubHandle::serve`]). Clients pair with the App through the app-wide code in [`Devices`] and come
+//! back with their token after a dropped link or an App restart. A client may be the executor for several panes; one
+//! connection per device (a newer one replaces the older). Requests made while the executor is briefly away wait for it;
+//! results finished during the outage are delivered after the reconnect.
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::devices::{Devices, Kind, PairError};
 use crate::pair::{self, Role};
-use crate::proto::{Auth, ClientInfo, Output, Request, Screen, ToClient, ToServer, VERSION};
+use crate::proto::{Auth, ClientInfo, Output, PaneInfo, Request, Screen, ToClient, ToServer, VERSION};
 use crate::wire::{Link, LinkSender};
 
-/// A pairing code is valid this long
-pub const CODE_TTL: Duration = Duration::from_secs(10 * 60);
-const MAX_FAILURES: u32 = 5;
-const LOCKOUT: Duration = Duration::from_secs(60);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
-/// How long a request waits for a disconnected client to come back
+/// How long a request waits for a disconnected executor to come back
 const RECONNECT_WAIT: Duration = Duration::from_secs(20);
 const MIRROR_EVERY: Duration = Duration::from_millis(60);
-const MAX_CONNECTIONS: usize = 16;
+const RECENT_KEEP: usize = 20;
 
 /// What the hub needs from the app
 pub trait Panes: Send + Sync + 'static {
@@ -34,47 +33,43 @@ pub trait Panes: Send + Sync + 'static {
     fn write(&self, pane: u64, text: &str, paste: bool) -> bool;
     /// Current screen; None when the pane no longer exists
     fn screen(&self, pane: u64) -> Option<Screen>;
+    /// All panes in display order (`executor` is filled in per client by the hub)
+    fn list(&self) -> Vec<PaneInfo>;
 }
 
-/// Binding state for the UI
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Status {
-    /// Pairing code still waiting for a client (None once paired)
-    pub code: Option<String>,
-    pub code_left: Option<Duration>,
-    pub paired: bool,
-    pub connected: bool,
-    pub info: Option<ClientInfo>,
-    pub peer: Option<SocketAddr>,
-    /// Requests in flight
-    pub busy: usize,
-    /// Latest requests, newest last
-    pub recent: Vec<String>,
-}
-
-struct ClientConn {
+struct Conn {
     id: u64,
     sender: LinkSender<ToClient>,
     peer: SocketAddr,
+    /// Pane the client asked to mirror
+    watch: Option<u64>,
+    sent_panes: Option<Vec<PaneInfo>>,
+    sent_screen: Option<(u64, Screen)>,
+}
+
+struct Pending {
+    device: String,
+    pane: u64,
+    tx: Sender<Output>,
 }
 
 #[derive(Default)]
-struct Binding {
-    code: Option<(String, Instant)>,
-    token: Option<String>,
-    client: Option<ClientConn>,
-    info: Option<ClientInfo>,
-    pending: HashMap<u64, Sender<Output>>,
-    last_screen: Option<Screen>,
-    recent: Vec<String>,
+struct State {
+    /// Device id → its live connection
+    conns: HashMap<String, Conn>,
+    /// Pane → executor device id (memory only)
+    executors: HashMap<u64, String>,
+    pending: HashMap<u64, Pending>,
+    /// Pane → latest requests, newest last
+    recent: HashMap<u64, Vec<String>>,
 }
 
 struct Inner {
     panes: Arc<dyn Panes>,
-    bindings: Mutex<HashMap<u64, Binding>>,
-    failures: Mutex<(u32, Option<Instant>)>,
+    devices: Arc<Devices>,
     fingerprint: String,
     server_name: String,
+    state: Mutex<State>,
     next_id: AtomicU64,
     closed: AtomicBool,
     changed: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -88,123 +83,121 @@ impl Inner {
     }
 }
 
-/// Cloneable access for request forwarders (the local socket for MCP bridges)
+/// Cloneable access for the listener (new connections) and request forwarders (the local socket for MCP bridges)
 #[derive(Clone)]
 pub struct HubHandle(Arc<Inner>);
 
 impl HubHandle {
+    /// Run one client connection until it ends (call on the connection's own thread)
+    pub fn serve(&self, link: Link<ToClient, ToServer>) -> io::Result<()> {
+        serve(link, &self.0)
+    }
+
     pub fn call(&self, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
-        if self.0.closed.load(Ordering::SeqCst) {
-            return Output::err("CompassOne stopped the client link");
-        }
         call(&self.0, pane, req, cancel)
     }
 
+    /// Info of `pane`'s executor device (remembered from its last connection)
     pub fn info(&self, pane: u64) -> Option<ClientInfo> {
-        self.0.bindings.lock().unwrap().get(&pane).and_then(|b| b.info.clone())
+        info(&self.0, pane)
     }
 }
 
 pub struct Hub {
     inner: Arc<Inner>,
-    addr: SocketAddr,
-    threads: Vec<JoinHandle<()>>,
+    mirror: Option<JoinHandle<()>>,
 }
 
 impl Hub {
-    /// Listen on `ip:port` (0 = any free port). `fingerprint`: SHA-256 of the certificate in `tls`
-    pub fn start(ip: Ipv4Addr, port: u16, tls: Arc<rustls::ServerConfig>, fingerprint: String, panes: Arc<dyn Panes>) -> io::Result<Hub> {
-        if ip.is_unspecified() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "0.0.0.0"));
-        }
-        let listener = TcpListener::bind(SocketAddr::from((ip, port)))?;
-        let addr = listener.local_addr()?;
+    /// `fingerprint`: [`pair::fingerprint`] of the listener's certificate
+    pub fn new(devices: Arc<Devices>, fingerprint: String, panes: Arc<dyn Panes>) -> io::Result<Hub> {
         let inner = Arc::new(Inner {
             panes,
-            bindings: Mutex::new(HashMap::new()),
-            failures: Mutex::new((0, None)),
+            devices,
             fingerprint,
             server_name: crate::exec::hostname(),
+            state: Mutex::new(State::default()),
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             changed: Mutex::new(None),
         });
-        let accept = {
-            let inner = inner.clone();
-            std::thread::Builder::new().name("vg-link-accept".into()).spawn(move || accept_loop(listener, inner, tls))?
-        };
         let mirror = {
             let inner = inner.clone();
             std::thread::Builder::new().name("vg-link-mirror".into()).spawn(move || mirror_loop(inner))?
         };
-        Ok(Hub { inner, addr, threads: vec![accept, mirror] })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Ok(Hub { inner, mirror: Some(mirror) })
     }
 
     pub fn handle(&self) -> HubHandle {
         HubHandle(self.inner.clone())
     }
 
-    /// Called when a binding's state changes (client connected / left, request done): repaint the UI
+    /// Called when something visible changes (client connected / left, request done): repaint the UI
     pub fn set_on_change(&self, f: impl Fn() + Send + Sync + 'static) {
         *self.inner.changed.lock().unwrap() = Some(Arc::new(f));
     }
 
-    /// Bind `pane`, or give it a fresh code while no client has paired yet. None when a client already paired
-    /// (unbind first to switch to another client)
-    pub fn bind(&self, pane: u64) -> Option<String> {
-        let mut map = self.inner.bindings.lock().unwrap();
-        let binding = map.entry(pane).or_default();
-        if binding.token.is_some() {
-            return None;
-        }
-        let code = pair::new_code();
-        binding.code = Some((code.clone(), Instant::now()));
-        drop(map);
+    /// Pick the device that runs `pane`'s agent commands (None = run them here as usual). Only client devices qualify
+    pub fn set_executor(&self, pane: u64, device: Option<&str>) -> bool {
+        let ok = match device {
+            Some(id) if self.inner.devices.get(id).is_some_and(|d| d.kind == Kind::Client) => {
+                self.inner.state.lock().unwrap().executors.insert(pane, id.to_string());
+                true
+            }
+            Some(_) => false,
+            None => {
+                let mut st = self.inner.state.lock().unwrap();
+                st.executors.remove(&pane);
+                fail_pending(&mut st, |p| p.pane == pane, "the executor device was removed from this pane");
+                true
+            }
+        };
         self.inner.changed();
-        Some(code)
+        ok
     }
 
-    /// End the binding: the client is told to forget its token, requests in flight fail
-    pub fn unbind(&self, pane: u64, reason: &str) {
-        let removed = self.inner.bindings.lock().unwrap().remove(&pane);
-        if let Some(b) = removed {
-            finish_binding(b, reason);
-        }
-        self.inner.changed();
+    pub fn executor(&self, pane: u64) -> Option<String> {
+        self.inner.state.lock().unwrap().executors.get(&pane).cloned()
     }
 
-    pub fn bound_panes(&self) -> Vec<u64> {
-        let mut v: Vec<u64> = self.inner.bindings.lock().unwrap().keys().copied().collect();
-        v.sort();
-        v
+    /// Pane → executor device, for every pane that has one
+    pub fn executors(&self) -> HashMap<u64, String> {
+        self.inner.state.lock().unwrap().executors.clone()
     }
 
-    pub fn status(&self, pane: u64) -> Option<Status> {
-        let b = self.inner.bindings.lock().unwrap();
-        let b = b.get(&pane)?;
-        let code = b.code.as_ref().filter(|(_, at)| at.elapsed() < CODE_TTL);
-        Some(Status {
-            code: code.map(|(c, _)| c.clone()),
-            code_left: code.map(|(_, at)| CODE_TTL.saturating_sub(at.elapsed())),
-            paired: b.token.is_some(),
-            connected: b.client.as_ref().is_some_and(|c| c.sender.is_alive()),
-            info: b.info.clone(),
-            peer: b.client.as_ref().map(|c| c.peer),
-            busy: b.pending.len(),
-            recent: b.recent.clone(),
-        })
+    /// The pane is gone: drop its executor and recent requests
+    pub fn forget_pane(&self, pane: u64) {
+        let mut st = self.inner.state.lock().unwrap();
+        st.executors.remove(&pane);
+        st.recent.remove(&pane);
+        fail_pending(&mut st, |p| p.pane == pane, "the pane was closed");
     }
 
-    /// Info of the client bound to `pane`, if one has connected
+    /// Where `device` is connected from, if it is connected right now
+    pub fn peer(&self, device: &str) -> Option<SocketAddr> {
+        self.inner.state.lock().unwrap().conns.get(device).filter(|c| c.sender.is_alive()).map(|c| c.peer)
+    }
+
+    /// Any client connected right now
+    pub fn any_connected(&self) -> bool {
+        self.inner.state.lock().unwrap().conns.values().any(|c| c.sender.is_alive())
+    }
+
+    /// Requests for `pane` in flight
+    pub fn busy(&self, pane: u64) -> usize {
+        self.inner.state.lock().unwrap().pending.values().filter(|p| p.pane == pane).count()
+    }
+
+    /// Latest requests of `pane`, newest last
+    pub fn recent(&self, pane: u64) -> Vec<String> {
+        self.inner.state.lock().unwrap().recent.get(&pane).cloned().unwrap_or_default()
+    }
+
     pub fn info(&self, pane: u64) -> Option<ClientInfo> {
-        self.inner.bindings.lock().unwrap().get(&pane).and_then(|b| b.info.clone())
+        info(&self.inner, pane)
     }
 
-    /// Run `req` on the client bound to `pane`; blocks until the result, a timeout, or `cancel`
+    /// Run `req` on `pane`'s executor device; blocks until the result, a timeout, or `cancel`
     pub fn call(&self, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
         call(&self.inner, pane, req, cancel)
     }
@@ -213,61 +206,67 @@ impl Hub {
 impl Drop for Hub {
     fn drop(&mut self) {
         self.inner.closed.store(true, Ordering::SeqCst);
-        let bindings: Vec<Binding> = self.inner.bindings.lock().unwrap().drain().map(|(_, b)| b).collect();
-        for b in bindings {
-            // Not unbound: the client keeps its token and gets "pairing needed" if this app instance doesn't come back
-            for (_, tx) in b.pending {
-                let _ = tx.send(Output::err("CompassOne stopped the client link"));
-            }
-            if let Some(c) = b.client {
-                c.sender.close();
-            }
+        // Input already being written finishes; everything after sees `closed`
+        self.inner.devices.wait_idle();
+        let mut st = self.inner.state.lock().unwrap();
+        // Not revoked: clients keep their tokens and come back when the feature is on again
+        fail_pending(&mut st, |_| true, "CompassOne stopped the remote link");
+        for (_, c) in st.conns.drain() {
+            c.sender.close();
         }
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_millis(300));
-        for t in self.threads.drain(..) {
+        drop(st);
+        if let Some(t) = self.mirror.take() {
             let _ = t.join();
         }
     }
 }
 
-fn finish_binding(b: Binding, reason: &str) {
-    for (_, tx) in b.pending {
-        let _ = tx.send(Output::err(format!("the remote client was unbound: {reason}")));
-    }
-    if let Some(c) = b.client {
-        c.sender.send(&ToClient::Unbound { reason: reason.to_string() });
-        c.sender.close();
+fn info(inner: &Inner, pane: u64) -> Option<ClientInfo> {
+    let device = inner.state.lock().unwrap().executors.get(&pane).cloned()?;
+    inner.devices.get(&device).and_then(|d| d.info)
+}
+
+fn fail_pending(st: &mut State, which: impl Fn(&Pending) -> bool, reason: &str) {
+    let ids: Vec<u64> = st.pending.iter().filter(|(_, p)| which(p)).map(|(id, _)| *id).collect();
+    for id in ids {
+        if let Some(p) = st.pending.remove(&id) {
+            let _ = p.tx.send(Output::err(reason));
+        }
     }
 }
 
 fn call(inner: &Inner, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
+    if inner.closed.load(Ordering::SeqCst) {
+        return Output::err("CompassOne stopped the remote link");
+    }
     let id = inner.next_id.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     let summary = req.summary();
-    // Wait for a connected client (it may be reconnecting)
+    // Wait for the executor to be connected (it may be reconnecting)
     let started = Instant::now();
-    loop {
+    let device = loop {
         {
-            let mut map = inner.bindings.lock().unwrap();
-            let Some(b) = map.get_mut(&pane) else {
-                return Output::err("This CompassOne pane is not bound to a remote client any more. Ask the user to bind one (pane menu → Client mode).");
+            let mut st = inner.state.lock().unwrap();
+            let Some(device) = st.executors.get(&pane).cloned() else {
+                return Output::err("This CompassOne pane has no executor device any more. Ask the user to pick one (status bar → Remote → Executor).");
             };
-            if let Some(c) = b.client.as_ref().filter(|c| c.sender.is_alive()) {
+            if let Some(c) = st.conns.get(&device).filter(|c| c.sender.is_alive()) {
                 if c.sender.send(&ToClient::Exec { id, req: req.clone() }) {
-                    b.pending.insert(id, tx);
-                    b.recent.push(summary);
-                    if b.recent.len() > 20 {
-                        b.recent.remove(0);
+                    st.pending.insert(id, Pending { device: device.clone(), pane, tx });
+                    let recent = st.recent.entry(pane).or_default();
+                    recent.push(summary);
+                    if recent.len() > RECENT_KEEP {
+                        recent.remove(0);
                     }
-                    break;
+                    break device;
                 }
             }
         }
         if started.elapsed() > RECONNECT_WAIT || cancel.load(Ordering::SeqCst) || inner.closed.load(Ordering::SeqCst) {
-            return Output::err("The remote client is not connected. Ask the user to start compassone-client on the other computer and connect it to this pane.");
+            return Output::err("The executor device is not connected. Ask the user to start CompassOne Client on that computer and connect it.");
         }
         std::thread::sleep(Duration::from_millis(100));
-    }
+    };
     inner.changed();
 
     let deadline = Instant::now() + req.wait_limit();
@@ -282,52 +281,19 @@ fn call(inner: &Inner, pane: u64, req: Request, cancel: &AtomicBool) -> Output {
         }
     };
     let out = out.unwrap_or_else(|| {
-        let mut map = inner.bindings.lock().unwrap();
-        if let Some(b) = map.get_mut(&pane) {
-            b.pending.remove(&id);
-            if let Some(c) = &b.client {
-                c.sender.send(&ToClient::Cancel { id });
-            }
+        let mut st = inner.state.lock().unwrap();
+        st.pending.remove(&id);
+        if let Some(c) = st.conns.get(&device) {
+            c.sender.send(&ToClient::Cancel { id });
         }
         if cancel.load(Ordering::SeqCst) {
             Output::err("cancelled")
         } else {
-            Output::err("no result from the remote client in time (it may have disconnected); the request was cancelled")
+            Output::err("no result from the executor device in time (it may have disconnected); the request was cancelled")
         }
     });
     inner.changed();
     out
-}
-
-/// Holds a connection slot; returns it on drop
-struct Slot(Arc<AtomicUsize>);
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-fn accept_loop(listener: TcpListener, inner: Arc<Inner>, tls: Arc<rustls::ServerConfig>) {
-    let active = Arc::new(AtomicUsize::new(0));
-    for stream in listener.incoming() {
-        if inner.closed.load(Ordering::SeqCst) {
-            break;
-        }
-        let Ok(stream) = stream else { continue };
-        if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
-            active.fetch_sub(1, Ordering::AcqRel);
-            continue;
-        }
-        let slot = Slot(active.clone());
-        let (inner, tls) = (inner.clone(), tls.clone());
-        let _ = std::thread::Builder::new().name("vg-link-conn".into()).spawn(move || {
-            let _slot = slot;
-            if let Err(e) = serve(stream, &inner, tls) {
-                log::debug!("link: {e}");
-            }
-        });
-    }
 }
 
 fn reject(link: &Link<ToClient, ToServer>, reason: &str, retry: bool) -> io::Result<()> {
@@ -337,93 +303,61 @@ fn reject(link: &Link<ToClient, ToServer>, reason: &str, retry: bool) -> io::Res
     Err(io::Error::new(io::ErrorKind::PermissionDenied, reason.to_string()))
 }
 
-/// Locked after too many wrong codes; returns the time left
-fn locked(inner: &Inner) -> Option<Duration> {
-    let mut f = inner.failures.lock().unwrap();
-    match f.1 {
-        Some(until) if until > Instant::now() => Some(until - Instant::now()),
-        Some(_) => {
-            *f = (0, None);
-            None
-        }
-        None => None,
-    }
+fn locked_reason(left: Duration) -> String {
+    let s = left.as_secs() + 1;
+    format!("授权码错误次数太多,请 {s} 秒后再试 / Too many wrong codes; try again in {s}s")
 }
 
-fn serve(stream: TcpStream, inner: &Arc<Inner>, tls: Arc<rustls::ServerConfig>) -> io::Result<()> {
-    let link: Link<ToClient, ToServer> = Link::accept(stream, tls)?;
+fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
     let Some(ToServer::Hello { version, auth, info }) = link.recv_timeout(HANDSHAKE_TIMEOUT) else {
         return Err(io::Error::other("no hello"));
     };
     if version != VERSION {
         return reject(&link, "客户端和 CompassOne 版本不兼容,请升级到同一版本 / Client and CompassOne versions don't match; update both", false);
     }
-    let pane = match auth {
+    if inner.closed.load(Ordering::SeqCst) {
+        return reject(&link, "CompassOne 的远程功能已关闭 / Remote is turned off in CompassOne", true);
+    }
+    let device = match auth {
         Auth::Pair { nonce: nonce_c } => {
-            if let Some(left) = locked(inner) {
-                return reject(&link, &format!("授权码错误次数太多,请 {} 秒后再试 / Too many wrong codes; try again in {}s", left.as_secs() + 1, left.as_secs() + 1), true);
+            // A locked hub doesn't hand out challenges
+            if let Some(left) = inner.devices.locked() {
+                return reject(&link, &locked_reason(left), true);
             }
             let nonce_s = pair::new_nonce();
             link.send(&ToClient::Challenge { nonce: nonce_s.clone() });
             let Some(ToServer::Proof { mac }) = link.recv_timeout(HANDSHAKE_TIMEOUT) else {
                 return Err(io::Error::other("no proof"));
             };
-            let found = {
-                let mut map = inner.bindings.lock().unwrap();
-                let hit = map.iter_mut().find_map(|(pane, b)| {
-                    let (code, at) = b.code.as_ref()?;
-                    (at.elapsed() < CODE_TTL && pair::verify(code, Role::Client, &inner.fingerprint, &nonce_c, &nonce_s, &mac))
-                        .then(|| (*pane, code.clone()))
-                });
-                hit.map(|(pane, code)| {
-                    let b = map.get_mut(&pane).expect("found above");
-                    let token = pair::new_token();
-                    b.code = None;
-                    b.token = Some(token.clone());
-                    (pane, code, token)
-                })
+            let code = match inner.devices.redeem(|code| pair::verify(code, Role::Client, &inner.fingerprint, &nonce_c, &nonce_s, &mac)) {
+                Ok(code) => code,
+                Err(PairError::Locked(left)) => return reject(&link, &locked_reason(left), true),
+                Err(PairError::Wrong { .. }) => return reject(&link, "授权码不对或已过期 / Wrong or expired code", true),
             };
-            let Some((pane, code, token)) = found else {
-                let mut f = inner.failures.lock().unwrap();
-                f.0 += 1;
-                if f.0 >= MAX_FAILURES {
-                    *f = (0, Some(Instant::now() + LOCKOUT));
-                }
-                drop(f);
-                return reject(&link, "授权码不对或已过期 / Wrong or expired code", true);
-            };
-            inner.failures.lock().unwrap().0 = 0;
+            let (device, token) = inner.devices.add(Kind::Client, &info.hostname, Some(info.clone()));
             let proof = pair::proof(&code, Role::Server, &inner.fingerprint, &nonce_c, &nonce_s);
             link.send(&ToClient::Welcome { proof: Some(proof), token, server: inner.server_name.clone() });
-            pane
+            device
         }
         Auth::Resume { token } => {
-            let pane = inner
-                .bindings
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(_, b)| b.token.as_deref().is_some_and(|t| pair::constant_time_eq(t.as_bytes(), token.as_bytes())))
-                .map(|(p, _)| *p);
-            let Some(pane) = pane else {
-                return reject(&link, "这个配对已失效(窗格已关闭或已解除绑定),请重新输入授权码 / This pairing has ended (pane closed or unbound); enter a new code", false);
+            let Some(device) = inner.devices.authenticate(&token, Kind::Client) else {
+                return reject(&link, "这个配对已在 CompassOne 上撤销,请重新输入授权码 / This pairing was revoked in CompassOne; enter a new code", false);
             };
+            inner.devices.set_info(&device.id, info.clone());
             link.send(&ToClient::Welcome { proof: None, token, server: inner.server_name.clone() });
-            pane
+            device
         }
     };
+    let me = device.id;
 
-    // Attach: replaces an older connection of the same client
+    // Attach: replaces an older connection of the same device
     let conn_id = inner.next_id.fetch_add(1, Ordering::Relaxed);
     {
-        let mut map = inner.bindings.lock().unwrap();
-        let Some(b) = map.get_mut(&pane) else { return Ok(()) };
-        if let Some(old) = b.client.take() {
+        let mut st = inner.state.lock().unwrap();
+        let conn = Conn { id: conn_id, sender: link.sender(), peer: link.peer(), watch: None, sent_panes: None, sent_screen: None };
+        if let Some(old) = st.conns.insert(me.clone(), conn) {
             old.sender.close();
         }
-        b.client = Some(ClientConn { id: conn_id, sender: link.sender(), peer: link.peer() });
-        b.info = Some(info);
-        b.last_screen = None; // send a full screen right away
     }
     inner.changed();
 
@@ -434,25 +368,38 @@ fn serve(stream: TcpStream, inner: &Arc<Inner>, tls: Arc<rustls::ServerConfig>) 
         }
         match msg {
             Some(ToServer::Result { id, out }) => {
-                let tx = inner.bindings.lock().unwrap().get_mut(&pane).and_then(|b| b.pending.remove(&id));
-                if let Some(tx) = tx {
-                    let _ = tx.send(out);
+                let mut st = inner.state.lock().unwrap();
+                if st.pending.get(&id).is_some_and(|p| p.device == me) {
+                    if let Some(p) = st.pending.remove(&id) {
+                        let _ = p.tx.send(out);
+                    }
                 }
             }
-            Some(ToServer::Input { text, paste }) => {
+            Some(ToServer::Input { pane, text, paste }) => {
+                // Checked under the guard: once a revocation / shutdown returns, nothing more is typed
+                let _g = inner.devices.guard();
+                if inner.closed.load(Ordering::SeqCst) || inner.devices.get(&me).is_none() {
+                    break;
+                }
                 inner.panes.write(pane, &text, paste);
             }
+            Some(ToServer::Watch { pane }) => {
+                if let Some(c) = inner.state.lock().unwrap().conns.get_mut(&me).filter(|c| c.id == conn_id) {
+                    c.watch = Some(pane);
+                }
+            }
             Some(ToServer::Cwd { cwd }) => {
-                if let Some(info) = inner.bindings.lock().unwrap().get_mut(&pane).and_then(|b| b.info.as_mut()) {
+                if let Some(mut info) = inner.devices.get(&me).and_then(|d| d.info) {
                     info.cwd = cwd;
+                    inner.devices.set_info(&me, info);
                 }
                 inner.changed();
             }
             Some(_) => {}
             None if !link.is_alive() => break,
             None => {
-                // Binding removed or taken over by a newer connection: stop
-                let mine = inner.bindings.lock().unwrap().get(&pane).and_then(|b| b.client.as_ref().map(|c| c.id)) == Some(conn_id);
+                // Revoked, or taken over by a newer connection: stop
+                let mine = inner.state.lock().unwrap().conns.get(&me).map(|c| c.id) == Some(conn_id);
                 if !mine {
                     break;
                 }
@@ -460,45 +407,74 @@ fn serve(stream: TcpStream, inner: &Arc<Inner>, tls: Arc<rustls::ServerConfig>) 
         }
     }
     {
-        let mut map = inner.bindings.lock().unwrap();
-        if let Some(b) = map.get_mut(&pane) {
-            if b.client.as_ref().is_some_and(|c| c.id == conn_id) {
-                b.client = None;
-            }
+        let mut st = inner.state.lock().unwrap();
+        if st.conns.get(&me).is_some_and(|c| c.id == conn_id) {
+            st.conns.remove(&me);
         }
     }
+    inner.devices.touch(&me);
     inner.changed();
     Ok(())
+}
+
+/// Which pane a client mirrors: the one it asked for, else one it executes for, else the active pane
+fn watched(list: &[PaneInfo], asked: Option<u64>) -> Option<u64> {
+    asked
+        .filter(|p| list.iter().any(|x| x.id == *p))
+        .or_else(|| list.iter().find(|p| p.executor).map(|p| p.id))
+        .or_else(|| list.iter().find(|p| p.active).map(|p| p.id))
+        .or_else(|| list.first().map(|p| p.id))
 }
 
 fn mirror_loop(inner: Arc<Inner>) {
     while !inner.closed.load(Ordering::SeqCst) {
         std::thread::sleep(MIRROR_EVERY);
-        let targets: Vec<(u64, LinkSender<ToClient>)> = inner
-            .bindings
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|(p, b)| b.client.as_ref().filter(|c| c.sender.is_alive()).map(|c| (*p, c.sender.clone())))
-            .collect();
-        for (pane, sender) in targets {
-            match inner.panes.screen(pane) {
-                None => {
-                    // Pane closed
-                    let removed = inner.bindings.lock().unwrap().remove(&pane);
-                    if let Some(b) = removed {
-                        finish_binding(b, "窗格已关闭 / the pane was closed");
-                    }
-                    inner.changed();
+        let known: Vec<String> = inner.devices.list().into_iter().map(|d| d.id).collect();
+        let list = inner.panes.list();
+        let mut targets = Vec::new();
+        let mut revoked = false;
+        {
+            let mut st = inner.state.lock().unwrap();
+            // Revoked devices: tell a connected one to forget its token, drop their executor roles and requests
+            let gone: Vec<String> = st.conns.keys().filter(|id| !known.contains(id)).cloned().collect();
+            for id in gone {
+                if let Some(c) = st.conns.remove(&id) {
+                    c.sender.send(&ToClient::Unbound { reason: "这台设备已在 CompassOne 上撤销 / This device was revoked in CompassOne".into() });
+                    c.sender.close();
                 }
-                Some(screen) => {
-                    let mut map = inner.bindings.lock().unwrap();
-                    let Some(b) = map.get_mut(&pane) else { continue };
-                    if b.last_screen.as_ref() != Some(&screen) {
-                        sender.send(&ToClient::Screen(screen.clone()));
-                        b.last_screen = Some(screen);
-                    }
+                revoked = true;
+            }
+            let before = st.executors.len();
+            st.executors.retain(|_, d| known.contains(d));
+            revoked |= before != st.executors.len();
+            fail_pending(&mut st, |p| !known.contains(&p.device), "the executor device was revoked");
+
+            let executors = st.executors.clone();
+            for (id, c) in st.conns.iter_mut().filter(|(_, c)| c.sender.is_alive()) {
+                let view: Vec<PaneInfo> =
+                    list.iter().map(|p| PaneInfo { executor: executors.get(&p.id) == Some(id), ..p.clone() }).collect();
+                if c.sent_panes.as_ref() != Some(&view) {
+                    c.sender.send(&ToClient::Panes { panes: view.clone() });
+                    c.sent_panes = Some(view.clone());
                 }
+                if let Some(pane) = watched(&view, c.watch) {
+                    targets.push((id.clone(), c.id, pane));
+                }
+            }
+        }
+        if revoked {
+            inner.changed();
+        }
+        // Screens are read outside the lock (they lock the terminal)
+        let mut screens: HashMap<u64, Option<Screen>> = HashMap::new();
+        for (device, conn_id, pane) in targets {
+            let screen = screens.entry(pane).or_insert_with(|| inner.panes.screen(pane)).clone();
+            let Some(screen) = screen else { continue };
+            let mut st = inner.state.lock().unwrap();
+            let Some(c) = st.conns.get_mut(&device).filter(|c| c.id == conn_id) else { continue };
+            if c.sent_screen.as_ref().is_none_or(|(p, s)| *p != pane || *s != screen) {
+                c.sender.send(&ToClient::Screen { pane, screen: screen.clone() });
+                c.sent_screen = Some((pane, screen));
             }
         }
     }
@@ -508,27 +484,46 @@ fn mirror_loop(inner: Arc<Inner>) {
 mod tests {
     use super::*;
     use crate::client::{Conn, Event, Session, Target};
+    use crate::devices::Code;
     use crate::exec::{Executor, Shell};
     use crate::proto::Run;
+    use std::net::{Ipv4Addr, TcpListener};
 
     #[derive(Default)]
     struct FakePanes {
-        typed: Mutex<String>,
-        gone: AtomicBool,
+        typed: Mutex<HashMap<u64, String>>,
     }
 
     impl Panes for FakePanes {
-        fn write(&self, _pane: u64, text: &str, _paste: bool) -> bool {
-            self.typed.lock().unwrap().push_str(text);
+        fn write(&self, pane: u64, text: &str, _paste: bool) -> bool {
+            self.typed.lock().unwrap().entry(pane).or_default().push_str(text);
             true
         }
-        fn screen(&self, _pane: u64) -> Option<Screen> {
-            if self.gone.load(Ordering::SeqCst) {
-                return None;
-            }
-            let typed = self.typed.lock().unwrap().clone();
-            Some(Screen { cols: 80, rows: 1, lines: vec![vec![Run { col: 0, text: format!("> {typed}"), ..Run::default() }]], ..Screen::default() })
+        fn screen(&self, pane: u64) -> Option<Screen> {
+            let typed = self.typed.lock().unwrap().get(&pane).cloned().unwrap_or_default();
+            Some(Screen { cols: 80, rows: 1, lines: vec![vec![Run { col: 0, text: format!("{pane}> {typed}"), ..Run::default() }]], ..Screen::default() })
         }
+        fn list(&self) -> Vec<PaneInfo> {
+            [7, 8].map(|id| PaneInfo { id, tab: 1, title: format!("p{id}"), status: "normal".into(), active: id == 8, executor: false }).to_vec()
+        }
+    }
+
+    /// The real listener lives in vg-remote; tests accept link connections directly
+    fn listen(hub: &Hub, tls: Arc<rustls::ServerConfig>) -> SocketAddr {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = hub.handle();
+        std::thread::spawn(move || {
+            for sock in listener.incoming().flatten() {
+                let (handle, tls) = (handle.clone(), tls.clone());
+                std::thread::spawn(move || {
+                    if let Ok(link) = Link::accept(sock, tls) {
+                        let _ = handle.serve(link);
+                    }
+                });
+            }
+        });
+        addr
     }
 
     fn wait(what: &str, mut f: impl FnMut() -> bool) {
@@ -539,67 +534,91 @@ mod tests {
         }
     }
 
+    fn code(devices: &Devices) -> String {
+        match devices.code() {
+            Code::Active { code, .. } => code,
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
-    fn pair_run_mirror_reconnect_unbind() {
+    fn pair_watch_run_reconnect_revoke() {
         let (tls, cert) = crate::wire::tests::test_server_config();
         let panes = Arc::new(FakePanes::default());
-        let hub = Hub::start(Ipv4Addr::LOCALHOST, 0, tls, pair::fingerprint(&cert), panes.clone()).unwrap();
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), pair::fingerprint(&cert), panes.clone()).unwrap();
+        let addr = listen(&hub, tls);
         let dir = tempfile::tempdir().unwrap();
         let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().canonicalize().unwrap()));
 
-        // Wrong code: refused, nothing bound
-        let code = hub.bind(7).unwrap();
-        let bad = Session::start(Target::Pair { addr: hub.addr(), code: "2222-2222".into() }, exec.clone(), "t", false, || {});
+        // Wrong code: refused, nothing paired
+        let right = code(&devices);
+        let bad = Session::start(Target::Pair { addr, code: "2222-2222".into() }, exec.clone(), "t", false, || {});
         wait("refusal", || matches!(bad.conn(), Conn::Stopped { .. }));
-        assert!(!hub.status(7).unwrap().paired);
+        assert!(devices.list().is_empty());
 
         // Right code (typed in lowercase without the dash)
-        let s = Session::start(Target::Pair { addr: hub.addr(), code: code.to_lowercase().replace('-', "") }, exec.clone(), "t", false, || {});
+        let s = Session::start(Target::Pair { addr, code: right.to_lowercase().replace('-', "") }, exec.clone(), "t", false, || {});
         wait("connected", || matches!(s.conn(), Conn::Connected { .. }));
         let pairing = match s.take_events().as_slice() {
             [Event::Paired(p)] => p.clone(),
             other => panic!("{other:?}"),
         };
         assert_eq!(pairing.fingerprint, pair::fingerprint(&cert));
-        let st = hub.status(7).unwrap();
-        assert!(st.paired && st.connected && st.code.is_none());
-        assert_eq!(hub.bind(7), None, "already paired");
+        let dev = devices.list().pop().expect("device stored");
+        assert_eq!((dev.kind, dev.info.is_some()), (Kind::Client, true));
+        assert!(hub.peer(&dev.id).is_some());
 
-        // Agent request round trip
+        // Pane list arrives; with no executor role the active pane (8) is mirrored
+        wait("panes", || s.panes().len() == 2);
+        wait("mirror of the active pane", || s.screen_pane() == Some(8));
+        // Not an executor yet: requests fail
+        let out = hub.call(7, Request::ListDir { path: None }, &AtomicBool::new(false));
+        assert!(out.is_error && out.text.contains("no executor"), "{out:?}");
+
+        // Executor for pane 7: flagged in the list, the request runs on the client
+        assert!(hub.set_executor(7, Some(&dev.id)));
+        wait("executor flag", || s.panes().iter().any(|p| p.id == 7 && p.executor));
         let out = hub.call(7, Request::Shell { command: "echo remote-ok".into(), timeout_ms: None }, &AtomicBool::new(false));
         assert_eq!(out, Output::ok("remote-ok"));
-        assert!(s.activity().iter().any(|a| a.output.as_deref() == Some("remote-ok")));
+        assert_eq!(hub.recent(7), ["$ echo remote-ok"]);
 
-        // Typing on the client reaches the pane; the pane's screen reaches the client
+        // Watch pane 7, type into it
+        s.watch(7);
+        wait("watching 7", || s.screen_pane() == Some(7));
         assert!(s.send_input("ls\r"));
-        wait("mirror", || s.screen().1.is_some_and(|sc| sc.lines[0][0].text == "> ls\r"));
+        wait("mirror", || s.screen().1.is_some_and(|sc| sc.lines[0][0].text == "7> ls\r"));
+        assert!(!panes.typed.lock().unwrap().contains_key(&8));
 
         // Link drops: the client resumes with its token (new session = like a restarted client)
         drop(s);
-        wait("disconnect seen", || !hub.status(7).unwrap().connected);
+        wait("disconnect seen", || hub.peer(&dev.id).is_none());
         let s = Session::start(Target::Resume(pairing.clone()), exec.clone(), "t", false, || {});
         wait("resumed", || matches!(s.conn(), Conn::Connected { .. }));
-        assert_eq!(hub.call(7, Request::ListDir { path: None }, &AtomicBool::new(false)).is_error, false);
+        assert!(!hub.call(7, Request::ListDir { path: None }, &AtomicBool::new(false)).is_error);
 
-        // Unbind: the client stops and forgets its pairing; resuming is refused
-        hub.unbind(7, "test");
-        wait("unbound", || matches!(s.conn(), Conn::Stopped { .. }));
+        // Revoke: the client stops and forgets its pairing; resuming is refused; the executor role is gone
+        assert!(devices.revoke(&dev.id));
+        wait("revoked", || matches!(s.conn(), Conn::Stopped { .. }));
         assert!(s.take_events().iter().any(|e| matches!(e, Event::Forget)));
+        wait("executor dropped", || hub.executor(7).is_none());
         let again = Session::start(Target::Resume(pairing), exec, "t", false, || {});
         wait("resume refused", || matches!(again.conn(), Conn::Stopped { .. }));
         let out = hub.call(7, Request::ListDir { path: None }, &AtomicBool::new(false));
-        assert!(out.is_error && out.text.contains("not bound"));
+        assert!(out.is_error);
     }
 
     #[test]
     fn ask_mode_and_mcp_bridge() {
         let (tls, cert) = crate::wire::tests::test_server_config();
-        let hub = Hub::start(Ipv4Addr::LOCALHOST, 0, tls, pair::fingerprint(&cert), Arc::new(FakePanes::default())).unwrap();
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), pair::fingerprint(&cert), Arc::new(FakePanes::default())).unwrap();
+        let addr = listen(&hub, tls);
         let dir = tempfile::tempdir().unwrap();
         let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().to_path_buf()));
-        let code = hub.bind(1).unwrap();
-        let s = Arc::new(Session::start(Target::Pair { addr: hub.addr(), code }, exec, "t", true, || {}));
+        let s = Arc::new(Session::start(Target::Pair { addr, code: code(&devices) }, exec, "t", true, || {}));
         wait("connected", || matches!(s.conn(), Conn::Connected { .. }));
+        assert!(hub.set_executor(1, Some(&devices.list()[0].id)));
 
         let sock = dir.path().join("link.sock");
         let _ipc = crate::ipc::IpcServer::start(&sock, hub.handle()).unwrap();
@@ -639,5 +658,27 @@ mod tests {
         t.join().unwrap();
         assert!(out.is_error);
         wait("declined after cancel", || s.activity().last().unwrap().state == crate::client::ActState::Declined);
+    }
+
+    #[test]
+    fn one_client_executes_for_several_panes() {
+        let (tls, cert) = crate::wire::tests::test_server_config();
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), pair::fingerprint(&cert), Arc::new(FakePanes::default())).unwrap();
+        let addr = listen(&hub, tls);
+        let dir = tempfile::tempdir().unwrap();
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().to_path_buf()));
+        let s = Session::start(Target::Pair { addr, code: code(&devices) }, exec, "t", false, || {});
+        wait("connected", || matches!(s.conn(), Conn::Connected { .. }));
+        let id = devices.list()[0].id.clone();
+        assert!(hub.set_executor(7, Some(&id)) && hub.set_executor(8, Some(&id)));
+        assert!(!hub.set_executor(9, Some("nope")));
+        for pane in [7, 8] {
+            assert_eq!(hub.call(pane, Request::Shell { command: format!("echo {pane}"), timeout_ms: None }, &AtomicBool::new(false)), Output::ok(pane.to_string()));
+        }
+        // Default mirror: a pane it executes for, not the active one
+        wait("mirror an executor pane", || s.screen_pane() == Some(7));
+        hub.forget_pane(7);
+        assert_eq!(hub.executors().into_keys().collect::<Vec<_>>(), [8]);
     }
 }

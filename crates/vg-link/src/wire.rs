@@ -105,6 +105,11 @@ impl<S: Serialize, R: DeserializeOwned + Send + 'static> Link<S, R> {
         Link::start(rustls::Connection::Server(conn), sock)
     }
 
+    /// A server connection whose handshake the listener already ran (to read the negotiated ALPN)
+    pub fn from_server(conn: rustls::ServerConnection, sock: TcpStream) -> io::Result<Link<S, R>> {
+        Link::start(rustls::Connection::Server(conn), sock)
+    }
+
     fn start(mut conn: rustls::Connection, mut sock: TcpStream) -> io::Result<Link<S, R>> {
         sock.set_nodelay(true)?;
         sock.set_read_timeout(Some(IO_TIMEOUT))?;
@@ -231,47 +236,49 @@ fn pump<R: DeserializeOwned>(
             Ok(_) => {
                 conn.process_new_packets().map_err(io::Error::other)?;
                 last_rx = Instant::now();
-                // The peer's last frames (e.g. "unbound") often arrive together with its close_notify: parse them before stopping
-                let mut eof = false;
-                loop {
-                    match conn.reader().read(&mut tmp) {
-                        Ok(0) => {
-                            eof = true;
-                            break;
-                        }
-                        Ok(n) => buf.extend_from_slice(&tmp[..n]),
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
-                        Err(e) => return Err(e),
-                    }
-                }
-                let mut got = false;
-                while buf.len() >= 4 {
-                    let len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
-                    if len > MAX_FRAME {
-                        return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
-                    }
-                    if buf.len() < 4 + len {
-                        break;
-                    }
-                    if len > 0 {
-                        let msg: R = serde_json::from_slice(&buf[4..4 + len]).map_err(io::Error::other)?;
-                        if in_tx.send(msg).is_err() {
-                            // Receiver dropped: nobody's listening any more
-                            state.closing.store(true, Ordering::SeqCst);
-                        }
-                        got = true;
-                    }
-                    buf.drain(..4 + len);
-                }
-                if got {
-                    state.notify();
-                }
-                if eof {
-                    return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed"));
-                }
             }
             Err(e) if would_block(&e) => {}
             Err(e) => return Err(e),
+        }
+        // Drain plaintext every round, not only after new TLS records: the first frames can already sit in rustls when the
+        // listener completed the handshake itself. The peer's last frames (e.g. "unbound") often arrive together with its
+        // close_notify: parse them before stopping
+        let mut eof = false;
+        loop {
+            match conn.reader().read(&mut tmp) {
+                Ok(0) => {
+                    eof = true;
+                    break;
+                }
+                Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e),
+            }
+        }
+        let mut got = false;
+        while buf.len() >= 4 {
+            let len = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+            if len > MAX_FRAME {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+            }
+            if buf.len() < 4 + len {
+                break;
+            }
+            if len > 0 {
+                let msg: R = serde_json::from_slice(&buf[4..4 + len]).map_err(io::Error::other)?;
+                if in_tx.send(msg).is_err() {
+                    // Receiver dropped: nobody's listening any more
+                    state.closing.store(true, Ordering::SeqCst);
+                }
+                got = true;
+            }
+            buf.drain(..4 + len);
+        }
+        if got {
+            state.notify();
+        }
+        if eof {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "peer closed"));
         }
         if last_rx.elapsed() > DEAD_AFTER {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "no heartbeat"));
@@ -322,13 +329,13 @@ pub(crate) mod tests {
         let (cfg, seen) = crate::tls::client_config(crate::tls::Expect::Any).unwrap();
         let link: Link<ToServer, ToClient> = Link::connect(addr, cfg).unwrap();
         assert_eq!(seen.lock().unwrap().clone(), Some(crate::pair::fingerprint(&cert)));
-        link.send(&ToServer::Input { text: "héllo".into(), paste: false });
+        link.send(&ToServer::Input { pane: 1, text: "héllo".into(), paste: false });
         assert_eq!(link.recv_timeout(Duration::from_secs(5)), Some(ToClient::Challenge { nonce: "n".into() }));
 
         let (cfg, _) = crate::tls::client_config(crate::tls::Expect::Pinned("00".repeat(32))).unwrap();
         assert!(Link::<ToServer, ToClient>::connect(addr, cfg).is_err());
         let (got, refused) = server.join().unwrap();
-        assert_eq!(got, ToServer::Input { text: "héllo".into(), paste: false });
+        assert_eq!(got, ToServer::Input { pane: 1, text: "héllo".into(), paste: false });
         assert!(refused);
     }
 }

@@ -1,6 +1,6 @@
-//! CompassOne Client: the simplified app for client mode. Runs on the second computer (Mac / Windows):
-//! connect to a CompassOne pane with its address and code, then the agent in that pane runs its commands here,
-//! and this window mirrors the pane (both sides can type).
+//! CompassOne Client: the native Remote front end. Runs on a second computer (Mac / Windows): pair with CompassOne using
+//! its address and pairing code, pick a pane to mirror (both sides can type), and run the agent commands of every pane
+//! that picked this computer as its executor device.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -43,7 +43,12 @@ fn config_path() -> PathBuf {
 
 impl Config {
     fn load() -> Config {
-        std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+        let mut cfg: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        // Pairings from an incompatible protocol (older per-pane client mode) can't resume: pair again
+        if cfg.pairing.as_ref().is_some_and(|p| p.version != vg_link::proto::VERSION) {
+            cfg.pairing = None;
+        }
+        cfg
     }
 
     fn save(&self) {
@@ -79,11 +84,11 @@ fn system_is_english() -> bool {
     }
 }
 
-/// `192.168.1.20` or `192.168.1.20:8788`
+/// `192.168.1.20` or `192.168.1.20:8787`
 fn parse_addr(s: &str) -> Result<SocketAddr, String> {
     let s = s.trim().trim_start_matches("https://").trim_end_matches('/');
     let with_port = if s.contains(':') { s.to_string() } else { format!("{s}:{}", vg_link::DEFAULT_PORT) };
-    with_port.parse().map_err(|_| t("地址格式不对,应该像 192.168.1.20:8788", "Address should look like 192.168.1.20:8788").to_string())
+    with_port.parse().map_err(|_| t("地址格式不对,应该像 192.168.1.20:8787", "Address should look like 192.168.1.20:8787").to_string())
 }
 
 struct ClientApp {
@@ -138,7 +143,7 @@ impl ClientApp {
         };
         let code = vg_link::pair::normalize(&self.code);
         if code.len() != 8 {
-            self.form_error = Some(t("授权码是 8 位,像 ABCD-EFGH", "The code has 8 characters, like ABCD-EFGH").into());
+            self.form_error = Some(t("配对码是 8 位,像 ABCD-EFGH", "The code has 8 characters, like ABCD-EFGH").into());
             return;
         }
         self.form_error = None;
@@ -188,8 +193,8 @@ impl ClientApp {
                 ui.heading("CompassOne Client");
                 ui.add_space(4.0);
                 ui.label(RichText::new(t(
-                    "连接到另一台电脑上 CompassOne 的一个窗格:那里的 Claude / Codex 会在这台电脑上执行命令、读写文件,这里能看到并操作那个窗格。",
-                    "Connect to a pane of CompassOne on another computer: Claude / Codex there run their commands and file operations on this computer, and you can see and type into that pane here.",
+                    "连接到另一台电脑上的 CompassOne:这里能看到并操作它的窗格;选这台电脑作为「执行设备」的窗格,里面的 Claude / Codex 会在这台电脑上执行命令、读写文件。",
+                    "Connect to CompassOne on another computer: see and type into its panes here. Panes that pick this computer as their executor run their Claude / Codex commands and file operations here.",
                 )).weak());
                 ui.add_space(16.0);
                 if let Some(r) = reason.as_ref().or(self.form_error.as_ref()) {
@@ -211,14 +216,14 @@ impl ClientApp {
                         });
                     });
                     ui.add_space(12.0);
-                    ui.label(RichText::new(t("或者用新的授权码配对:", "Or pair with a new code:")).weak());
+                    ui.label(RichText::new(t("或者用新的配对码配对:", "Or pair with a new code:")).weak());
                     ui.add_space(6.0);
                 }
                 egui::Grid::new("form").num_columns(2).spacing(vec2(10.0, 10.0)).show(ui, |ui| {
                     ui.label(t("服务端地址", "Server address"));
-                    ui.add(egui::TextEdit::singleline(&mut self.addr).hint_text("192.168.1.20:8788").desired_width(220.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.addr).hint_text("192.168.1.20:8787").desired_width(220.0));
                     ui.end_row();
-                    ui.label(t("授权码", "Code"));
+                    ui.label(t("配对码", "Pairing code"));
                     let code = ui.add(
                         egui::TextEdit::singleline(&mut self.code)
                             .hint_text("ABCD-EFGH")
@@ -236,8 +241,8 @@ impl ClientApp {
                 }
                 ui.add_space(16.0);
                 ui.label(RichText::new(t(
-                    "地址和授权码在 CompassOne 状态栏的「客户端模式」里。连上后,那边的 Agent 能在这台电脑上执行任何命令:只连你自己信任的电脑。",
-                    "Find the address and code under Client mode in CompassOne's status bar. Once connected, the agent there can run any command on this computer: only connect to computers you trust.",
+                    "地址和配对码在 CompassOne 状态栏的「远程」里。连上后,那边选这台电脑执行的窗格里,Agent 能在这台电脑上执行任何命令:只连你自己信任的电脑。",
+                    "Find the address and pairing code under Remote in CompassOne's status bar. Once connected, the agent of any pane that picks this computer can run any command here: only connect to computers you trust.",
                 )).small().weak());
                 ui.add_space(20.0);
                 self.language_switch(ui);
@@ -299,10 +304,11 @@ impl ClientApp {
 
         let asking = activity.iter().any(|a| a.state == ActState::Asking);
         egui::CentralPanel::default().show(ui, |ui| {
+            pane_picker(ui, session);
             let (_, screen) = session.screen();
             match screen {
                 Some(screen) => {
-                    ui.label(RichText::new(format!("{}  ·  {}", screen.title, t("点击画面后可直接输入", "Click the screen to type"))).small().weak());
+                    ui.label(RichText::new(t("点击画面后可直接输入", "Click the screen to type")).small().weak());
                     egui::Frame::new().show(ui, |ui| {
                         mirror::show(ui, &screen, session, !asking);
                     });
@@ -376,6 +382,34 @@ impl ClientApp {
     }
 }
 
+/// One chip per server pane: pick which to mirror. ● marks panes whose agent runs its commands on this computer
+fn pane_picker(ui: &mut egui::Ui, session: &Session) {
+    let panes = session.panes();
+    if panes.is_empty() {
+        return;
+    }
+    let shown = session.screen_pane();
+    egui::ScrollArea::horizontal().id_salt("panes").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            for p in &panes {
+                let mut text = format!("{} {}", p.tab, p.title);
+                if p.executor {
+                    text = format!("● {text}");
+                }
+                let chip = ui.selectable_label(shown == Some(p.id), text).on_hover_text(match (p.executor, p.active) {
+                    (true, _) => t("这个窗格的 Agent 在这台电脑上执行命令", "This pane's agent runs its commands on this computer"),
+                    (false, true) => t("服务端当前正看着这个窗格", "Focused on the server"),
+                    _ => t("点击镜像这个窗格", "Click to mirror this pane"),
+                });
+                if chip.clicked() {
+                    session.watch(p.id);
+                }
+            }
+        });
+    });
+    ui.add_space(2.0);
+}
+
 fn activity_list(ui: &mut egui::Ui, activity: &[Activity], expanded: &mut Option<u64>, session: &Session) {
     ui.label(RichText::new(t("服务端发来的请求", "Requests from the server")).strong());
     ui.add_space(4.0);
@@ -440,7 +474,8 @@ mod shots {
     //!   VG_SHOTS=/tmp/shots cargo test -p vg-client -- --ignored --nocapture
     use super::*;
     use egui_kittest::Harness;
-    use vg_link::proto::{Run, Screen};
+    use vg_link::devices::{Code, Devices};
+    use vg_link::proto::{PaneInfo, Run, Screen};
     use vg_link::server::{Hub, Panes};
 
     struct DemoPane;
@@ -461,6 +496,12 @@ mod shots {
             lines[5] = vec![run(0, "⏺ ", fg), wide(2, "工作区是干净的,", fg), wide(18, "没有", [0xe5, 0xe5, 0x10]), wide(22, "未提交的改动。", fg)];
             lines[7] = vec![run(0, "> ", fg)];
             Some(Screen { cols: 100, rows: 24, fg, bg, cursor_color: [0xff, 0xff, 0xff], cursor: Some((2, 7)), lines, title: "project".into(), app_cursor: false })
+        }
+        fn list(&self) -> Vec<PaneInfo> {
+            vec![
+                PaneInfo { id: 1, tab: 1, title: "project".into(), status: "busy".into(), active: false, executor: false },
+                PaneInfo { id: 2, tab: 2, title: "docs".into(), status: "normal".into(), active: true, executor: false },
+            ]
         }
     }
 
@@ -483,14 +524,26 @@ mod shots {
         };
         std::fs::create_dir_all(&dir).unwrap();
         let id = vg_remote::tls::generate(&[]).unwrap();
-        let hub = Hub::start(std::net::Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), vg_link::pair::fingerprint(&id.cert), Arc::new(DemoPane)).unwrap();
-        let code = hub.bind(1).unwrap();
+        let devices = Arc::new(Devices::in_memory());
+        let hub = Hub::new(devices.clone(), vg_link::pair::fingerprint(&id.cert), Arc::new(DemoPane)).unwrap();
+        struct NoWeb;
+        impl vg_remote::Host for NoWeb {
+            fn snapshot(&self, _: Option<u64>) -> vg_remote::Snapshot {
+                vg_remote::Snapshot::default()
+            }
+            fn execute(&self, _: vg_remote::Command) -> bool {
+                false
+            }
+        }
+        let server = vg_remote::Server::start(std::net::Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(NoWeb), Some(hub.handle()))
+            .unwrap();
+        let Code::Active { code, .. } = devices.code() else { panic!("locked") };
 
         let mut h = Harness::builder().with_size(vec2(1100.0, 640.0)).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
             let mut app = ClientApp::new(cc);
             app.session = None;
             app.cfg = Config::default();
-            app.addr = hub.addr().to_string();
+            app.addr = format!("127.0.0.1:{}", server.port());
             app.code = code.clone();
             app
         });
@@ -504,6 +557,7 @@ mod shots {
             }
             std::thread::sleep(std::time::Duration::from_millis(30));
         }
+        hub.set_executor(1, Some(&devices.list()[0].id));
         let handle = hub.handle();
         std::thread::spawn({
             let handle = handle.clone();

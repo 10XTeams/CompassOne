@@ -510,9 +510,9 @@ fn remote_app(h_size: [f32; 2]) -> Harness<'static, CompassOneApp> {
             let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
             app.settings.remote_enabled = true;
-            app.settings.remote_token = "0123456789abcdef0123456789abcdef".into();
-            // Let the system pick a free port, not competing for 8787 with a CompassOne that's really running
-            app.settings.remote_port = 0;
+            // A free port, not competing for 8787 with a CompassOne that's really running (not 0: the popup's port field
+            // would clamp it to its minimum and restart the listener there)
+            app.settings.remote_port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
             // Listen only on 127.0.0.1, keep the certificate in memory only, don't touch the real config directory
             app.remote.loopback_only = true;
             app.sync_remote();
@@ -527,13 +527,23 @@ fn phone_post(port: u16, token: &str, body: &str) -> String {
     vg_remote::test_client::request(std::net::SocketAddr::from(([127, 0, 0, 1], port)), &req).unwrap()
 }
 
+/// Pair a browser with the App's current code; returns its token
+fn phone_pair(h: &Harness<'_, CompassOneApp>, port: u16) -> String {
+    let vg_link::devices::Code::Active { code, .. } = h.state().remote.devices.code() else { panic!("locked") };
+    let body = serde_json::json!({ "code": code, "name": "iPhone · Safari" }).to_string();
+    let req = format!("POST /api/pair HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+    let reply = vg_remote::test_client::request(std::net::SocketAddr::from(([127, 0, 0, 1], port)), &req).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&reply[reply.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    json["token"].as_str().expect("token").to_string()
+}
+
 /// Text sent from the phone must land in the specified pane; with a wrong token nothing gets written
 #[test]
 fn phone_input_reaches_pane() {
     let mut h = remote_app(SIZE);
     let port = h.state().remote.server.as_ref().expect("server running").port();
     let pane = h.state().ws.active_pane_id().unwrap();
-    let token = h.state().settings.remote_token.clone();
+    let token = phone_pair(&h, port);
 
     let bad = phone_post(port, "ffffffffffffffffffffffffffffffff", &format!(r#"{{"type":"text","pane":{pane},"text":"echo NOPE","enter":true}}"#));
     assert!(bad.starts_with("HTTP/1.1 403"), "{bad}");
@@ -560,6 +570,12 @@ fn remote_shots() {
     h.state_mut().show_remote = true;
     settle(&mut h, Duration::from_millis(400));
     save(&mut h, &dir, "11-remote");
+    let port = h.state().remote.server.as_ref().unwrap().port();
+    let token = phone_pair(&h, port);
+    let pane = h.state().ws.active_pane_id().unwrap();
+    phone_post(port, &token, &format!(r#"{{"type":"key","pane":{pane},"key":"enter"}}"#));
+    settle(&mut h, Duration::from_millis(400));
+    save(&mut h, &dir, "12-remote-web-device");
     drop(h);
     vg_voice::shutdown();
 }
@@ -1285,7 +1301,7 @@ fn demo_frames() {
     vg_voice::shutdown();
 }
 
-/// Client mode popup: unbound → code → paired with a client that ran a request
+/// Remote popup with a CompassOne Client paired and picked as the current pane's executor, after it ran a request
 #[test]
 #[ignore]
 fn link_shots() {
@@ -1294,22 +1310,9 @@ fn link_shots() {
         return;
     };
     std::fs::create_dir_all(&dir).unwrap();
-    let mut h = Harness::builder().with_size(SIZE).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {
-        let mut app = CompassOneApp::new(cc);
-        app.settings.save_history = false;
-        app
-    });
-    settle(&mut h, Duration::from_millis(600));
-    h.state_mut().show_link = true;
-    settle(&mut h, Duration::from_millis(300));
-    save(&mut h, &dir, "31-link-unbound");
-
-    let pane = h.state().ws.active_pane_id().unwrap();
-    let code = h.state_mut().link.bind(pane, std::net::Ipv4Addr::LOCALHOST, 0).unwrap();
-    settle(&mut h, Duration::from_millis(300));
-    save(&mut h, &dir, "32-link-code");
-
-    let (_, port) = h.state().link.listening.unwrap();
+    let mut h = remote_app(SIZE);
+    let port = h.state().remote.server.as_ref().unwrap().port();
+    let vg_link::devices::Code::Active { code, .. } = h.state().remote.devices.code() else { panic!("locked") };
     let exec = std::sync::Arc::new(vg_link::exec::Executor::new(vg_link::exec::Shell::detect(), vg_link::exec::home_dir()));
     let client = vg_link::client::Session::start(
         vg_link::client::Target::Pair { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), code },
@@ -1324,11 +1327,15 @@ fn link_shots() {
         }
         settle(&mut h, Duration::from_millis(50));
     }
-    let sock = crate::link::socket_path();
+    let pane = h.state().ws.active_pane_id().unwrap();
+    let device = h.state().remote.devices.list().pop().unwrap().id;
+    h.state().remote.hub.as_ref().unwrap().set_executor(pane, Some(&device));
+    let sock = h.state().remote.sock.clone();
     let req = vg_link::proto::Request::Shell { command: "git --version".into(), timeout_ms: None };
     vg_link::ipc::call(&sock, pane, Some(req), &std::sync::atomic::AtomicBool::new(false));
+    h.state_mut().show_remote = true;
     settle(&mut h, Duration::from_millis(400));
-    save(&mut h, &dir, "33-link-paired");
+    save(&mut h, &dir, "33-remote-executor");
     drop(client);
     drop(h);
     vg_voice::shutdown();

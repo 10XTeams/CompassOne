@@ -1,6 +1,6 @@
 //! Client-side TLS. The server's certificate is self-signed, so the usual CA checks don't apply:
-//! - pairing: accept the certificate but record its fingerprint; the HMAC proofs then bind the code to it
-//! - after pairing: accept only the pinned fingerprint
+//! - pairing: accept the certificate but record its key fingerprint; the HMAC proofs then bind the code to it
+//! - after pairing: accept only the pinned key (the server may renew the certificate around the same key)
 //!
 //! Handshake signatures are still verified normally (the server must hold the certificate's private key).
 
@@ -78,11 +78,13 @@ pub fn client_config(expect: Expect) -> std::io::Result<(Arc<rustls::ClientConfi
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let seen: Seen = Arc::new(Mutex::new(None));
     let verifier = Arc::new(Verifier { expect, seen: seen.clone(), provider: provider.clone() });
-    let config = rustls::ClientConfig::builder_with_provider(provider)
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(std::io::Error::other)?
         .dangerous()
         .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
+    // Tells the shared listener this is a client, not a browser
+    config.alpn_protocols = vec![crate::ALPN.to_vec()];
     Ok((Arc::new(config), seen))
 }

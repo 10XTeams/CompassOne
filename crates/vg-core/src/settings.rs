@@ -110,16 +110,12 @@ pub struct Settings {
     pub insights_prices: std::collections::BTreeMap<String, [f64; 5]>,
     /// Quick buttons on the status bar; one set for the whole app, independent of windows / tabs
     pub quick_buttons: Vec<QuickButton>,
-    /// Phone input: let devices on the LAN that scanned the QR code send text and keys to the terminal. Off by default; turn it on manually in the "Phone input" popup
+    /// Remote: let paired devices on the LAN (web page, CompassOne Client) see panes and type into them. Off by default;
+    /// turn it on in the "Remote" popup. Paired devices live in `remote-devices.json` (the shared `remote-token-https`
+    /// token and the separate client port `link-port` of older versions are gone)
     pub remote_enabled: bool,
-    /// Phone input token (the string carried in the QR link); empty = not generated yet. Replaced when revoked or when the feature is turned off.
-    /// The key was renamed when 2.6.0 switched to HTTPS: old tokens had travelled over plain HTTP, so they're revoked and regenerated on upgrade
-    #[serde(rename = "remote-token-https")]
-    pub remote_token: String,
-    /// Port that phone input listens on
+    /// Port the Remote listener uses (web page and clients)
     pub remote_port: u16,
-    /// Client mode: port the client link listens on (only while a pane is bound to a client)
-    pub link_port: u16,
 }
 
 /// Status bar quick button: one click types `text` into the current active pane
@@ -195,9 +191,7 @@ impl Default for Settings {
             insights_prices: std::collections::BTreeMap::new(),
             quick_buttons: Vec::new(),
             remote_enabled: false,
-            remote_token: String::new(),
             remote_port: 8787,
-            link_port: 8788,
             theme: None,
             ui_language: None,
             font_family: None,

@@ -1,7 +1,10 @@
-//! "Phone input" popup: on/off switch, pairing QR code, address and verification code, revoke link; plus handing the pane list to the server thread every frame.
+//! "Remote" popup: on/off switch, address and port, pairing QR code + code, paired devices (revoke), and the executor
+//! device of the current pane; plus handing the pane list to the connection threads every frame.
 
 use egui::{vec2, Color32, Rect, RichText, Sense};
 use vg_core::i18n::t;
+use vg_core::tr;
+use vg_link::devices::{Code, Device, Kind as DeviceKind};
 
 use super::CompassOneApp;
 use crate::kit::{self, Kind};
@@ -9,29 +12,24 @@ use crate::remote::Entry;
 use crate::style::{self, palette};
 
 /// QR code side length (points)
-const QR_SIDE: f32 = 196.0;
+const QR_SIDE: f32 = 176.0;
 
 impl CompassOneApp {
-    /// Bring the server in line with the settings; if it's on but has no token yet, generate one first
+    /// Bring the listener in line with the settings
     pub(crate) fn sync_remote(&mut self) {
-        if self.settings.remote_enabled && self.settings.remote_token.is_empty() {
-            self.settings.remote_token = vg_remote::new_token();
-            let _ = self.settings.save();
-        }
-        let s = &self.settings;
-        self.remote.apply(s.remote_enabled, &s.remote_token, s.remote_port);
+        self.remote.apply(self.settings.remote_enabled, self.settings.remote_port);
     }
 
-    /// Every frame: refresh the pane list handed to the server thread, handle "switch to it on the computer" taps from the phone
+    /// Every frame: refresh the pane list handed to the connection threads, handle "show on computer" taps from the web page
     pub(super) fn pump_remote(&mut self) {
         if self.settings.remote_enabled {
             // When it failed to start (e.g. port taken), apply retries with its own rate limit; switching Wi-Fi or an address change also re-listens here
             self.sync_remote();
         }
-        if self.remote.server.is_none() {
+        if self.remote.server.is_none() && self.remote.hub.is_none() {
             return;
         }
-        if let Some(id) = self.remote.host.take_focus() {
+        if let Some(id) = self.remote.panes.take_focus() {
             self.ws.focus_pane(id);
         }
         let active = self.ws.active_pane_id();
@@ -46,88 +44,59 @@ impl CompassOneApp {
                 list.push(Entry { id: *id, tab: i + 1, title, active: Some(*id) == active, handle: pane.session.handle() });
             }
         }
-        self.remote.host.set_panes(list);
+        let theme = self.config.theme();
+        self.remote.sync(list, &theme);
     }
 
     pub(super) fn remote_window(&mut self, ctx: &egui::Context) {
         let p = palette(ctx);
         let mut open = true;
         let mut changed = false;
-        let mut reset_token = false;
-        kit::window("手机输入").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.set_width(440.0);
+        // The code renews itself, connections come and go, countdowns tick: refresh every second while the popup is open
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        kit::window("远程").anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.set_width(480.0);
             if kit::window_header(
                 ui,
-                t("手机输入", "Phone input"),
+                t("远程", "Remote"),
                 Some(t(
-                    "扫码,或在浏览器里打开地址并输入验证码,即可向终端输入 · 只在局域网内,不经第三方服务器",
-                    "Scan, or open the address in a browser and enter the code, to type into the terminal · local network only, no third-party servers",
+                    "在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、向终端输入;Client 还能替窗格执行 Claude / Codex 的命令 · 只在局域网内,不经第三方服务器",
+                    "See and type into panes from a phone browser or CompassOne Client on another computer; the Client can also run a pane's Claude / Codex commands · local network only, no third-party servers",
                 )),
             ) {
                 open = false;
             }
-            kit::card(ui, |ui| {
-                kit::setting_row(
-                    ui,
-                    t("允许局域网内的设备向终端发送命令", "Let devices on the local network send commands"),
-                    Some(t("拿到链接的人可以在这台电脑的终端里执行任何命令", "Anyone with the link can run any command in this computer's terminal")),
-                    |ui| {
-                        if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
-                            changed = true;
-                            // Turning it off revokes the token: the next time it's a new link, and previously connected devices must pair again
-                            if !self.settings.remote_enabled {
-                                self.settings.remote_token.clear();
-                            }
-                        }
-                    },
-                );
-                kit::hairline(ui);
-                kit::setting_row(ui, t("端口", "Port"), Some(t("避开 5000 和 7000(隔空播放占用)", "Avoid 5000 and 7000 (used by AirPlay)")), |ui| {
-                    let mut port = self.settings.remote_port;
-                    let drag = egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0);
-                    if ui.add_sized(vec2(80.0, 24.0), drag).changed() {
-                        self.settings.remote_port = port;
-                        changed = true;
-                    }
-                });
-            });
-
-            if self.settings.remote_enabled {
+            egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() - 160.0).show(ui, |ui| {
+                kit::card(ui, |ui| self.remote_settings(ui, &p, &mut changed));
+                if self.settings.remote_enabled {
+                    ui.add_space(10.0);
+                    kit::card(ui, |ui| self.pairing(ui, &p));
+                }
                 ui.add_space(10.0);
-                kit::card(ui, |ui| self.pairing(ui, &p, &mut reset_token));
-            }
-
-            ui.add_space(8.0);
-            for note in [
-                t(
-                    "手机和这台电脑要连同一个 Wi-Fi;路由器开了「AP 隔离」会连不上。",
-                    "Your phone and this computer must be on the same Wi-Fi. It won't connect if the router has AP isolation on.",
-                ),
-                t(
-                    "首次开启时 macOS 可能询问是否允许传入连接,选「允许」。",
-                    "The first time, macOS may ask whether to allow incoming connections. Choose Allow.",
-                ),
-                t(
-                    "连接用 HTTPS 加密,但证书是这台电脑自己签的:手机第一次打开会提示「连接不是私密连接」,点「显示详细信息」→「访问此网站」即可。",
-                    "The connection is encrypted with HTTPS, but the certificate is self-signed: the first time, your phone warns the connection isn't private. Tap Show Details → visit this website.",
-                ),
-                t(
-                    "自签证书挡得住偷听,挡不住有人冒充这台电脑:不要在公司或公共 Wi-Fi 上开启。",
-                    "A self-signed certificate stops eavesdropping but not someone impersonating this computer. Don't turn this on at work or on public Wi-Fi.",
-                ),
-                t(
-                    "链接和验证码等同于这台电脑终端的控制权,不要发给别人;怀疑泄露就点「作废链接」。关掉再打开也会换新链接。验证码用过一次或连错 5 次就会换。",
-                    "The link and the code give control of this computer's terminal. Don't share them; if you think one leaked, click Revoke link. Turning this off and on also makes a new link. The code changes after one use or 5 wrong tries.",
-                ),
-            ] {
-                ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
-            }
+                kit::card(ui, |ui| self.device_list(ui, &p));
+                if self.remote.hub.is_some() {
+                    ui.add_space(10.0);
+                    kit::card(ui, |ui| self.executor_picker(ui, &p));
+                }
+                ui.add_space(8.0);
+                for note in [
+                    t(
+                        "手机 / 另一台电脑和这台电脑要在同一个局域网;路由器开了「AP 隔离」会连不上。首次开启时 macOS 可能询问是否允许传入连接,选「允许」。",
+                        "The phone / other computer must be on the same local network as this one. It won't connect if the router has AP isolation on. The first time, macOS may ask whether to allow incoming connections. Choose Allow.",
+                    ),
+                    t(
+                        "连接用 TLS 加密,证书是这台电脑自己签的:浏览器第一次打开会提示「连接不是私密连接」,点「显示详细信息」→「访问此网站」即可。自签证书挡得住偷听,挡不住有人冒充这台电脑:不要在公司或公共 Wi-Fi 上开启。Client 会记住这台电脑的密钥,冒充不了。",
+                        "The connection is TLS-encrypted with a self-signed certificate: the first time, the browser warns the connection isn't private. Tap Show Details → visit this website. That stops eavesdropping but not someone impersonating this computer, so don't turn this on at work or on public Wi-Fi. The Client remembers this computer's key and can't be fooled.",
+                    ),
+                    t(
+                        "配对码等同于这台电脑终端的控制权,不要发给别人。每台设备有自己的凭证,可单独撤销;配对码用过一次、10 分钟后或连错 5 次就会换。",
+                        "The pairing code gives control of this computer's terminal. Don't share it. Every device gets its own credential and can be revoked on its own; the code changes after one use, after 10 minutes, or after 5 wrong tries.",
+                    ),
+                ] {
+                    ui.label(RichText::new(format!("·  {note}")).font(style::small()).color(p.text3));
+                }
+            });
         });
-        if reset_token {
-            self.settings.remote_token = vg_remote::new_token();
-            changed = true;
-            self.set_status(t("旧链接已作废,请用新二维码重新扫码", "Old link revoked. Scan the new QR code to reconnect"), false);
-        }
         if changed {
             let _ = self.settings.save();
             self.sync_remote();
@@ -135,129 +104,264 @@ impl CompassOneApp {
         self.show_remote = open;
     }
 
-    /// QR code, address, connected devices, revoke button
-    fn pairing(&mut self, ui: &mut egui::Ui, p: &style::Palette, reset_token: &mut bool) {
+    /// Switch, address, port
+    fn remote_settings(&mut self, ui: &mut egui::Ui, p: &style::Palette, changed: &mut bool) {
+        kit::setting_row(
+            ui,
+            t("允许局域网内的设备向终端发送命令", "Let devices on the local network send commands"),
+            Some(t("配对过的设备可以在这台电脑的终端里执行任何命令", "Paired devices can run any command in this computer's terminal")),
+            |ui| {
+                if crate::settings_ui::toggle(ui, &mut self.settings.remote_enabled).changed() {
+                    *changed = true;
+                }
+            },
+        );
+        if !self.settings.remote_enabled {
+            return;
+        }
+        kit::hairline(ui);
+        let addrs = self.remote.addresses().to_vec();
+        let ip = self.remote.chosen_ip();
+        kit::setting_row(ui, t("监听地址", "Listen on"), Some(t("只在这个地址上接受连接;连不上时换一个试试", "Only accepts connections on this address. If a device can't connect, try another")), |ui| {
+            let label = |(name, ip): &(String, std::net::Ipv4Addr)| format!("{ip}  ({name})");
+            match ip {
+                Some(ip) if addrs.len() > 1 => {
+                    let current = addrs.iter().find(|(_, a)| *a == ip).map(label).unwrap_or_else(|| ip.to_string());
+                    egui::ComboBox::from_id_salt("remote-addr").selected_text(current).width(190.0).show_ui(ui, |ui| {
+                        for a in &addrs {
+                            ui.selectable_value(&mut self.remote.addr_choice, Some(a.1), label(a));
+                        }
+                    });
+                }
+                Some(ip) => {
+                    ui.label(RichText::new(ip.to_string()).monospace().color(p.text));
+                }
+                None => {
+                    ui.label(RichText::new(t("没找到局域网地址", "No local network address")).color(p.text2));
+                }
+            }
+        });
+        kit::hairline(ui);
+        kit::setting_row(ui, t("端口", "Port"), Some(t("网页和 Client 共用;避开 5000 和 7000(隔空播放占用)", "Shared by the web page and the Client. Avoid 5000 and 7000 (used by AirPlay)")), |ui| {
+            let mut port = self.settings.remote_port;
+            let drag = egui::DragValue::new(&mut port).range(1024..=65535).speed(1.0);
+            if ui.add_sized(vec2(80.0, 24.0), drag).changed() {
+                self.settings.remote_port = port;
+                *changed = true;
+            }
+        });
+    }
+
+    /// QR code, address, pairing code
+    fn pairing(&mut self, ui: &mut egui::Ui, p: &style::Palette) {
         if let Some(err) = &self.remote.error {
             ui.label(RichText::new(err).color(p.error));
             return;
         }
-        let Some(port) = self.remote.server.as_ref().map(|s| s.port()) else { return };
-        let addrs = self.remote.addresses().to_vec();
         // Use the address actually being listened on, so the QR code always matches the real listener
-        let Some(std::net::IpAddr::V4(ip)) = self.remote.server.as_ref().map(|s| s.ip()) else {
-            ui.label(RichText::new(t("没找到局域网地址:连上 Wi-Fi 后再打开这里", "No local network address found. Connect to Wi-Fi, then open this again")).color(p.text2));
+        let Some((std::net::IpAddr::V4(ip), port)) = self.remote.server.as_ref().map(|s| (s.ip(), s.port())) else {
+            ui.label(RichText::new(t("没找到局域网地址:连上 Wi-Fi 或网线后再打开这里", "No local network address found. Connect to a network, then open this again")).color(p.text2));
             return;
         };
-        let url = vg_remote::pairing_url(ip, port, &self.settings.remote_token);
-
+        let base = vg_remote::base_url(ip, port);
+        let code = self.remote.devices.code();
+        let mut renew = false;
         ui.horizontal(|ui| {
-            paint_qr(ui, &url);
+            match &code {
+                Code::Active { code, .. } => paint_qr(ui, &vg_remote::pairing_url(ip, port, code)),
+                Code::Locked(_) => {
+                    ui.allocate_exact_size(vec2(QR_SIDE, QR_SIDE), Sense::hover());
+                }
+            }
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(RichText::new(t("用手机相机扫码", "Scan with your phone's camera")).color(p.text));
-                ui.label(RichText::new(t(
-                    "在浏览器里打开后,可以选窗格、看屏幕、输入文字、按 Esc / 方向键 / 回车。",
-                    "Once it opens in the browser, you can pick a pane, view the screen, type text, and press Esc / arrow keys / Return.",
-                )).font(style::small()).color(p.text3));
-                if addrs.len() > 1 {
-                    let label = |(name, ip): &(String, std::net::Ipv4Addr)| format!("{ip}  ({name})");
-                    let current = addrs.iter().find(|(_, a)| *a == ip).map(label).unwrap_or_else(|| ip.to_string());
-                    egui::ComboBox::from_id_salt("remote-addr")
-                        .selected_text(current)
-                        .width(190.0)
-                        .show_ui(ui, |ui| {
-                            for a in &addrs {
-                                ui.selectable_value(&mut self.remote.addr_choice, Some(a.1), label(a));
-                            }
-                        })
-                        .response
-                        .on_hover_text(t(
-                            "只在选中的地址上接受连接;手机连不上时换一个试试",
-                            "Only accepts connections on the selected address. If your phone can't connect, try another",
-                        ));
-                }
-                let clients = self.remote.server.as_ref().map(|s| s.clients()).unwrap_or_default();
-                let who = if clients.is_empty() {
-                    t("还没有设备连上", "No devices connected yet").to_string()
-                } else {
-                    vg_core::tr!(
-                        "已连接:{}",
-                        "Connected: {}",
-                        clients.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(t("、", ", "))
-                    )
-                };
-                ui.label(RichText::new(who).font(style::small()).color(if clients.is_empty() { p.text3 } else { p.done }));
+                ui.label(RichText::new(t("用手机相机扫码,或在浏览器里打开", "Scan with your phone's camera, or open in a browser")).color(p.text));
                 ui.horizontal(|ui| {
-                    if kit::button(ui, t("复制链接", "Copy link"), Kind::Secondary, true).clicked() {
-                        ui.ctx().copy_text(url.clone());
-                        self.set_status(t("已复制手机输入链接", "Phone input link copied"), false);
+                    ui.label(RichText::new(&base).monospace().color(p.text));
+                    if kit::button(ui, t("复制", "Copy"), Kind::Secondary, true).clicked() {
+                        ui.ctx().copy_text(base.clone());
+                        self.set_status(t("已复制地址", "Address copied"), false);
                     }
-                    if kit::button(ui, t("作废链接", "Revoke link"), Kind::Danger, true)
-                        .on_hover_text(t(
-                            "换一个新 token:已经连上的手机立即失效(正在执行的那一条会先做完),要重新扫码",
-                            "Generates a new token. Connected phones are cut off immediately (a command already running finishes first) and must scan again",
-                        ))
+                });
+                ui.add_space(2.0);
+                ui.label(RichText::new(t("配对码", "Pairing code")).font(style::small()).color(p.text3));
+                match &code {
+                    Code::Active { code, left } => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(code).monospace().size(24.0).strong().color(p.accent));
+                            if kit::button(ui, t("换一个", "New code"), Kind::Secondary, true)
+                                .on_hover_text(t("旧配对码立即失效;已经配对的设备不受影响", "The old code stops working. Paired devices stay paired"))
+                                .clicked()
+                            {
+                                renew = true;
+                            }
+                        });
+                        let left = left.as_secs();
+                        ui.label(
+                            RichText::new(tr!("{} 分 {:02} 秒后自动更换,用一次就失效", "Changes in {}:{:02}, works once", left / 60, left % 60))
+                                .font(style::small())
+                                .color(p.text3),
+                        );
+                    }
+                    Code::Locked(left) => {
+                        ui.label(
+                            RichText::new(tr!("连错太多次,{} 秒后显示新配对码", "Too many wrong tries. New code in {} s", left.as_secs() + 1))
+                                .color(p.error),
+                        );
+                    }
+                }
+                ui.label(
+                    RichText::new(tr!(
+                        "另一台电脑:打开 CompassOne Client,填地址 {ip}:{port} 和同一个配对码",
+                        "Another computer: open CompassOne Client and enter {ip}:{port} and the same code"
+                    ))
+                    .font(style::small())
+                    .color(p.text2),
+                );
+            });
+        });
+        if renew {
+            self.remote.devices.renew_code();
+        }
+    }
+
+    /// Paired devices: kind, name, connected, what it is, revoke
+    fn device_list(&mut self, ui: &mut egui::Ui, p: &style::Palette) {
+        let devices = self.remote.devices.list();
+        let mut revoke: Option<Device> = None;
+        let mut revoke_all = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("已配对的设备", "Paired devices")).color(p.text));
+            if !devices.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::button(ui, t("全部撤销", "Revoke all"), Kind::Danger, true)
+                        .on_hover_text(t("所有设备都要重新配对", "Every device has to pair again"))
                         .clicked()
                     {
-                        *reset_token = true;
+                        revoke_all = true;
+                    }
+                });
+            }
+        });
+        if devices.is_empty() {
+            ui.label(RichText::new(t("还没有。用上面的二维码或配对码连接一台设备。", "None yet. Use the QR code or pairing code above to connect a device.")).font(style::small()).color(p.text3));
+        }
+        for d in &devices {
+            kit::hairline(ui);
+            let peer = self.remote.device_peer(&d.id);
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
+                kit::dot(ui, r.center(), 4.0, if peer.is_some() { p.done } else { p.text3 }, peer.is_some());
+                let kind = match d.kind {
+                    DeviceKind::Web => t("网页", "Web"),
+                    DeviceKind::Client => "Client",
+                };
+                ui.label(RichText::new(kind).font(style::small()).color(p.text3));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    ui.add(egui::Label::new(RichText::new(&d.name).color(p.text)).truncate());
+                    let mut detail = match peer {
+                        Some(ip) => tr!("已连接 · {ip}", "Connected · {ip}"),
+                        None => ago(d.last_seen),
+                    };
+                    if let Some(info) = &d.info {
+                        detail = format!("{detail} · {}", info.describe());
+                    }
+                    ui.add(egui::Label::new(RichText::new(detail).font(style::small()).color(p.text3)).truncate());
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if kit::button(ui, t("撤销", "Revoke"), Kind::Secondary, true)
+                        .on_hover_text(t("这台设备立即断开(正在执行的那一条会先做完),要重新配对才能再连", "Cut this device off now (a command already running finishes first). It has to pair again to come back"))
+                        .clicked()
+                    {
+                        revoke = Some(d.clone());
                     }
                 });
             });
-        });
-
-        ui.add_space(10.0);
-        kit::hairline(ui);
-        ui.add_space(8.0);
-        self.code_login(ui, p, ip, port);
+        }
+        if let Some(d) = revoke {
+            self.remote.devices.revoke(&d.id);
+            self.set_status(&tr!("已撤销 {}", "Revoked {}", d.name), false);
+        }
+        if revoke_all {
+            self.remote.devices.revoke_all();
+            self.set_status(t("已撤销所有设备", "All devices revoked"), false);
+        }
     }
 
-    /// Without scanning: address + verification code, entered manually in any browser
-    fn code_login(&mut self, ui: &mut egui::Ui, p: &style::Palette, ip: std::net::Ipv4Addr, port: u16) {
-        let Some(code) = self.remote.server.as_ref().map(|s| s.pairing_code()) else { return };
-        let base = vg_remote::base_url(ip, port);
-        // The verification code changes itself after use / a wrong attempt, and the lockout countdown must tick: refresh every second while the popup is open
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-        ui.label(RichText::new(t("或在浏览器里打开地址,输入验证码", "Or open this address in a browser and enter the code")).color(p.text));
-        ui.add_space(4.0);
-        let mut renew = false;
-        egui::Grid::new("remote-code").num_columns(3).spacing(vec2(12.0, 8.0)).show(ui, |ui| {
-            ui.label(RichText::new(t("地址", "Address")).font(style::small()).color(p.text3));
-            ui.label(RichText::new(&base).monospace().size(15.0).color(p.text));
-            if kit::button(ui, t("复制", "Copy"), Kind::Secondary, true).clicked() {
-                ui.ctx().copy_text(base.clone());
-                self.set_status(t("已复制地址", "Address copied"), false);
-            }
-            ui.end_row();
-
-            ui.label(RichText::new(t("验证码", "Code")).font(style::small()).color(p.text3));
-            match &code {
-                vg_remote::PairingCode::Code(c) => {
-                    ui.label(RichText::new(format!("{} {}", &c[..3], &c[3..])).monospace().size(22.0).strong().color(p.accent));
-                    if kit::button(ui, t("换一个", "New code"), Kind::Secondary, true)
-                        .on_hover_text(t("旧验证码立即失效;已经连上的设备不受影响", "The old code stops working. Devices already connected stay connected"))
-                        .clicked()
-                    {
-                        renew = true;
+    /// Which paired Client runs the current pane's agent commands
+    fn executor_picker(&mut self, ui: &mut egui::Ui, p: &style::Palette) {
+        let Some(hub) = self.remote.hub.as_ref() else { return };
+        ui.label(RichText::new(t("执行设备", "Executor")).color(p.text));
+        let Some(pane) = self.ws.active_pane_id() else {
+            ui.label(RichText::new(t("先打开一个终端窗格", "Open a terminal pane first")).color(p.text2));
+            return;
+        };
+        let title = self.ws.panes.get(&pane).map(|p| p.session.display_name()).unwrap_or_default();
+        let clients: Vec<Device> = self.remote.devices.list().into_iter().filter(|d| d.kind == DeviceKind::Client).collect();
+        let current = hub.executor(pane);
+        let mut choice = current.clone();
+        kit::setting_row(
+            ui,
+            &tr!("当前窗格:{title}", "Current pane: {title}"),
+            Some(t("这个窗格里 Claude / Codex 的命令和文件操作在哪台电脑上执行", "Which computer runs the commands and file operations of Claude / Codex in this pane")),
+            |ui| {
+                let name = |id: &Option<String>| match id {
+                    None => t("本机(不转发)", "This computer").to_string(),
+                    Some(id) => clients.iter().find(|d| &d.id == id).map(|d| d.name.clone()).unwrap_or_else(|| "?".into()),
+                };
+                egui::ComboBox::from_id_salt("remote-executor").selected_text(name(&choice)).width(170.0).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut choice, None, name(&None));
+                    for d in &clients {
+                        ui.selectable_value(&mut choice, Some(d.id.clone()), d.name.clone());
                     }
-                }
-                vg_remote::PairingCode::Locked(left) => {
-                    ui.label(
-                        RichText::new(vg_core::tr!(
-                            "连错太多次,{} 秒后显示新验证码",
-                            "Too many wrong tries. New code in {} s",
-                            left.as_secs() + 1
-                        ))
-                        .color(p.error),
-                    );
-                    ui.label("");
+                });
+            },
+        );
+        if clients.is_empty() {
+            ui.label(RichText::new(t("要先用 CompassOne Client 配对一台电脑,才能选它执行。", "Pair a computer with CompassOne Client first to pick it here.")).font(style::small()).color(p.text3));
+        }
+        if choice != current {
+            hub.set_executor(pane, choice.as_deref());
+        }
+        if current.is_some() {
+            let connected = current.as_deref().and_then(|id| hub.peer(id)).is_some();
+            if let Some(info) = hub.info(pane) {
+                ui.label(RichText::new(tr!("远程工作目录:{}", "Remote working directory: {}", info.cwd)).font(style::small()).color(p.text2));
+            }
+            if !connected {
+                ui.label(RichText::new(t("执行设备没连上:请求会等它重连,等不到就失败", "The executor isn't connected: requests wait for it to reconnect, then fail")).font(style::small()).color(p.warn));
+            }
+            let recent = hub.recent(pane);
+            if !recent.is_empty() {
+                let busy = hub.busy(pane);
+                let title = if busy > 0 { tr!("最近的请求(进行中 {})", "Recent requests ({} running)", busy) } else { t("最近的请求", "Recent requests").to_string() };
+                ui.label(RichText::new(title).font(style::small()).color(p.text3));
+                for r in recent.iter().rev().take(6) {
+                    ui.add(egui::Label::new(RichText::new(r).monospace().size(11.5).color(p.text2)).truncate());
                 }
             }
-            ui.end_row();
-        });
-        if let (true, Some(server)) = (renew, self.remote.server.as_ref()) {
-            server.renew_code();
         }
+        ui.label(
+            RichText::new(t(
+                "选好后在这个窗格里重新启动 claude 或 codex 才生效(只对 CompassOne 默认的 zsh 有效)。执行设备在 CompassOne 重启或窗格关闭后清空。",
+                "Restart claude or codex in this pane for the choice to take effect (CompassOne's default zsh only). The choice is cleared when CompassOne restarts or the pane closes.",
+            ))
+            .font(style::small())
+            .color(p.text3),
+        );
+    }
+}
+
+/// "5 分钟前" / "5 min ago"
+fn ago(unix: u64) -> String {
+    let s = vg_link::devices::now_secs().saturating_sub(unix);
+    match s {
+        0..60 => t("刚刚", "just now").to_string(),
+        60..3600 => tr!("{} 分钟前", "{} min ago", s / 60),
+        3600..86400 => tr!("{} 小时前", "{} h ago", s / 3600),
+        _ => tr!("{} 天前", "{} days ago", s / 86400),
     }
 }
 

@@ -414,34 +414,20 @@ impl CompassOneApp {
         {
             self.toggle_insights(crate::insights_panel::Tab::Advice, false);
         }
-        let remote_on = self.remote.server.is_some();
+        let remote_on = self.settings.remote_enabled;
         let tip = if remote_on {
-            t("手机输入(已开启)\n扫码后在手机上向终端输入、看窗格状态", "Phone input (on)\nScan the QR code to type into the terminal and see pane status from your phone")
+            t("远程(已开启)\n在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、输入;可让另一台电脑执行窗格里 Claude / Codex 的命令", "Remote (on)\nSee and type into panes from a phone browser or CompassOne Client on another computer; another computer can run a pane's Claude / Codex commands")
         } else {
-            t("手机输入\n扫码后在手机上向终端输入、看窗格状态(默认关闭)", "Phone input\nScan the QR code to type into the terminal and see pane status from your phone (off by default)")
+            t("远程\n在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、输入(默认关闭)", "Remote\nSee and type into panes from a phone browser or CompassOne Client on another computer (off by default)")
         };
-        let phone = kit::icon_button(ui, Icon::Phone, self.show_remote, tip);
+        let remote = kit::icon_button(ui, Icon::Phone, self.show_remote, tip);
         if remote_on {
-            // When on, a small green dot at the top right, a reminder that a door is open on the LAN
-            let c = phone.rect.right_top() + egui::vec2(-7.0, 7.0);
-            kit::dot(ui, c, 2.5, p.done, false);
+            // When on, a small dot at the top right, a reminder that a door is open on the LAN: green while a device is connected
+            let c = remote.rect.right_top() + egui::vec2(-7.0, 7.0);
+            kit::dot(ui, c, 2.5, if self.remote.any_connected() { p.done } else { p.text3 }, false);
         }
-        if phone.clicked() {
+        if remote.clicked() {
             self.show_remote = !self.show_remote;
-        }
-        let link_on = self.link.hub.is_some();
-        let tip = if link_on {
-            t("客户端模式(已开启)\n另一台电脑执行这个窗格里 Claude / Codex 的命令", "Client mode (on)\nAnother computer runs the commands of Claude / Codex in a pane")
-        } else {
-            t("客户端模式\n让另一台电脑(Mac / Windows)执行这个窗格里 Claude / Codex 的命令", "Client mode\nLet another computer (Mac / Windows) run the commands of Claude / Codex in this pane")
-        };
-        let laptop = kit::icon_button(ui, Icon::Laptop, self.show_link, tip);
-        if link_on {
-            let c = laptop.rect.right_top() + egui::vec2(-7.0, 7.0);
-            kit::dot(ui, c, 2.5, if self.link.any_connected() { p.done } else { p.text3 }, false);
-        }
-        if laptop.clicked() {
-            self.show_link = !self.show_link;
         }
         self.projects_menu(ui);
 
@@ -1388,10 +1374,9 @@ fn quick_chip_width(ui: &Ui, title: &str, run: bool) -> f32 {
 
 /// Top of the shortcuts table: what each icon in the status bar's bottom-right row is (they have no labels; new users could only hover over each to guess)
 fn status_icons_legend(ui: &mut Ui, p: &Palette, two_cols: bool) {
-    let items: [(Icon, &str, &str); 11] = [
+    let items: [(Icon, &str, &str); 10] = [
         (Icon::FolderPlay, t("常用项目", "Projects"), t("进入保存的目录并启动 Claude,也能新建项目", "Open a saved folder and start Claude, or create a project")),
-        (Icon::Phone, t("手机输入", "Phone input"), t("扫码后在手机上向终端打字、看状态灯", "Scan to type into the terminal and see status lights from your phone")),
-        (Icon::Laptop, t("客户端模式", "Client mode"), t("另一台电脑执行窗格里 Claude / Codex 的命令", "Another computer runs a pane's Claude / Codex commands")),
+        (Icon::Phone, t("远程", "Remote"), t("手机浏览器或另一台电脑看窗格、输入,还能替窗格执行命令", "Phone browser or another computer sees and types into panes, and can run a pane's commands")),
         (Icon::Chart, t("用量洞察", "Usage insights"), t("Token 用量、折合费用和省钱建议", "Token usage, estimated cost and savings tips")),
         (Icon::Notes, t("Agent 说明", "Agent instructions"), t("编辑 CLAUDE.md / AGENTS.md,存取模板", "Edit CLAUDE.md / AGENTS.md, save and load templates")),
         (Icon::Blocks, t("加载器", "Loader"), t("把技能、Agent、插件、MCP 加载进当前项目", "Load skills, agents, plugins and MCP into the current project")),

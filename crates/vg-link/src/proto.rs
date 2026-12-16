@@ -3,8 +3,11 @@
 //! Handshake (after TLS):
 //! ```text
 //! pairing:  C → Hello{Pair{nonce_c}}   S → Challenge{nonce_s}   C → Proof{mac_c}   S → Welcome{proof: mac_s, token}
-//! resume:   C → Hello{Resume{token}}   S → Welcome{proof: None, token}                 (certificate already pinned)
+//! resume:   C → Hello{Resume{token}}   S → Welcome{proof: None, token}                 (server key already pinned)
 //! ```
+//! A client pairs with the App, not with a pane. After the handshake the server pushes the pane list ([`ToClient::Panes`])
+//! whenever it changes and the screen of the pane the client watches ([`ToClient::Screen`]); the client picks that pane
+//! with [`ToServer::Watch`]. Panes whose executor device is this client send it [`ToClient::Exec`] requests.
 //! The client proves knowledge of the code first, so a fake server learns nothing it can brute-force within the handshake;
 //! the server then proves it too, so a fake server can't get the client to run commands. Both proofs cover the certificate
 //! fingerprint the client actually saw, so a man in the middle with its own certificate fails both.
@@ -12,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Protocol version: bumped on incompatible changes; the server rejects other versions with a readable reason
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// What the client is: shown on the server and written into the tool descriptions, so the agent uses the right syntax
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,12 +62,15 @@ pub enum ToServer {
     Proof { mac: String },
     /// Result of an [`ToClient::Exec`]; may arrive after a reconnect
     Result { id: u64, out: Output },
-    /// Typed on the client: written into the bound pane as is; `paste` wraps it as a bracketed paste when the pane wants that
+    /// Typed on the client: written into `pane` as is; `paste` wraps it as a bracketed paste when the pane wants that
     Input {
+        pane: u64,
         text: String,
         #[serde(default)]
         paste: bool,
     },
+    /// Mirror this pane from now on
+    Watch { pane: u64 },
     /// The client's working directory changed (shown on the server)
     Cwd { cwd: String },
 }
@@ -86,9 +92,27 @@ pub enum ToClient {
     Exec { id: u64, req: Request },
     /// The caller gave up (timeout / agent interrupted): kill the command if it's still running
     Cancel { id: u64 },
-    Screen(Screen),
-    /// The server ended the binding (unbound, pane closed): forget the token
+    /// The panes on the server, sent again whenever something in the list changes
+    Panes { panes: Vec<PaneInfo> },
+    /// Screen of the watched pane
+    Screen { pane: u64, screen: Screen },
+    /// The server revoked this device: forget the token
     Unbound { reason: String },
+}
+
+/// A pane as the client sees it
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PaneInfo {
+    pub id: u64,
+    /// Tab number (1-based)
+    pub tab: usize,
+    pub title: String,
+    /// `normal` / `busy` / `done` / `waiting`
+    pub status: String,
+    /// Focused on the server
+    pub active: bool,
+    /// This client is the pane's executor device (its agent's commands run here)
+    pub executor: bool,
 }
 
 /// Work the agent asks the client to do
@@ -167,7 +191,7 @@ impl Output {
     }
 }
 
-/// The visible screen of the bound pane, colors already resolved to RGB by the server's theme
+/// The visible screen of a pane, colors already resolved to RGB by the server's theme
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Screen {
     pub cols: u16,
@@ -216,7 +240,11 @@ mod tests {
     fn messages_round_trip() {
         let msgs = vec![
             ToClient::Exec { id: 7, req: Request::Shell { command: "ls".into(), timeout_ms: None } },
-            ToClient::Screen(Screen { cols: 2, rows: 1, lines: vec![vec![Run { col: 0, text: "hi".into(), ..Run::default() }]], ..Screen::default() }),
+            ToClient::Screen {
+                pane: 3,
+                screen: Screen { cols: 2, rows: 1, lines: vec![vec![Run { col: 0, text: "hi".into(), ..Run::default() }]], ..Screen::default() },
+            },
+            ToClient::Panes { panes: vec![PaneInfo { id: 3, tab: 1, title: "p".into(), status: "busy".into(), active: true, executor: true }] },
             ToClient::Welcome { proof: None, token: "t".into(), server: "mac".into() },
         ];
         for m in msgs {

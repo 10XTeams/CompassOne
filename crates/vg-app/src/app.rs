@@ -99,12 +99,9 @@ pub struct CompassOneApp {
     pub(crate) insights: Insights,
     pub(crate) insights_panel: InsightsPanel,
     pub(crate) show_insights: bool,
-    /// Phone input: LAN server and the "Phone input" popup
+    /// Remote: LAN listener for the web page and CompassOne Client, paired devices, and the "Remote" popup
     pub(crate) remote: crate::remote::Remote,
     pub(crate) show_remote: bool,
-    /// Client mode: another computer runs this pane's agent commands (see `vg-link`)
-    pub(crate) link: crate::link::Link,
-    pub(crate) show_link: bool,
     /// File preview (directory tree + file list), one per tab
     pub(crate) files: files::Files,
     pub(crate) jwatch: json_watch_panel::JsonWatch,
@@ -190,8 +187,6 @@ impl CompassOneApp {
             show_insights: false,
             remote: crate::remote::Remote::new(cc.egui_ctx.clone()),
             show_remote: false,
-            link: crate::link::Link::new(cc.egui_ctx.clone()),
-            show_link: false,
             files: files::Files::default(),
             jwatch: json_watch_panel::JsonWatch::default(),
             font_size: config.font_size,
@@ -238,6 +233,10 @@ impl CompassOneApp {
             #[cfg(test)]
             preview_voice: None,
         };
+        // Tests never open a port or a bridge socket unless they turn Remote on themselves (settings.json may have it on)
+        if cfg!(test) {
+            app.settings.remote_enabled = false;
+        }
         app.sync_global_hotkey(&cc.egui_ctx);
         // Tests (screenshots) don't open a port
         if !cfg!(test) {
@@ -258,7 +257,7 @@ impl CompassOneApp {
     fn spawn_pane(&mut self, ctx: &egui::Context, cwd: Option<PathBuf>) -> Option<Pane> {
         // Any initial size will do; the first frame's layout resizes to the actual area
         let size = GridSize { cols: 80, rows: 24, cell_w: 8, cell_h: 16 };
-        match TerminalSession::spawn(ctx, size, self.config.scrollback, &self.settings, self.ws.next_pane_id(), cwd) {
+        match TerminalSession::spawn(ctx, size, self.config.scrollback, &self.settings, self.ws.next_pane_id(), cwd, Some(&self.remote.sock)) {
             Ok(session) => {
                 self.monitor.watch(&session.shared);
                 Some(Pane { session, input: InputState::default(), search: SearchState::default() })
@@ -1038,8 +1037,7 @@ fn zoom_badge(ui: &egui::Ui, area: egui::Rect, p: &style::Palette) {
 impl eframe::App for CompassOneApp {
     /// On quit, write the lines remaining on each pane's screen into the log (done when the pane drops) and hang up the shells; then release the whisper model
     fn on_exit(&mut self) {
-        self.remote.server = None;
-        self.link = crate::link::Link::new(egui::Context::default());
+        self.remote.stop();
         self.ws.panes.clear();
         vg_voice::shutdown();
     }
@@ -1063,7 +1061,6 @@ impl eframe::App for CompassOneApp {
         self.handle_shortcuts(&ctx);
         self.pump(&ctx);
         self.pump_remote();
-        self.pump_link();
         self.prune_files();
         self.watch_tick(&ctx);
         // Panes outside the current tab: not what you're looking at, so advance their status lights as usual
@@ -1126,9 +1123,6 @@ impl eframe::App for CompassOneApp {
         if self.show_remote {
             self.remote_window(&ctx);
         }
-        if self.show_link {
-            self.link_window(&ctx);
-        }
         if self.confirm_quit {
             self.quit_dialog(&ctx);
         }
@@ -1153,9 +1147,6 @@ mod chrome;
 
 #[path = "remote_ui.rs"]
 mod remote_ui;
-
-#[path = "link_ui.rs"]
-mod link_ui;
 
 #[path = "files.rs"]
 mod files;

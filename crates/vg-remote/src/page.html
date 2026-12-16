@@ -59,10 +59,11 @@ textarea:focus{border-color:var(--accent)}
 .pair{display:none;flex:1;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
 .pair h2{margin:0;font-size:18px;font-weight:600}
 .pair p{margin:0;color:var(--text3);font-size:13px;line-height:1.6;max-width:320px}
-.pair input{width:220px;height:54px;border-radius:12px;border:1px solid var(--border);background:var(--chrome);color:var(--text);
-  font:600 26px/1 ui-monospace,Menlo,"SF Mono",monospace;letter-spacing:8px;text-align:center;outline:none}
+.pair input{width:260px;height:54px;border-radius:12px;border:1px solid var(--border);background:var(--chrome);color:var(--text);
+  font:600 24px/1 ui-monospace,Menlo,"SF Mono",monospace;letter-spacing:4px;text-align:center;text-transform:uppercase;outline:none}
+.pair input::placeholder{color:var(--text3);opacity:.5}
 .pair input:focus{border-color:var(--accent)}
-.pair .send{width:220px}
+.pair .send{width:260px}
 .pair .msg{min-height:20px;color:#ffb4ae}
 body.pairing .pair{display:flex}
 body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys,body.pairing .opts,body.pairing #form{display:none}
@@ -77,7 +78,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
 <form class="pair" id="pair">
   <h2 id="pair-title"></h2>
   <p id="pair-hint"></p>
-  <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]*">
+  <input id="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" placeholder="ABCD-EFGH">
   <button class="send" id="pair-go" type="submit"></button>
   <div class="msg" id="pair-msg"></div>
 </form>
@@ -116,7 +117,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   var $ = function (id) { return document.getElementById(id); };
 
   // Static text
-  document.title = t("CompassOne · 手机输入", "CompassOne · Phone input");
+  document.title = t("CompassOne · 远程", "CompassOne · Remote");
   $("conn").querySelector("span").textContent = t("连接中…", "Connecting…");
   $("panes").setAttribute("aria-label", t("窗格", "Panes"));
   $("screen").textContent = t("正在读取窗格…", "Loading panes…");
@@ -129,17 +130,30 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   $("enter-label").textContent = t("发送后回车", "Press Return after sending");
   $("text").placeholder = t("发给终端的内容,可用键盘听写", "Text for the terminal · keyboard dictation works");
   $("send").textContent = t("发送", "Send");
-  $("pair-title").textContent = t("输入验证码", "Enter the code");
-  $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「手机输入」,输入那里显示的 6 位验证码。", "Open Phone input in CompassOne on your computer and enter the 6-digit code shown there.");
+  $("pair-title").textContent = t("输入配对码", "Enter the pairing code");
+  $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「远程」,输入那里显示的 8 位配对码。", "Open Remote in CompassOne on your computer and enter the 8-character code shown there.");
   $("pair-go").textContent = t("连接", "Connect");
 
-  // The token comes from the part after # in the scanned URL (never sent to the server), or is obtained by entering the pairing code. It's stored only in this device's localStorage (survives refresh and add-to-home-screen),
-  // and doesn't stay in the address bar: it's erased as soon as it's read, so copying the URL or taking a screenshot can't carry it away. Invalid once revoked
-  var token = new URLSearchParams(location.hash.slice(1)).get("t") || localStorage.getItem("vg-token") || "";
+  // A scanned QR code carries the pairing code after # (never sent to the server); it's erased from the address bar right
+  // away, so copying the URL or taking a screenshot can't carry it off. Pairing gives this browser its own token, kept
+  // only in this device's localStorage (survives refresh and add-to-home-screen). It stops working once revoked on the computer
+  var hashCode = new URLSearchParams(location.hash.slice(1)).get("c") || "";
+  var token = localStorage.getItem("vg-token") || "";
   if (location.hash || location.search) history.replaceState(null, "", "/");
   function setToken(tok) {
     token = tok;
     if (tok) localStorage.setItem("vg-token", tok); else localStorage.removeItem("vg-token");
+  }
+  function normCode(c) { return c.toUpperCase().replace(/[\s-]/g, ""); }
+
+  // Short name shown in the computer's device list: "iPhone · Safari"
+  function deviceName() {
+    var ua = navigator.userAgent;
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+      /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+    var br = /Edg\//.test(ua) ? "Edge" : /Firefox|FxiOS/.test(ua) ? "Firefox" : /CriOS|Chrome/.test(ua) ? "Chrome" :
+      /Safari/.test(ua) ? "Safari" : "";
+    return [os, br].filter(Boolean).join(" · ") || t("浏览器", "Browser");
   }
 
   // No token, or the token has been revoked: show the pairing-code input
@@ -152,12 +166,9 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     $("pair-msg").textContent = msg || "";
     $("code").focus();
   }
-  $("pair").addEventListener("submit", function (ev) {
-    ev.preventDefault();
-    var code = $("code").value.replace(/\D/g, "");
-    if (code.length !== 6) { $("pair-msg").textContent = t("验证码是 6 位数字", "The code is 6 digits"); return; }
+  function pair(code) {
     $("pair-go").disabled = true;
-    fetch("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }), cache: "no-store" })
+    fetch("/api/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code, name: deviceName() }), cache: "no-store" })
       .then(function (r) { return r.json().then(function (j) { return { status: r.status, body: j }; }); })
       .then(function (res) {
         if (res.status === 200 && res.body.token) {
@@ -166,17 +177,26 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
           $("pair-msg").textContent = "";
           document.body.classList.remove("pairing");
           poll(true);
-        } else if (res.status === 429) {
-          $("pair-msg").textContent = t("错误次数太多,验证码已更换。请 " + res.body.retry + " 秒后输入电脑上的新验证码。",
-            "Too many wrong tries; the code has changed. Enter the new code from your computer in " + res.body.retry + " s.");
+          return;
+        }
+        document.body.classList.add("pairing");
+        if (res.status === 429) {
+          $("pair-msg").textContent = t("错误次数太多,配对暂停了。请 " + res.body.retry + " 秒后输入电脑上的新配对码。",
+            "Too many wrong tries; pairing is paused. Enter the new code from your computer in " + res.body.retry + " s.");
         } else if (res.status === 403) {
-          $("pair-msg").textContent = t("验证码不对,还能试 " + res.body.left + " 次。", "Wrong code. " + res.body.left + " tries left.");
+          $("pair-msg").textContent = t("配对码不对或已过期,还能试 " + res.body.left + " 次。", "Wrong or expired code. " + res.body.left + " tries left.");
         } else {
           $("pair-msg").textContent = t("连接失败,请重试。", "Couldn't connect. Try again.");
         }
       })
-      .catch(function () { $("pair-msg").textContent = t("连不上电脑:确认在同一个 Wi-Fi,且「手机输入」开着。", "Can't reach your computer. Check you're on the same Wi-Fi and Phone input is on."); })
+      .catch(function () { document.body.classList.add("pairing"); $("pair-msg").textContent = t("连不上电脑:确认在同一个 Wi-Fi,且「远程」开着。", "Can't reach your computer. Check you're on the same Wi-Fi and Remote is on."); })
       .then(function () { $("pair-go").disabled = false; });
+  }
+  $("pair").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var code = normCode($("code").value);
+    if (code.length !== 8) { $("pair-msg").textContent = t("配对码是 8 位字母和数字,像 ABCD-EFGH", "The code has 8 letters and digits, like ABCD-EFGH"); return; }
+    pair(code);
   });
 
   var selected = Number(sessionStorage.getItem("vg-pane")) || null;
@@ -291,11 +311,13 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
       banner("");
     }).catch(function (e) {
       if (e && e.forbidden) {
-        askCode(t("链接无效或已作废,请重新扫码或输入验证码。", "This link is invalid or has been revoked. Scan again or enter the code."));
+        // Scanned a code while holding a stale token: pair with the scanned code instead
+        if (hashCode) { var c = hashCode; hashCode = ""; setToken(""); pair(c); }
+        else askCode(t("这台设备已在电脑上撤销,或配对已失效。请重新扫码或输入配对码。", "This device was revoked on your computer, or its pairing expired. Scan again or enter the code."));
         return "stop";
       } else {
         setConn(false, t("连不上", "Offline"));
-        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「手机输入」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Phone input is on in CompassOne."));
+        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「远程」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Remote is on in CompassOne."));
       }
     }).then(function (stop) {
       polling = false;
@@ -307,7 +329,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   function command(c) {
     return api("POST", "/api/command", c).then(function () { setTimeout(function () { poll(true); }, 250); })
       .catch(function (e) {
-        if (e && e.forbidden) askCode(t("链接已作废,请重新扫码或输入验证码。", "This link has been revoked. Scan again or enter the code."));
+        if (e && e.forbidden) askCode(t("这台设备已在电脑上撤销,请重新扫码或输入配对码。", "This device was revoked on your computer. Scan again or enter the code."));
         else banner(t("发送失败,请重试。", "Couldn't send. Try again."));
         throw e;
       });
@@ -341,8 +363,10 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     }
   });
 
-  if (!token) askCode();
-  else { setToken(token); poll(true); }
+  // Already paired: keep using the token (a scanned code is only used if the token turns out stale)
+  if (token) poll(true);
+  else if (hashCode) { var c0 = hashCode; hashCode = ""; pair(c0); }
+  else askCode();
 })();
 </script>
 </body>

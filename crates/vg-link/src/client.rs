@@ -1,4 +1,5 @@
-//! Client side session: connect (pair or resume), run what the server asks, mirror its screen, reconnect when the link drops.
+//! Client side session: connect (pair or resume), run what the server asks, mirror the pane it watches, reconnect when
+//! the link drops.
 //!
 //! Commands keep running while the link is down; their results are queued and sent after the reconnect, so the agent
 //! still gets them if it is waiting.
@@ -13,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::exec::Executor;
 use crate::pair::{self, Role};
-use crate::proto::{Auth, Output, Request, Screen, ToClient, ToServer, VERSION};
+use crate::proto::{Auth, Output, PaneInfo, Request, Screen, ToClient, ToServer, VERSION};
 use crate::tls::{client_config, Expect};
 use crate::wire::{Link, LinkSender};
 
@@ -35,6 +36,9 @@ pub struct Pairing {
     pub token: String,
     pub fingerprint: String,
     pub server: String,
+    /// Protocol version it was made with: pairings from an incompatible version are dropped on load
+    #[serde(default)]
+    pub version: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +47,7 @@ pub enum Conn {
     Connected { server: String },
     /// Link dropped; retrying in the background
     Reconnecting { reason: String },
-    /// Gave up: wrong code, binding ended, certificate changed… The user has to act
+    /// Gave up: wrong code, device revoked, certificate changed… The user has to act
     Stopped { reason: String },
 }
 
@@ -83,7 +87,11 @@ struct Shared {
     notify: Arc<dyn Fn() + Send + Sync>,
     conn: Mutex<Conn>,
     link: Mutex<Option<LinkSender<ToServer>>>,
-    screen: Mutex<(u64, Option<Screen>)>,
+    /// (generation, pane, screen)
+    screen: Mutex<(u64, Option<u64>, Option<Screen>)>,
+    panes: Mutex<Vec<PaneInfo>>,
+    /// Pane the user picked to mirror (sent again after a reconnect)
+    watch: Mutex<Option<u64>>,
     activity: Mutex<VecDeque<Activity>>,
     events: Mutex<Vec<Event>>,
     unsent: Mutex<Vec<(u64, Output)>>,
@@ -128,7 +136,9 @@ impl Session {
             notify: Arc::new(notify),
             conn: Mutex::new(Conn::Connecting),
             link: Mutex::new(None),
-            screen: Mutex::new((0, None)),
+            screen: Mutex::new((0, None, None)),
+            panes: Mutex::new(Vec::new()),
+            watch: Mutex::new(None),
             activity: Mutex::new(VecDeque::new()),
             events: Mutex::new(Vec::new()),
             unsent: Mutex::new(Vec::new()),
@@ -148,7 +158,26 @@ impl Session {
 
     /// (generation, screen): the generation changes with every new screen
     pub fn screen(&self) -> (u64, Option<Screen>) {
-        self.shared.screen.lock().unwrap().clone()
+        let s = self.shared.screen.lock().unwrap();
+        (s.0, s.2.clone())
+    }
+
+    /// The pane the mirrored screen belongs to
+    pub fn screen_pane(&self) -> Option<u64> {
+        self.shared.screen.lock().unwrap().1
+    }
+
+    /// The server's panes (`executor`: this computer runs that pane's agent commands)
+    pub fn panes(&self) -> Vec<PaneInfo> {
+        self.shared.panes.lock().unwrap().clone()
+    }
+
+    /// Mirror `pane` from now on
+    pub fn watch(&self, pane: u64) {
+        *self.shared.watch.lock().unwrap() = Some(pane);
+        if let Some(l) = self.shared.link.lock().unwrap().as_ref() {
+            l.send(&ToServer::Watch { pane });
+        }
     }
 
     pub fn activity(&self) -> Vec<Activity> {
@@ -182,7 +211,7 @@ impl Session {
         }
     }
 
-    /// Typed on the client: goes into the server pane
+    /// Typed on the client: goes into the pane being mirrored
     pub fn send_input(&self, text: &str) -> bool {
         self.send(text, false)
     }
@@ -193,7 +222,8 @@ impl Session {
     }
 
     fn send(&self, text: &str, paste: bool) -> bool {
-        self.shared.link.lock().unwrap().as_ref().is_some_and(|l| l.send(&ToServer::Input { text: text.to_string(), paste }))
+        let Some(pane) = self.screen_pane() else { return false };
+        self.shared.link.lock().unwrap().as_ref().is_some_and(|l| l.send(&ToServer::Input { pane, text: text.to_string(), paste }))
     }
 
     pub fn executor(&self) -> &Arc<Executor> {
@@ -337,7 +367,7 @@ fn connect(target: &Target, shared: &Shared) -> Result<Connected, Fail> {
                 Some(ToClient::Welcome { proof: Some(proof), token, server })
                     if pair::verify(code, Role::Server, &fingerprint, &nonce_c, &nonce_s, &proof) =>
                 {
-                    let pairing = Pairing { addr, token, fingerprint, server: server.clone() };
+                    let pairing = Pairing { addr, token, fingerprint, server: server.clone(), version: VERSION };
                     Ok((link, server, Some(pairing)))
                 }
                 Some(ToClient::Welcome { .. }) => Err(Fail::Refused {
@@ -359,9 +389,12 @@ fn connect(target: &Target, shared: &Shared) -> Result<Connected, Fail> {
     }
 }
 
-/// Returns Some(reason) when the server ended the binding; None when the link just dropped
+/// Returns Some(reason) when the server revoked this device; None when the link just dropped
 fn connected(link: Link<ToServer, ToClient>, shared: &Arc<Shared>) -> Option<String> {
     *shared.link.lock().unwrap() = Some(link.sender());
+    if let Some(pane) = *shared.watch.lock().unwrap() {
+        link.send(&ToServer::Watch { pane });
+    }
     for (id, out) in std::mem::take(&mut *shared.unsent.lock().unwrap()) {
         if !link.send(&ToServer::Result { id, out: out.clone() }) {
             shared.unsent.lock().unwrap().push((id, out));
@@ -381,10 +414,12 @@ fn connected(link: Link<ToServer, ToClient>, shared: &Arc<Shared>) -> Option<Str
                     c.store(true, Ordering::SeqCst);
                 }
             }
-            Some(ToClient::Screen(s)) => {
+            Some(ToClient::Screen { pane, screen: s }) => {
                 let mut screen = shared.screen.lock().unwrap();
-                screen.0 += 1;
-                screen.1 = Some(s);
+                *screen = (screen.0 + 1, Some(pane), Some(s));
+            }
+            Some(ToClient::Panes { panes }) => {
+                *shared.panes.lock().unwrap() = panes;
             }
             Some(ToClient::Unbound { reason }) => break Some(pick(&reason)),
             Some(_) => {}

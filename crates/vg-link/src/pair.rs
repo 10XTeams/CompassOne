@@ -47,9 +47,55 @@ pub fn new_nonce() -> String {
     hex(&random_bytes::<16>())
 }
 
-/// SHA-256 of the certificate DER, hex
+/// SHA-256 of the certificate's public key (its SubjectPublicKeyInfo), hex. Pinning the key rather than the whole
+/// certificate lets CompassOne renew the certificate (new dates, new LAN addresses) without breaking paired clients.
+/// Falls back to the whole DER when the certificate can't be walked (both sides compute it the same way).
 pub fn fingerprint(cert_der: &[u8]) -> String {
-    hex(digest::digest(&digest::SHA256, cert_der).as_ref())
+    hex(digest::digest(&digest::SHA256, spki(cert_der).unwrap_or(cert_der)).as_ref())
+}
+
+/// SHA-256 of a token, hex: what the device store keeps instead of the token
+pub fn token_hash(token: &str) -> String {
+    hex(digest::digest(&digest::SHA256, token.as_bytes()).as_ref())
+}
+
+/// (tag, contents, whole element, rest)
+type Element<'a> = (u8, &'a [u8], &'a [u8], &'a [u8]);
+
+/// One DER element
+fn element(b: &[u8]) -> Option<Element<'_>> {
+    let tag = *b.first()?;
+    let first = *b.get(1)? as usize;
+    let (len, head) = if first < 0x80 {
+        (first, 2)
+    } else {
+        let n = first & 0x7f;
+        if n == 0 || n > 4 {
+            return None;
+        }
+        let mut len = 0usize;
+        for i in 0..n {
+            len = (len << 8) | *b.get(2 + i)? as usize;
+        }
+        (len, 2 + n)
+    };
+    let end = head.checked_add(len)?;
+    (end <= b.len()).then(|| (tag, &b[head..end], &b[..end], &b[end..]))
+}
+
+/// Certificate → tbsCertificate → (optional [0] version), serial, signature, issuer, validity, subject, **SPKI**
+fn spki(cert: &[u8]) -> Option<&[u8]> {
+    let (0x30, cert, _, _) = element(cert)? else { return None };
+    let (0x30, tbs, _, _) = element(cert)? else { return None };
+    let mut rest = tbs;
+    if rest.first() == Some(&0xa0) {
+        rest = element(rest)?.3;
+    }
+    for _ in 0..5 {
+        rest = element(rest)?.3;
+    }
+    let (0x30, _, whole, _) = element(rest)? else { return None };
+    Some(whole)
 }
 
 /// `AB:CD:…` first 8 bytes, for showing on screen
@@ -69,7 +115,7 @@ pub fn proof(code: &str, role: Role, fingerprint: &str, nonce_c: &str, nonce_s: 
         Role::Client => "client",
         Role::Server => "server",
     };
-    let msg = format!("compassone-link-v1|{role}|{fingerprint}|{nonce_c}|{nonce_s}");
+    let msg = format!("compassone-link-v2|{role}|{fingerprint}|{nonce_c}|{nonce_s}");
     hex(hmac::sign(&key, msg.as_bytes()).as_ref())
 }
 
@@ -111,5 +157,16 @@ mod tests {
         assert!(!verify("ABCDEFGH", Role::Server, "fp", "nc", "ns", &p));
         assert!(!verify("ABCDEFGH", Role::Client, "other-fp", "nc", "ns", &p));
         assert!(!verify("ABCDEFGH", Role::Client, "fp", "nc", "other", &p));
+    }
+
+    #[test]
+    fn fingerprint_covers_the_key_not_the_certificate() {
+        let (cert, _) = crate::wire::test_cert::pair();
+        let key = spki(&cert).expect("walks the test certificate");
+        assert_eq!(key[0], 0x30);
+        assert_eq!(fingerprint(&cert), hex(digest::digest(&digest::SHA256, key).as_ref()));
+        // Garbage falls back to hashing the bytes as they are
+        assert_eq!(fingerprint(b"xyz"), hex(digest::digest(&digest::SHA256, b"xyz").as_ref()));
+        assert_eq!(token_hash("a").len(), 64);
     }
 }

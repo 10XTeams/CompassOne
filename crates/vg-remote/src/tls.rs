@@ -1,10 +1,14 @@
-//! HTTPS: a locally generated self-signed certificate (ECDSA P-256), stored in the config directory and reused.
+//! TLS identity of the Remote listener: a locally generated self-signed certificate (ECDSA P-256), stored in the
+//! config directory and reused by the web page and by CompassOne Clients.
 //!
-//! A trusted certificate isn't obtainable on a LAN, and a self-signed one doesn't stop an active MITM (the phone will still tap "continue"),
-//! but it does stop passive sniffing on the same network: tokens, codes, screen contents, and sent commands no longer cross the network in plaintext.
+//! A trusted certificate isn't obtainable on a LAN, and a self-signed one doesn't stop an active MITM on the web page
+//! (the phone will still tap "continue"), but it does stop passive sniffing: tokens, codes, screens and commands never
+//! cross the network in plaintext. Clients are stronger: they pin the server's *key* (see `vg_link::pair::fingerprint`).
 //!
-//! The certificate's IPs (SAN) must cover the address in the QR code; iOS also requires validity of at most 825 days and the serverAuth usage;
-//! a new one is issued when the address changes or expiry is near (the phone will warn once more that the certificate is untrusted). The certificate DER is hand-written, without pulling in rcgen.
+//! The identity is stable: it is NOT reissued when the LAN address changes (browsers warn about a self-signed
+//! certificate anyway, so an address missing from the SAN changes nothing). Near expiry the certificate is re-signed
+//! with the same key, so pinned clients keep working. iOS requires validity of at most 825 days and the serverAuth
+//! usage. The certificate DER is hand-written, without pulling in rcgen.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -36,14 +40,15 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Usable for `ip` and not expiring soon
-    pub fn covers(&self, ip: Ipv4Addr) -> bool {
-        self.ips.contains(&ip) && now_secs() + RENEW_BEFORE.as_secs() < self.not_after
+    /// Not expiring soon
+    pub fn fresh(&self) -> bool {
+        now_secs() + RENEW_BEFORE.as_secs() < self.not_after
     }
 
+    /// Server config for the shared listener: offers the client protocol and HTTP/1.1 over ALPN
     pub fn server_config(&self) -> io::Result<Arc<rustls::ServerConfig>> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ServerConfig::builder_with_provider(provider)
+        let mut config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(io::Error::other)?
             .with_no_client_auth()
@@ -52,11 +57,12 @@ impl Identity {
                 PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key.clone())),
             )
             .map_err(io::Error::other)?;
+        config.alpn_protocols = vec![vg_link::ALPN.to_vec(), b"http/1.1".to_vec()];
         Ok(Arc::new(config))
     }
 }
 
-/// On-disk format: `<dir>/remote-tls.json`, readable only by the owner
+/// On-disk format: `<dir>/link-tls.json` (the name predates the shared listener), readable only by the owner
 #[derive(Serialize, Deserialize)]
 struct Stored {
     cert: String,
@@ -65,68 +71,42 @@ struct Stored {
     not_after: u64,
 }
 
-const FILE: &str = "remote-tls.json";
+pub const FILE: &str = "link-tls.json";
 
-/// Reads the stored certificate; if it doesn't cover the addresses in `ips` or is about to expire, generates and saves a new one for `ips`
+/// The stored identity; created on first use, re-signed with the same key (covering `ips`) when expiry is near
 pub fn load_or_create(dir: &Path, ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let path = dir.join(FILE);
     let stored = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).and_then(|s| {
         Some(Identity { cert: unhex(&s.cert)?, key: unhex(&s.key)?, ips: s.ips, not_after: s.not_after })
     });
-    if let Some(id) = stored {
-        if ips.iter().all(|ip| id.covers(*ip)) {
-            return Ok(id);
-        }
-    }
-    let id = generate(ips)?;
+    let id = match stored {
+        Some(id) if id.fresh() => return Ok(id),
+        Some(old) => generate_with_key(Some(&old.key), ips)?,
+        None => generate(ips)?,
+    };
     std::fs::create_dir_all(dir)?;
     let json = serde_json::to_vec_pretty(&Stored { cert: hex(&id.cert), key: hex(&id.key), ips: id.ips.clone(), not_after: id.not_after })
         .map_err(io::Error::other)?;
-    write_private(&path, &json)?;
+    vg_link::devices::write_private(&path, &json)?;
     Ok(id)
-}
-
-/// Long-lived identity for the client link (`<dir>/<file>`): clients pin its fingerprint, so it is never replaced
-/// while the file is readable (IP addresses and expiry don't matter: the client checks the fingerprint, not the name or dates)
-pub fn load_or_create_pinned(dir: &Path, file: &str) -> io::Result<Identity> {
-    let path = dir.join(file);
-    let stored = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).and_then(|s| {
-        Some(Identity { cert: unhex(&s.cert)?, key: unhex(&s.key)?, ips: s.ips, not_after: s.not_after })
-    });
-    if let Some(id) = stored {
-        return Ok(id);
-    }
-    let id = generate(&[])?;
-    std::fs::create_dir_all(dir)?;
-    let json = serde_json::to_vec_pretty(&Stored { cert: hex(&id.cert), key: hex(&id.key), ips: id.ips.clone(), not_after: id.not_after })
-        .map_err(io::Error::other)?;
-    write_private(&path, &json)?;
-    Ok(id)
-}
-
-#[cfg(unix)]
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-    let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path)?;
-    // mode has no effect if the file already existed, so set it explicitly
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    f.write_all(data)
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
-    std::fs::write(path, data)
 }
 
 /// Generates a new self-signed certificate covering `ips` (plus 127.0.0.1)
 pub fn generate(ips: &[Ipv4Addr]) -> io::Result<Identity> {
+    generate_with_key(None, ips)
+}
+
+/// Same, signed with an existing PKCS#8 key (renewal keeps the key clients pinned), or a new key when None
+pub fn generate_with_key(key: Option<&[u8]>, ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let rng = SystemRandom::new();
     fn fail(e: impl std::fmt::Display) -> io::Error {
         io::Error::other(format!("ring: {e}"))
     }
-    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(fail)?;
-    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).map_err(fail)?;
+    let pkcs8 = match key {
+        Some(k) => k.to_vec(),
+        None => EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(fail)?.as_ref().to_vec(),
+    };
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &pkcs8, &rng).map_err(fail)?;
 
     let mut ips: Vec<Ipv4Addr> = ips.to_vec();
     if !ips.contains(&Ipv4Addr::LOCALHOST) {
@@ -142,7 +122,7 @@ pub fn generate(ips: &[Ipv4Addr]) -> io::Result<Identity> {
     let tbs = tbs_certificate(&serial, &ips, not_before, not_after, pair.public_key().as_ref());
     let sig = pair.sign(&rng, &tbs).map_err(fail)?;
     let cert = seq(&[&tbs, &ECDSA_SHA256, &bit_string(sig.as_ref())]);
-    Ok(Identity { cert, key: pkcs8.as_ref().to_vec(), ips, not_after })
+    Ok(Identity { cert, key: pkcs8, ips, not_after })
 }
 
 fn now_secs() -> u64 {
@@ -267,8 +247,7 @@ mod tests {
     fn certificate_parses_and_loads() {
         let ip = Ipv4Addr::new(192, 168, 1, 23);
         let id = generate(&[ip]).unwrap();
-        assert!(id.covers(ip) && id.covers(Ipv4Addr::LOCALHOST));
-        assert!(!id.covers(Ipv4Addr::new(10, 0, 0, 1)));
+        assert!(id.fresh() && id.ips.contains(&ip) && id.ips.contains(&Ipv4Addr::LOCALHOST));
         // webpki parses strictly: a wrong structure errors here
         let der = CertificateDer::from(id.cert.clone());
         let ee = webpki::EndEntityCert::try_from(&der).expect("证书 DER 能被 webpki 解析");
@@ -277,21 +256,27 @@ mod tests {
     }
 
     #[test]
-    fn stored_identity_is_reused_until_address_changes() {
-        let dir = std::env::temp_dir().join(format!("vg-remote-tls-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn stored_identity_is_stable_and_renews_with_the_same_key() {
+        let dir = tempfile::tempdir().unwrap();
         let a = Ipv4Addr::new(192, 168, 1, 23);
-        let first = load_or_create(&dir, &[a]).unwrap();
-        let again = load_or_create(&dir, &[a]).unwrap();
-        assert_eq!(first.cert, again.cert);
-        let moved = load_or_create(&dir, &[Ipv4Addr::new(10, 0, 0, 5)]).unwrap();
-        assert_ne!(first.cert, moved.cert);
+        let first = load_or_create(dir.path(), &[a]).unwrap();
+        // A new LAN address doesn't reissue it
+        let moved = load_or_create(dir.path(), &[Ipv4Addr::new(10, 0, 0, 5)]).unwrap();
+        assert_eq!(first.cert, moved.cert);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.join(FILE)).unwrap().permissions().mode();
+            let mode = std::fs::metadata(dir.path().join(FILE)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        let _ = std::fs::remove_dir_all(&dir);
+        // Near expiry: a new certificate around the same key, so the pinned fingerprint doesn't change
+        let path = dir.path().join(FILE);
+        let mut stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        stored["not_after"] = serde_json::json!(now_secs() + 3600);
+        std::fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        let renewed = load_or_create(dir.path(), &[a]).unwrap();
+        assert!(renewed.fresh() && renewed.cert != first.cert && renewed.key == first.key);
+        assert_eq!(vg_link::pair::fingerprint(&renewed.cert), vg_link::pair::fingerprint(&first.cert));
+        assert_ne!(vg_link::pair::fingerprint(&generate(&[a]).unwrap().cert), vg_link::pair::fingerprint(&first.cert));
     }
 }

@@ -1,33 +1,27 @@
-//! The App side of client mode (see `vg-link`): runs the hub while any pane is bound, hands it pane screens and input,
-//! and writes the extra claude / codex arguments next to each bound pane's state file so the zsh wrappers pick them up.
-//!
-//! The listener only runs while at least one pane is bound: no open port when the feature isn't in use.
+//! Executor devices, App side: the `compassone mcp` bridge entry point, the per-pane environment, and the extra
+//! claude / codex arguments written next to the state file of every pane that has an executor device, so the zsh
+//! wrappers pick them up. The listener, hub and pane registry live in [`crate::remote`].
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
-use vg_core::Theme;
-use vg_link::proto::{ClientInfo, Screen};
-use vg_link::server::{Hub, Panes};
+use vg_link::proto::ClientInfo;
 
-use crate::terminal::session::PaneHandle;
-
-/// Certificate the clients pin (separate from phone input's, which is reissued when the address changes)
-const IDENTITY_FILE: &str = "link-tls.json";
-
-/// Local socket the `compassone mcp` bridges connect to (one per App process)
-pub fn socket_path() -> PathBuf {
-    vg_core::paths::run_dir().join(format!("link-{}.sock", std::process::id()))
+/// A fresh path for the local socket the `compassone mcp` bridges connect to: one per App instance (tests run several
+/// in one process, and each must keep its own socket)
+pub fn new_socket_path() -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pid = std::process::id();
+    vg_core::paths::run_dir().join(if n == 0 { format!("link-{pid}.sock") } else { format!("link-{pid}-{n}.sock") })
 }
 
-/// Extra environment for every pane's shell: which pane it is and how the bridge reaches the App
-pub fn pane_environment(pane: u64) -> Vec<(String, String)> {
-    let mut env = vec![
-        ("COMPASSONE_PANE".to_string(), pane.to_string()),
-        ("COMPASSONE_LINK_SOCK".to_string(), socket_path().to_string_lossy().into_owned()),
-    ];
+/// Extra environment for every pane's shell: which pane it is and how the bridge reaches the App (`sock`: the App's socket)
+pub fn pane_environment(pane: u64, sock: Option<&Path>) -> Vec<(String, String)> {
+    let mut env = vec![("COMPASSONE_PANE".to_string(), pane.to_string())];
+    if let Some(sock) = sock {
+        env.push(("COMPASSONE_LINK_SOCK".to_string(), sock.to_string_lossy().into_owned()));
+    }
     if let Ok(exe) = std::env::current_exe() {
         env.push(("COMPASSONE_BIN".to_string(), exe.to_string_lossy().into_owned()));
     }
@@ -63,173 +57,33 @@ pub fn run_mcp_from_args() -> Option<i32> {
     }
 }
 
-/// Panes the hub may touch, refreshed by the UI thread every frame
-#[derive(Default)]
-pub(crate) struct LinkPanes {
-    panes: Mutex<HashMap<u64, (PaneHandle, String)>>,
-    theme: Mutex<Option<Theme>>,
-}
-
-impl Panes for LinkPanes {
-    fn write(&self, pane: u64, text: &str, paste: bool) -> bool {
-        let Some(h) = self.panes.lock().unwrap().get(&pane).map(|(h, _)| h.clone()) else { return false };
-        if paste {
-            h.paste(text);
-        } else {
-            h.write(text.as_bytes().to_vec());
-        }
-        true
-    }
-
-    fn screen(&self, pane: u64) -> Option<Screen> {
-        let (h, title) = self.panes.lock().unwrap().get(&pane).cloned()?;
-        let theme = self.theme.lock().unwrap().clone().unwrap_or(Theme::DARK);
-        Some(h.link_screen(&theme, &title))
-    }
-}
-
-pub(crate) struct Link {
-    pub hub: Option<Hub>,
-    #[cfg(unix)]
-    ipc: Option<vg_link::ipc::IpcServer>,
-    pub panes: Arc<LinkPanes>,
-    /// Why the listener couldn't start
-    pub error: Option<String>,
-    /// Address and port being listened on
-    pub listening: Option<(Ipv4Addr, u16)>,
-    /// Argument files written per bound pane (content, so unchanged files aren't rewritten every frame)
+/// Argument files written per pane with an executor device (content, so unchanged files aren't rewritten every frame)
+pub(crate) struct ArgsFiles {
+    /// The App's bridge socket
+    sock: PathBuf,
     written: HashMap<u64, (PathBuf, String)>,
-    ctx: egui::Context,
 }
 
-impl Link {
-    pub fn new(ctx: egui::Context) -> Link {
-        Link {
-            hub: None,
-            #[cfg(unix)]
-            ipc: None,
-            panes: Arc::new(LinkPanes::default()),
-            error: None,
-            listening: None,
-            written: HashMap::new(),
-            ctx,
-        }
+impl ArgsFiles {
+    pub fn new(sock: PathBuf) -> ArgsFiles {
+        ArgsFiles { sock, written: HashMap::new() }
     }
 
-    /// Start listening on `ip:port` (restarting if either changed). Restarting drops existing bindings
-    fn ensure(&mut self, ip: Ipv4Addr, port: u16) -> Result<(), String> {
-        if self.hub.is_some() && self.listening.is_some_and(|(i, p)| i == ip && (p == port || port == 0)) {
-            return Ok(());
-        }
-        self.stop();
-        // Tests keep the certificate in memory instead of the user's config directory
-        let identity = if cfg!(test) {
-            vg_remote::tls::generate(&[])
-        } else {
-            vg_remote::tls::load_or_create_pinned(&vg_core::paths::config_dir(), IDENTITY_FILE)
-        }
-        .map_err(|e| e.to_string())?;
-        let tls = identity.server_config().map_err(|e| e.to_string())?;
-        let fingerprint = vg_link::pair::fingerprint(&identity.cert);
-        let hub = Hub::start(ip, port, tls, fingerprint, self.panes.clone()).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AddrInUse {
-                vg_core::tr!("端口 {port} 已被占用,在设置里换一个端口再试", "Port {port} is already in use. Pick another port in Settings")
-            } else {
-                vg_core::tr!("无法开始监听 {ip}:{port}:{e}", "Couldn't start listening on {ip}:{port}: {e}")
-            }
-        })?;
-        let ctx = self.ctx.clone();
-        hub.set_on_change(move || ctx.request_repaint());
-        #[cfg(unix)]
-        {
-            let _ = std::fs::create_dir_all(vg_core::paths::run_dir());
-            self.ipc = Some(vg_link::ipc::IpcServer::start(&socket_path(), hub.handle()).map_err(|e| e.to_string())?);
-        }
-        // The real port (differs from `port` when it was 0)
-        self.listening = Some((ip, hub.addr().port()));
-        self.hub = Some(hub);
-        Ok(())
-    }
-
-    fn stop(&mut self) {
-        #[cfg(unix)]
-        {
-            self.ipc = None;
-        }
-        self.hub = None;
-        self.listening = None;
-        // Don't keep closed panes alive through stale handles
-        self.panes.panes.lock().unwrap().clear();
-    }
-
-    /// Bind `pane`: starts the listener if needed. Returns the pairing code (None when a client already paired)
-    pub fn bind(&mut self, pane: u64, ip: Ipv4Addr, port: u16) -> Option<String> {
-        match self.ensure(ip, port) {
-            Ok(()) => {
-                self.error = None;
-                self.hub.as_ref().and_then(|h| h.bind(pane))
-            }
-            Err(e) => {
-                self.error = Some(e);
-                None
-            }
-        }
-    }
-
-    pub fn unbind(&mut self, pane: u64) {
-        if let Some(h) = &self.hub {
-            h.unbind(pane, "在 CompassOne 上解除了绑定 / unbound in CompassOne");
-        }
-    }
-
-    pub fn status(&self, pane: u64) -> Option<vg_link::server::Status> {
-        self.hub.as_ref().and_then(|h| h.status(pane))
-    }
-
-    /// Any bound pane has a client connected right now (status bar dot)
-    pub fn any_connected(&self) -> bool {
-        self.hub.as_ref().is_some_and(|h| h.bound_panes().iter().any(|p| h.status(*p).is_some_and(|s| s.connected)))
-    }
-
-    /// Every frame: pane handles and theme for the hub, argument files for the wrappers; stop listening once nothing is bound
-    pub fn sync(&mut self, panes: Vec<(u64, PaneHandle, String)>, theme: &Theme) {
-        let Some(hub) = &self.hub else {
-            self.clear_written(&[]);
-            return;
-        };
-        *self.panes.theme.lock().unwrap() = Some(theme.clone());
-        let bound = hub.bound_panes();
-        let mut files = Vec::new();
-        {
-            let mut map = self.panes.panes.lock().unwrap();
-            map.clear();
-            for (id, handle, title) in panes {
-                if bound.contains(&id) {
-                    files.push((id, handle.state_file().to_path_buf(), hub.info(id)));
-                }
-                map.insert(id, (handle, title));
-            }
-        }
-        for (id, state_file, info) in files {
+    /// `targets`: (pane, its state file, its executor's info). Writes their files; removes those of every other pane
+    pub fn sync(&mut self, targets: Vec<(u64, PathBuf, Option<ClientInfo>)>) {
+        let keep: Vec<u64> = targets.iter().map(|(id, _, _)| *id).collect();
+        for (id, state_file, info) in targets {
             let claude = claude_args(&state_file, info.as_ref());
-            let codex = codex_args(id, info.as_ref());
+            let codex = codex_args(id, &self.sock, info.as_ref());
             let content = format!("{claude:?}{codex:?}");
             if self.written.get(&id).is_some_and(|(_, c)| *c == content) {
                 continue;
             }
             write_args(&state_file, "claude", &claude);
             write_args(&state_file, "codex", &codex);
-            let _ = std::fs::write(mcp_config_path(&state_file), mcp_config(id));
+            let _ = std::fs::write(mcp_config_path(&state_file), mcp_config(id, &self.sock));
             self.written.insert(id, (state_file, content));
         }
-        self.clear_written(&bound);
-        if bound.is_empty() {
-            self.stop();
-        }
-    }
-
-    /// Remove the argument files of panes that are no longer bound
-    fn clear_written(&mut self, keep: &[u64]) {
         let gone: Vec<u64> = self.written.keys().filter(|id| !keep.contains(id)).copied().collect();
         for id in gone {
             if let Some((state_file, _)) = self.written.remove(&id) {
@@ -239,9 +93,9 @@ impl Link {
     }
 }
 
-impl Drop for Link {
+impl Drop for ArgsFiles {
     fn drop(&mut self) {
-        self.clear_written(&[]);
+        self.sync(Vec::new());
     }
 }
 
@@ -264,17 +118,17 @@ fn remove_args(state_file: &Path) {
     let _ = std::fs::remove_file(mcp_config_path(state_file));
 }
 
-fn bridge_command(pane: u64) -> (String, Vec<String>) {
+fn bridge_command(pane: u64, sock: &Path) -> (String, Vec<String>) {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("compassone"));
     // Unit tests run from target/<profile>/deps/compassone-<hash>: the bridge is the real binary one level up
     #[cfg(test)]
     let exe = exe.parent().and_then(Path::parent).map(|d| d.join("compassone")).unwrap_or(exe);
     let exe = exe.to_string_lossy().into_owned();
-    (exe, vec!["mcp".into(), "--sock".into(), socket_path().to_string_lossy().into_owned(), "--pane".into(), pane.to_string()])
+    (exe, vec!["mcp".into(), "--sock".into(), sock.to_string_lossy().into_owned(), "--pane".into(), pane.to_string()])
 }
 
-fn mcp_config(pane: u64) -> String {
-    let (command, args) = bridge_command(pane);
+fn mcp_config(pane: u64, sock: &Path) -> String {
+    let (command, args) = bridge_command(pane, sock);
     serde_json::json!({ "mcpServers": { vg_link::mcp::SERVER_NAME: { "type": "stdio", "command": command, "args": args } } }).to_string()
 }
 
@@ -304,8 +158,8 @@ fn toml_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
-pub fn codex_args(pane: u64, info: Option<&ClientInfo>) -> Vec<String> {
-    let (command, args) = bridge_command(pane);
+pub fn codex_args(pane: u64, sock: &Path, info: Option<&ClientInfo>) -> Vec<String> {
+    let (command, args) = bridge_command(pane, sock);
     let name = vg_link::mcp::SERVER_NAME;
     let args_toml = format!("[{}]", args.iter().map(|a| toml_str(a)).collect::<Vec<_>>().join(","));
     vec![
@@ -345,10 +199,26 @@ mod tests {
         }
     }
 
-    /// Real pane with a real zsh, bound to a client session on this machine: arguments for the wrappers get written,
-    /// the client mirrors the pane and types into it, and a request through the bridge socket runs on the client
+    /// Remote turned on (loopback), the App's code paired with a client session on this machine
+    fn paired_client(h: &mut Harness<'_, CompassOneApp>, dir: &std::path::Path) -> (Session, String, u16) {
+        h.state_mut().settings.remote_enabled = true;
+        h.state_mut().settings.remote_port = 0;
+        h.state_mut().remote.loopback_only = true;
+        h.state_mut().sync_remote();
+        let port = h.state().remote.server.as_ref().expect("listening").port();
+        let vg_link::devices::Code::Active { code, .. } = h.state().remote.devices.code() else { panic!("locked") };
+        let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.canonicalize().unwrap()));
+        let client = Session::start(Target::Pair { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), code }, exec, "test", false, || {});
+        step_until(h, "client connected", |_| matches!(client.conn(), Conn::Connected { .. }));
+        let device = h.state().remote.devices.list().pop().unwrap().id;
+        (client, device, port)
+    }
+
+    /// Real pane with a real zsh and a client session on this machine as its executor device: arguments for the
+    /// wrappers get written, the client mirrors the pane and types into it, a request through the bridge socket runs
+    /// on the client, and revoking the device cleans everything up
     #[test]
-    fn bound_pane_end_to_end() {
+    fn executor_pane_end_to_end() {
         let mut h = Harness::builder().with_size(egui::vec2(900.0, 600.0)).build_eframe(|cc| {
             let mut app = CompassOneApp::new(cc);
             app.settings.save_history = false;
@@ -356,39 +226,44 @@ mod tests {
         });
         step_until(&mut h, "pane", |h| h.state().ws.active_pane_id().is_some());
         let pane = h.state().ws.active_pane_id().unwrap();
-        let code = h.state_mut().link.bind(pane, std::net::Ipv4Addr::LOCALHOST, 0).expect("code");
-        let (_, port) = h.state().link.listening.unwrap();
-        h.step();
-
         let dir = tempfile::tempdir().unwrap();
-        let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().canonicalize().unwrap()));
-        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let client = Session::start(Target::Pair { addr, code }, exec, "test", false, || {});
-        step_until(&mut h, "client connected", |_| matches!(client.conn(), Conn::Connected { .. }));
+        let (client, device, _) = paired_client(&mut h, dir.path());
 
-        // Wrapper arguments next to the pane's state file, mentioning the client's OS once it connected
+        // Paired but not an executor yet: the pane list arrives, no wrapper files
+        step_until(&mut h, "pane list", |_| client.panes().iter().any(|p| p.id == pane && !p.executor));
         let state_file = h.state().ws.panes[&pane].session.handle().state_file().to_path_buf();
         let args_file = std::path::PathBuf::from(format!("{}.link-claude", state_file.display()));
+        assert!(!args_file.exists());
+
+        // Pick the client as the pane's executor: wrapper arguments mention its OS
+        assert!(h.state().remote.hub.as_ref().unwrap().set_executor(pane, Some(&device)));
         step_until(&mut h, "claude args", |_| std::fs::read_to_string(&args_file).is_ok_and(|s| s.contains("POSIX shell")));
         let args = std::fs::read_to_string(&args_file).unwrap();
         assert!(args.contains("--mcp-config\0") && args.contains("--disallowedTools\0Bash,"), "{args:?}");
         assert!(std::fs::read_to_string(format!("{}.link-codex", state_file.display())).unwrap().contains("shell_tool"));
+        step_until(&mut h, "executor flag", |_| client.panes().iter().any(|p| p.id == pane && p.executor));
 
         // Typing on the client reaches the real shell; its output comes back in the mirror
+        step_until(&mut h, "mirror", |_| client.screen_pane() == Some(pane));
         client.send_input("echo mirror-$((40+2))\r");
         step_until(&mut h, "mirror", |_| {
             client.screen().1.is_some_and(|s| s.lines.iter().flatten().any(|r| r.text.contains("mirror-42")))
         });
 
         // What the MCP bridge does: a request over the local socket runs on the client
-        let out = vg_link::ipc::call(&super::socket_path(), pane, Some(Request::Shell { command: "pwd".into(), timeout_ms: None }), &AtomicBool::new(false));
+        let out = vg_link::ipc::call(&h.state().remote.sock, pane, Some(Request::Shell { command: "pwd".into(), timeout_ms: None }), &AtomicBool::new(false));
         assert_eq!(out.text, dir.path().canonicalize().unwrap().to_string_lossy());
 
-        // Unbind: wrapper files go away, the listener stops, the client is told
-        h.state_mut().link.unbind(pane);
-        h.step();
-        step_until(&mut h, "cleanup", |h| h.state().link.hub.is_none() && !args_file.exists());
+        // Revoke the device: wrapper files go away, the client is told; the listener keeps running for others
+        assert!(h.state().remote.devices.revoke(&device));
         step_until(&mut h, "client stopped", |_| matches!(client.conn(), Conn::Stopped { .. }));
+        step_until(&mut h, "cleanup", |h| !args_file.exists() && h.state().remote.hub.as_ref().unwrap().executor(pane).is_none());
+        assert!(h.state().remote.server.is_some());
+
+        // Turning the feature off stops listening
+        h.state_mut().settings.remote_enabled = false;
+        h.state_mut().sync_remote();
+        assert!(h.state().remote.server.is_none() && h.state().remote.hub.is_none());
     }
 
     #[test]
@@ -396,11 +271,11 @@ mod tests {
         let args = super::claude_args(std::path::Path::new("/x/1.state"), None);
         assert_eq!(args[args.len() - 2], "--append-system-prompt");
         assert_eq!(args[1], "/x/1.state.link-mcp.json");
-        let codex = super::codex_args(3, None);
+        let codex = super::codex_args(3, std::path::Path::new("/run/x.sock"), None);
         assert!(codex.iter().any(|a| a.starts_with("mcp_servers.compassone.args=[\"mcp\",\"--sock\"") && a.ends_with(",\"--pane\",\"3\"]")), "{codex:?}");
     }
 
-    /// Real agents in a bound pane (spends a few tokens; run with `--ignored`, `VG_AGENT=claude` or `codex`):
+    /// Real agents in a pane with an executor device (spends a few tokens; run with `--ignored`, `VG_AGENT=claude` or `codex`):
     /// the agent must run its command through remote_shell on the client
     #[test]
     #[ignore]
@@ -413,12 +288,9 @@ mod tests {
         });
         step_until(&mut h, "pane", |h| h.state().ws.active_pane_id().is_some());
         let pane = h.state().ws.active_pane_id().unwrap();
-        let code = h.state_mut().link.bind(pane, std::net::Ipv4Addr::LOCALHOST, 0).expect("code");
-        let (_, port) = h.state().link.listening.unwrap();
         let dir = tempfile::tempdir().unwrap();
-        let exec = Arc::new(Executor::new(Shell::Posix("/bin/zsh".into()), dir.path().canonicalize().unwrap()));
-        let client = Session::start(Target::Pair { addr: std::net::SocketAddr::from(([127, 0, 0, 1], port)), code }, exec, "test", false, || {});
-        step_until(&mut h, "client connected", |_| matches!(client.conn(), Conn::Connected { .. }));
+        let (client, device, _) = paired_client(&mut h, dir.path());
+        assert!(h.state().remote.hub.as_ref().unwrap().set_executor(pane, Some(&device)));
         for _ in 0..30 {
             h.step();
             std::thread::sleep(Duration::from_millis(30));

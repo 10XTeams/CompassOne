@@ -1,17 +1,17 @@
 [package]
 name = "vg-remote"
-description = "CompassOne 手机输入:局域网内的小型 HTTPS 服务 + 配对二维码(只用标准库线程与阻塞 IO)"
+description = "CompassOne 远程:局域网内的单端口 HTTPS 服务(网页 + 客户端连接)、配对二维码(只用标准库线程与阻塞 IO)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 vg-core.workspace = true
+vg-link.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 log.workspace = true
 qrcode = { version = "0.15", default-features = false }
-getrandom = "0.3"
 # HTTPS: self-signed certificate + TLS. ring / rustls are already in the dependency tree via reqwest, so no new crates
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
@@ -22,6 +22,7 @@ test-client = []
 
 [dev-dependencies]
 rustls-webpki = "0.103"
+tempfile = "3"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
