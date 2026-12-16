@@ -653,7 +653,7 @@ mod tests {
     }
 }
 
-/// The visible screen of a pane for the client-mode mirror: colors resolved with the server's theme, runs of equal style.
+/// The visible screen of a pane for the Remote mirror: colors resolved with the server's theme, runs of equal style.
 /// Always the live bottom of the terminal (the client doesn't follow the server's scrollback position)
 pub fn link_screen(term: &alacritty_terminal::Term<super::session::EventProxy>, theme: &Theme, title: &str) -> vg_link::proto::Screen {
     use vg_link::proto::{Run, Screen};

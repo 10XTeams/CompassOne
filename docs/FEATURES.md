@@ -77,7 +77,7 @@ Newlines are then replaced with spaces (see § 4, Safety model) and the text is 
 - **Never auto-executes.** Every recognized result is *typed* at the terminal cursor (`type_text`: scroll to the bottom, then write the bytes to the pty with no carriage return). You press <kbd>Return</kbd>.
 - **Newlines stripped.** `\r` and `\n` are replaced with spaces and the ends trimmed before insertion, so a stray newline inside a sentence cannot trigger execution.
 - **Empty results are reported**, not silently dropped ("didn't hear anything").
-- Only five paths in the whole app press Return, and all are explicit user actions: `cd '<dir>' && claude` (or codex / agy / copilot) from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Return after send" and the Return key on the phone-input page (§ 14.2, off by default, requires scanning to pair), pressing Return on the CompassOne Client screen in client mode (§ 14.3, requires pairing with a code), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
+- Only four paths in the whole app press Return, and all are explicit user actions: `cd '<dir>' && claude` (or codex / agy / copilot) from the favourite-projects menu, a quick button with "Return" ticked (§ 14.1), "Press Return after sending" and the Return key on the Remote web page, or Return typed on the web page's or CompassOne Client's screen (§ 14.2; Remote is off by default and a device must pair with a code first), and `/reload-skills` / `/reload-plugins` after the loader applies (several commands are sent 2 s apart, because a second slash command arriving while claude executes the first stays in its input box unsubmitted).
 
 Source: `crates/vg-core/src/rewrite.rs` (`strip_newlines`), `crates/vg-app/src/terminal/session.rs` (`type_text`), `crates/vg-app/src/app.rs` (`pending_commands`)
 
@@ -287,6 +287,10 @@ overwrites the one the old Swift app wrote.)
   **OSC 7** working-directory report — CompassOne itself does not use them, but the same `.zshrc` keeps working in
   other terminals.
 - **`COLORTERM=truecolor`** is exported.
+- **Agent wrappers** — `claude`, `codex`, `agy` and `copilot` are shell functions (`function claude {…}`, so a user alias
+  with the same name can't break the definition): in a pane with an executor device they add the arguments the App wrote
+  next to the state file, and an agent that isn't supported yet (`agy`) prints a warning first; otherwise the real command
+  runs unchanged. See § 14.3.
 - State files live at `~/.config/compassone/run/<app pid>-<pane id>.state` and are deleted when the pane closes; at
   startup any left behind by a process that no longer exists (an instance that was killed) are cleaned up.
 
@@ -550,75 +554,196 @@ Add, edit, remove and reorder them in Settings › Terminal › Quick buttons; c
 
 Source: `crates/vg-core/src/settings.rs` (`QuickButton`), `crates/vg-app/src/chrome.rs` (`quick_buttons_bar`, `quick_chip`), `crates/vg-app/src/settings_ui.rs` (`quick_buttons_section`), `crates/vg-app/src/terminal/session.rs` (`paste`)
 
-### 14.2 Phone input (scan or enter a code)
+### 14.2 Remote (web page and client)
 
-Type into a pane from your phone when you're away from the Mac. The phone icon in the status bar opens the "Phone input" window: turn on
-"Allow devices on the local network to send commands to the terminal" (**off by default**), scan the QR code with the phone camera, and a web
-page opens in the phone browser — no app to install. While it's on, the icon carries a small green dot.
-If scanning isn't convenient (another computer, a tablet), open the address shown in the window, `https://<LAN IP>:<port>/` (typing `http://` redirects to https), in any browser and
-enter the 6-digit code shown there; from then on it works the same as scanning.
+See panes, type into the terminal and move files from other devices on the local network when you're away from this
+computer, or when another computer should take part. There are two front ends that can do the same things: the **web page**
+(any browser; a phone just scans a QR code, no app to install) and the **client** (**CompassOne Client** on another Mac or
+Windows PC). Only the client can also be a pane's **executor device** (§ 14.3). Before 4.0.0 these were two features,
+"phone input" and "client mode".
 
-- **What the page does**: lists panes (tab number, name, status light, tagged `claude` when claude runs there); shows the selected pane's screen
-  (visible area, refreshed every second); sends text (the phone keyboard's dictation works), optionally followed by Return ("Return after send",
-  sent 120 ms later so claude doesn't take it as a newline inside a paste); multi-line text is written as a paste; keys Return / Esc / ⌃C / arrows /
-  Tab / ⇧Tab / Backspace, plus 1 / 2 / 3 for answering claude's choices (typed, no Return); "Switch on Mac" focuses that pane on the Mac.
-- **Doesn't depend on the Mac redrawing**: reading the screen and writing input happen on the server thread, so it keeps working while the Mac is locked or the window is minimized.
-- **Address**: the QR code holds `https://<LAN IP>:<port>/#t=<token>`. The token sits after `#`, so the browser never sends it to the server; the
-  page wipes it from the address bar as soon as it reads it. The IP prefers a private address on the Wi-Fi / Ethernet interface and skips
-  198.18/15 (TUN proxies); with several addresses you can switch in the window. The server **listens only on the selected address** (never
-  0.0.0.0) and follows it when you switch or change Wi-Fi. Port 8787 by default, editable (avoid 5000 / 7000).
-- **Code**: 6 digits, kept in memory only and replaced when the server restarts; each code works once, and "New code" replaces it by hand.
-  5 wrong tries replace the code and pause checking for 60 seconds (the window shows a countdown). The code trades for the same token, which the
-  page keeps only in local storage (never in its address), so a reload or a home-screen shortcut doesn't ask again; after "Revoke link" you scan or enter a code again.
-- **Security**: the page itself holds no secrets and anyone can open it; apart from `/api/pair` (code for token), every request without the token
-  gets 403; there is no unauthenticated mode. The token is accepted only in the `X-VG-Token` header, never in the address. It is 128 random bits, stored as `remote-token-https` in
-  `settings.json` (renamed in 2.6.0, so the old token that travelled over plain HTTP is dropped on upgrade). "Revoke link" or turning the feature off issues
-  a new one: stopping the server refuses every request that arrives afterwards and waits for the one already running, so no command lands after that.
-  No third-party server is involved. **HTTPS**: a self-signed ECDSA P-256 certificate generated on this Mac (valid one year, covering its LAN IPs,
-  replaced when the address changes or it nears expiry), stored in `remote-tls.json` in the config directory (mode 600). The phone warns that the
-  certificate isn't trusted the first time; tap "visit this website". It stops eavesdropping on the network but not an active attacker impersonating
-  this computer, so still don't enable it on office or public Wi-Fi. Plain HTTP on the same port gets only a 301 to the https home page — no token is read and no pane is touched.
-  The link and the code equal control of the terminal, don't share them. The window lists devices that polled in the last 6 seconds.
-- **If the phone can't connect**: both must be on the same Wi-Fi; routers with "AP isolation" block it; the first time, the macOS firewall may ask whether to allow incoming connections (possibly again after a rebuild).
+- **Turning it on**: the Remote icon in the status bar opens the Remote popup; turn on "Let devices on the local network send
+  commands" (**off by default**, stored as `remote-enabled` in settings.json). While it's on, a small dot on the icon is a
+  reminder that a door is open on the LAN: green while a device is online, grey otherwise.
+- **One port**: the web page and the client share one HTTPS port (default 8787, `remote-port`; avoid 5000 / 7000, which
+  AirPlay uses). It **listens only on the selected address** (never 0.0.0.0): private addresses on Wi-Fi / Ethernet come first;
+  loopback, link-local and the TUN-proxy range 198.18/15 are skipped; with several addresses you can switch in the popup, and it
+  follows a network change. A port already in use is reported in the popup. In the TLS handshake the client offers the ALPN
+  protocol `compassone-link`; such connections go to the client protocol, everything else is the web page. Plain HTTP on the
+  same port only gets a 301 to the https home page, without looking at credentials or touching any pane.
+- **Pairing**: the popup shows a QR code, the address and an 8-character **pairing code** (`ABCD-EFGH`, 31 letters and digits,
+  without look-alikes such as 0/O/1/I/L). Scan the QR code with a phone camera (`https://<address>:<port>/#c=<code>`; the code is
+  after `#`, so the browser never sends it to the server, and the page wipes it from the address bar as soon as it reads it), or
+  open the address in a browser / enter it as "Server address" in the Client, then type the code. A code is valid for 10 minutes
+  and **works once**; "New code" replaces it by hand (devices already paired are unaffected). Five wrong tries from the web page
+  and the client together drop the code and pause pairing for 60 seconds, with a countdown in the popup.
+- **Paired devices**: every device gets its own 128-bit credential on pairing. Only its SHA-256 is stored, in
+  `remote-devices.json` in the config directory (mode 600): the web page and the Client stay paired across CompassOne restarts,
+  and a leaked file can't be used to connect. The popup lists every device: kind (Web / Client), name, whether it's online (a web
+  request in the last 6 seconds, a connected Client) with its IP or when it was last seen, and for a Client its OS, shell and host.
+  "Revoke" one device or "Revoke all": a command already running finishes first, after that nothing from that device lands in a
+  terminal, and its file transfers stop at once; it has to pair again to come back. Turning Remote off waits the same way.
+- **What the web page can do**: the pane list (tab number, name, the same status lights as CompassOne, panes running claude
+  marked); the selected pane's **colored screen** (foreground / background colors, bold, underline, strikethrough, wide CJK
+  characters, the cursor; long polling on `/api/state`: a change of the screen or the list is pushed at once, an unchanged one
+  answers empty after at most 20 seconds, and a page in the background stops asking). On a phone, "Fit width" shrinks the font to
+  fit whole lines, or keep the size and swipe sideways. The text box sends text (the phone keyboard's dictation works), optionally
+  followed by Return ("Press Return after sending", 120 ms later so claude doesn't take the Return for a newline inside a paste); multi-line
+  text goes in as a paste. The key bar: Return / Esc / ⌃C / arrows / 1 / 2 / 3 (answers to claude's choices, typed without Return) /
+  Tab / ⇧Tab / Backspace. In a desktop browser, **click the screen and type directly**: Return, Backspace, Tab, Esc, arrows,
+  Home / End / PgUp / PgDn / Delete, Ctrl+letter, paste (bracketed when the program asked for it) and input methods all work, and
+  keys are sent in order, batched. "Show on computer" moves the computer's focus to that pane; Files below. The credential lives
+  only in that browser's localStorage (no re-entering after a refresh or add-to-home-screen) and is accepted only in the
+  `X-VG-Token` header, never in the URL. The page itself holds no secrets; every endpoint except `/api/pair` answers 403 without a
+  valid credential. The page follows the computer's UI language (after a refresh).
+- **What the client can do**: run CompassOne Client on the other computer (`compassone-client.exe` on Windows,
+  `CompassOne Client.app` on macOS), enter the "Server address" (like `192.168.1.20:8787`) and the code, and click Connect. Once
+  paired it remembers the server (credential + certificate key fingerprint, in `CompassOne Client/client.json` in the client's
+  config directory) and reconnects on its own at the next start; "Forget pairing" lets you pair again with a new code. The left
+  side is the full pane list (tab number, title, status light, claude marker, ⚙ for panes this computer executes); the selected
+  pane is mirrored in CompassOne's theme colors, about every 60 ms and only when it changed. Click the screen to type, paste, use
+  arrows / Esc / Ctrl+C (an interrupt on Windows); both sides can type. Above the screen: the pane's status and "Show on server".
+  Files browses the pane's files (downloads go to this computer's Downloads folder; drop files on the window to upload); Activity
+  lists every request from the server with its state and output (§ 14.3); the MCP servers window is in § 14.3.
+- **Files**: the web page and the Client both browse the selected pane's **working directory** (the pane shell's current
+  directory, the same one the App's Files panel follows, so it changes with `cd`) and the folders below it: click a folder to
+  enter it, a file to download it, or upload files from the device into the current folder (several at once on the web page, drag
+  and drop on a computer; with progress and Cancel; at most 4 transfers at once per Client).
+  - **Scope**: paths are always relative to the working directory; absolute paths, `..`, drive prefixes and anything that
+    resolves outside after canonicalization are refused. A folder lists at most 5000 entries.
+  - **Symlinks**: one pointing inside the working directory behaves like its target; one pointing outside, or broken, is listed
+    as "points outside the working directory" and can't be entered, downloaded or written through. Downloads open the file with
+    `O_NOFOLLOW` and check where the opened file really is (`F_GETPATH` on macOS, `/proc/self/fd` on Linux) before reading a
+    byte, so a file swapped for a link is caught.
+  - **Uploads never overwrite**: the data goes to a hidden temporary file in the target folder and only a complete upload is
+    put in place under its name, or `name (1).ext`, `name (2)…` when taken; failure, Cancel, revocation or a dropped connection
+    deletes the temporary file, so no half file is left. Large files stream in 128 KB chunks and never sit in memory.
+  - **Download tickets**: a plain link can't carry the credential header, so the page first trades it for a **single-use**
+    ticket valid for 60 seconds and lets the browser download `/api/files/download?ticket=…` natively; the path is resolved
+    again, with the device's rights, when the ticket is used.
+  - Each chunk is read or written only after checking the device still exists, so revoking never waits on a transfer and the next
+    chunk fails.
+- **Security model**:
+  - **TLS**: the web page and the client share one self-signed ECDSA P-256 certificate generated on this computer, stored in
+    `link-tls.json` in the config directory (mode 600) and covering this computer's LAN IPs. A changed LAN address doesn't replace
+    it; near expiry it is renewed with **the same key**. The browser warns about the certificate the first time; choose to visit
+    the site. That stops eavesdropping on the same network, not an active man-in-the-middle impersonating this computer, so don't
+    turn Remote on at work or on public Wi-Fi. The old phone input's `remote-tls.json` (with its private key) is deleted at startup.
+  - **Key pinning** (Client): the pairing code never crosses the network. Each side proves itself with
+    `HMAC-SHA256(code, role | certificate key fingerprint | both nonces)`, using the certificate the client actually saw, so a
+    man-in-the-middle with another certificate fails on both sides. After pairing the Client accepts only that key and asks to
+    pair again if it changes.
+  - **Per-device credentials**: one 128-bit credential per device, only its hash stored, revocable one by one; revocation takes a
+    write lock that waits for the command in progress, so nothing lands afterwards.
+  - **Noticing dead peers**: on a client link both sides send a heartbeat every 4 seconds and give up after 15 seconds of silence;
+    every TCP connection on the listening port has keepalive on (probes after 3 idle seconds, every 2 seconds, 3 misses end it), so
+    a phone that left Wi-Fi without a word is noticed within seconds and doesn't hold a file transfer. At most 32 connections at once.
+  - **What a paired device can do**: type into any pane on this computer, i.e. **run any command as you**, and download / upload
+    files in each pane's working directory. A Client picked as an executor device in turn hands command execution on its own
+    computer to the agent here (§ 14.3). No third-party servers are involved. The pairing code is control of your terminal: don't
+    share it, and pair only your own devices.
+- **If it doesn't connect**: the device and this computer must be on the same local network; routers with "AP isolation" block
+  it; the first time, macOS may ask whether to allow incoming connections (choose Allow; possibly again after a rebuild), and on
+  Windows the firewall asks the first time the Client runs (allow private networks). With several network interfaces, try another
+  listen address in the popup. If the Client says the client and CompassOne versions don't match, update both to the same version
+  (a Client older than 4.0 that reaches CompassOne 4.0 is told to update CompassOne Client to the same version and pair again).
+- **Limits**:
+  - CompassOne and CompassOne Client **must be the same version** (a different protocol version is refused): update both
+    together. Every pairing made before 4.0.0 is invalid; pair again.
+  - The executor choice **lives in memory only**: pick it again after CompassOne restarts, the pane closes or Remote is turned off.
+  - When this computer's LAN address changes, the web page's credential is tied to the old address (browsers keep storage per
+    origin): scan or enter the code at the new address. The Client keeps connecting to the address it paired with: "Forget pairing"
+    and pair again with the new address.
+  - An interrupted file transfer **can't be resumed**; start it again.
+  - Windows can only be a client: the CompassOne side needs macOS (or Linux), since the local socket and MCP bridge behind
+    executor devices exist only there.
 
-Source: `crates/vg-remote/` (HTTPS server and self-signed certificate `tls.rs`, QR code, LAN addresses, the `page.html` web page), `crates/vg-app/src/remote.rs` (`RemoteHost`), `crates/vg-app/src/remote_ui.rs` (window), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`)
+Source: `crates/vg-remote/` (shared listener, HTTPS endpoints and long polling `lib.rs`, `http.rs`, self-signed certificate
+`tls.rs`, LAN addresses `net.rs`, the `page.html` web page), `crates/vg-link/` (devices and pairing code `devices.rs`, pairing
+proofs `pair.rs`, key pinning `tls.rs`, TLS frames and heartbeats `wire.rs`, protocol `proto.rs`, server `server.rs`, client
+session `client.rs`, files `files.rs`, key table `keys.rs`), `crates/vg-app/src/remote.rs` (pane registry `AppPanes`, listener and
+devices), `crates/vg-app/src/remote_ui.rs` (popup), `crates/vg-app/src/terminal/session.rs` (`PaneHandle`), `crates/vg-client/`
+(CompassOne Client: `main.rs`, screen `mirror.rs`, files `files.rs`, MCP window `mcp_panel.rs`)
 
-### 14.3 Client mode (another computer runs the agent's commands)
+### 14.3 Executor devices (another computer runs the agent's commands)
 
-Claude Code / Codex keep running in a pane on this Mac, but their shell commands and file operations run on another computer on your LAN (Mac / Windows),
-and the output comes back as tool results in the conversation. Useful when the project and its toolchain live on another machine (a Windows-only toolchain, a lab box).
+The agent keeps running in a pane on this computer, but its shell commands and file operations go to a paired **Client**
+computer (Mac / Windows) and run there; the output comes back as the tool result, into the conversation. Useful when the project
+and its toolchain live on another machine (a Windows-only toolchain, a lab machine). The web page can't be an executor device.
 
-- **Turning it on**: the laptop icon in the status bar opens the Client mode popup for the **current pane**: pick the listen address and port (default 8788, separate from phone input's 8787),
-  click "Turn on client mode for this pane", and the popup shows `address:port` and an 8-character code (`ABCD-EFGH`, without look-alikes such as 0/O/1/I/L).
-  The port is open only while at least one pane is bound and closes when the last one is unbound. While on, the icon has a dot: green when a client is connected, grey otherwise.
-- **The client**: run **CompassOne Client** on the other computer (`compassone-client`; `compassone-client.exe` on Windows, `CompassOne Client.app` on macOS),
-  enter the address and code, click Connect. After pairing it remembers the server (token + certificate fingerprint, in `CompassOne Client/client.json` under the client's config directory) and reconnects on its own next time.
-- **How the agent gets the remote tools**: CompassOne's zsh integration wraps `claude` and `codex` in shell functions (`function claude {…}`, so a user alias of the same name doesn't break it).
-  Once a pane is bound, CompassOne writes `<state>.link-claude` / `.link-codex` (NUL-separated arguments) and `.link-mcp.json` next to that pane's state file, and the functions add those arguments; unbound panes run the commands unchanged.
-  So **restart claude / codex in the pane after binding**. Only CompassOne's default zsh gets this.
-  - Claude Code: `--mcp-config` (MCP server `compassone`), `--append-system-prompt` (which computer the commands run on and which shell syntax to use),
-    `--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep` (they'd act on the wrong computer),
-    and `--allowedTools` for the read-only `remote_read_file` / `remote_list_dir` / `remote_info` (commands and edits still go through Claude's permission prompts).
-  - Codex: `-c mcp_servers.compassone.*`, `-c developer_instructions=…`, `--disable shell_tool --disable unified_exec`. Codex can't turn off every tool that runs code (plugin MCP servers, for one), so that part relies on the instructions.
-- **Remote tools** (the MCP server is `CompassOne mcp --sock … --pane …`; it reaches the app over the local unix socket `~/.config/compassone/run/link-<pid>.sock` (mode 600), which forwards to the client):
-  `remote_shell` (default timeout 120 s, max 600 s; stdout and stderr together, non-zero exit codes noted, long output keeps head and tail, 30k characters in all),
-  `remote_read_file` (numbered lines, 2000 by default, offset / limit), `remote_write_file`, `remote_edit_file` (exact replacement, unique match unless replace_all; an LF old_string also matches CRLF files),
-  `remote_list_dir`, `remote_info` (OS, shell, host, home, working directory). The tool descriptions name the client's OS and shell.
-- **How the client runs them**: a fresh shell process per command (like Claude Code's own Bash): the working directory carries over (`cd` sticks), environment variables don't; stdin is empty.
-  macOS / Linux use the user's zsh / bash as a login shell; Windows uses PowerShell (pwsh if installed) with UTF-8 output. On timeout or cancel the whole process tree is killed.
-  Relative paths and `~` resolve against the client's working directory / home.
-- **Screen and input**: the client shows the server pane's visible screen live (colors from the server's theme, ~60 ms refresh, sent only on change); click it to type, paste, use arrows / Esc / Ctrl+C (an interrupt on Windows).
-  Both sides can type. The right side lists every request from the server with its state and output; running ones can be stopped. With "Ask before running" on, each request waits for Allow / Decline / Allow and stop asking; a decline reaches the agent as such.
-- **Drops and unbinding**: both sides send a heartbeat every 4 s and give up after 15 s of silence. The client reconnects with its token; results finished while disconnected are delivered after the reconnect to an agent that's still waiting; a request made while the client is away waits 20 s for it.
-  Unbind in the popup or closing the pane tells the client to forget the pairing; after the app restarts, old pairings are gone and need a new code.
-- **Security**: TLS with a locally generated self-signed certificate (`link-tls.json` in the config directory, mode 600, separate from phone input's and not replaced when addresses change).
-  The code never crosses the network: the client first proves it with `HMAC-SHA256(code, role | certificate fingerprint | both nonces)`, then the server proves it back; the fingerprint is the one the client actually saw, so a man in the middle with its own certificate fails both ways.
-  After pairing the client pins the fingerprint and asks to pair again if it changes. Codes are valid 10 minutes and work once; 5 wrong tries pause pairing for 60 s.
-  Binding lets the agent on the server run any command on the client, and the client can type into the server pane: use it only between your own computers.
-- **If it won't connect**: both computers must be on the same LAN; router AP isolation, Windows Firewall (allow private networks when asked on first run) or the macOS firewall can block it.
+- **Picking one**: in the Remote popup's "Executor" card, choose for the **current pane** either "This computer"
+  or a paired Client. One Client can be the executor for several panes. The card shows the remote working directory, the MCP
+  servers and tool count on that computer (below) and recent requests; when the executor isn't connected it says requests wait for
+  it to reconnect, then fail. **Restart the agent in that pane** for the choice to take effect.
+- **How the agent gets the remote tools**: CompassOne's zsh integration (§ 9) wraps every known agent command in a shell function
+  (`function claude {…}`; a user alias with the same name doesn't break it). For a pane with an executor, the App writes
+  `<state>.link-<command>` (arguments, NUL-separated) and `.link-mcp.json` (the `compassone` MCP server) next to the pane's state
+  file; the function puts those arguments **before** the user's own. Without an executor the command runs unchanged. **Only
+  CompassOne's default zsh integration has these wrappers**: in bash, fish, PowerShell or a zsh with its own ZDOTDIR the agents run
+  unchanged, on this computer.
 
-Source: `crates/vg-link/` (protocol `proto.rs`, TLS frames `wire.rs`, pairing `pair.rs`, certificate pinning `tls.rs`, server `server.rs`, client session `client.rs`, executor `exec.rs`, local socket `ipc.rs`, MCP `mcp.rs`),
-`crates/vg-client/` (CompassOne Client), `crates/vg-app/src/link.rs`, `crates/vg-app/src/link_ui.rs`, `crates/vg-core/src/shell.rs` (zsh wrappers)
+  | Agent | Supported | Arguments added |
+  |---|---|---|
+  | Claude Code (`claude`) | ✅ | `--mcp-config <.link-mcp.json>`; `--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep` (they would act on the wrong computer); `--allowedTools` for the read-only `remote_read_file` / `remote_list_dir` / `remote_info` (commands, edits and relayed tools still ask as Claude's permissions say); last the single-value `--append-system-prompt` (which computer, which shell syntax), so the multi-value options before it can't swallow the user's own arguments |
+  | Codex (`codex`) | ✅ | `-c mcp_servers.compassone.command/args=…`, `-c developer_instructions=…`, `--disable shell_tool --disable unified_exec`. Codex can't turn off every tool that runs code (e.g. MCP servers from plugins); the instructions cover those |
+  | GitHub Copilot CLI (`copilot`) | ✅ | `--allow-all-mcp-server-instructions` (Copilot has no option to add system instructions, so the MCP server's instructions carry them; by default only allowlisted servers' instructions are included); `--excluded-tools=` the local shell, file and search tools and subagents (`bash`, `powershell` and their read / write / stop / list, `view`, `create`, `edit`, `apply_patch`, `str_replace_editor`, `glob`, `grep`, `rg`, `lsp`, `task`, `search_code_subagent`, as named in Copilot CLI 1.0.114); `--deny-tool=shell,write` (refuses every local shell command and file write by kind, so new or renamed built-in tools are covered; `--yolo` can't override it); `--allow-tool=compassone(remote_read_file),compassone(remote_list_dir),compassone(remote_info)`; `--disable-mcp-server=computer-use` (the built-in Computer Use server drives this computer's screen); last the single-value `--additional-mcp-config @<.link-mcp.json>`. Multi-value options are always written `--option=a,b`, so user arguments such as `copilot mcp list` or `copilot -p "…"` aren't swallowed |
+  | Google Antigravity (`agy`) | ❌ not yet | No arguments. Started in a pane with an executor, it first prints a one-line warning in Chinese and English on stderr ("Remote execution doesn't support agy yet: its commands run on THIS computer"), then runs unchanged |
+
+  Which agents are supported is one table, `adapter` in `crates/vg-app/src/link.rs`: the wrappers, argument files, cleanup and the
+  popup's note all follow it, so supporting another agent means one arguments function and one line.
+- **Remote tools** (the MCP server `compassone mcp --sock … --pane …`, which talks to the App over the local unix socket
+  `~/.config/compassone/run/link-<pid>.sock` (mode 600); the App forwards to the executor device): `remote_shell` (a command; 120 s
+  timeout by default, 600 s at most; stdout and stderr together, a non-zero exit code noted, long output keeps 30,000 characters
+  from the start and the end), `remote_read_file` (numbered lines, 2000 by default, offset / limit), `remote_write_file`,
+  `remote_edit_file` (exact replacement, unique match by default; an LF old_string also matches CRLF files), `remote_list_dir`,
+  `remote_info` (OS, shell, host name, home, current directory). Tool descriptions name the remote OS and shell; the instructions
+  in the MCP `initialize` answer tell the agent where the project lives and that every command and file operation goes through
+  these tools. When the pane's executor changes or goes on- or offline, the bridge tells the agent to refresh its tool list.
+- **How it runs on the executor device**: a new shell process per command (like Claude Code's own Bash): the working directory
+  carries over between commands (`cd` sticks), environment variables don't; stdin is empty. macOS / Linux use the user's zsh / bash
+  login shell; Windows uses PowerShell (pwsh when installed), with UTF-8 output. A timeout or cancel kills the whole process tree.
+  Relative paths and `~` resolve against the executor's current directory / home. The Client's Activity list shows each request,
+  its state and output, with Stop for running ones; with "Ask before running" on, every command / file operation asks first (Allow /
+  Deny / "Allow, and stop asking"), and a denial reaches the agent as "the user denied it".
+- **Dropped links**: when the executor is briefly away, a request waits 20 seconds for it to reconnect; results that finished
+  during the outage are delivered after the reconnect to an agent still waiting. When the pane no longer has an executor, or it
+  doesn't come back, the agent gets a clear error (ask the user to pick one under Remote › Executor, or to start the Client).
+- **The executor's own MCP servers (relayed)**: local (stdio) MCP servers set up on the Client computer, such as Blender or
+  browser automation, show up among the agent's `compassone` tools next to `remote_shell` and friends, run on that computer, and
+  their results (images such as screenshots included) come back unchanged.
+  - **Config**: `mcp.json` in the Client's config directory, next to `client.json`
+    (`~/Library/Application Support/CompassOne Client/mcp.json` on macOS, `%APPDATA%\CompassOne Client\mcp.json` on Windows), in
+    the usual `mcpServers` format with `command`, `args`, `env`, `cwd`, `disabled`; entries with a `url` (HTTP / SSE servers) are
+    listed as unsupported without failing the rest. For example:
+    ```json
+    {
+      "mcpServers": {
+        "blender": { "command": "uvx", "args": ["blender-mcp"] },
+        "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] }
+      }
+    }
+    ```
+  - **Naming**: the agent sees `<server>__<tool>` (e.g. `blender__get_scene_info`; in Claude
+    `mcp__compassone__blender__get_scene_info`), only `[A-Za-z0-9_-]`, long names cut with a 4-digit hash, clashes numbered `_2`,
+    `_3`; each description starts with which computer and which MCP server runs it.
+  - **Running**: the Client starts them with the login shell's PATH (so `npx`, `uvx`, `python` are found), lists every tool after
+    the handshake and again when a server reports a change; one call may take up to 30 minutes and can be cancelled. A server that
+    crashes is restarted after 2 / 10 / 30 seconds a few times, then waits for a manual restart; stopping kills its whole process
+    tree. The Client's "MCP servers" window shows each server's state, tools (read-only ones marked) and recent error output, with
+    on / off, Restart, Open config file and Reload.
+  - **Approval scope**: servers are defined only on the Client side and run with that user's rights. CompassOne can't send server
+    definitions, commands or environment: it can only call, by name, the tools of servers the Client already runs (checked against
+    that server's own tool list). Every call is recorded in the Client's Activity list; with "Ask before running" on it asks first, with
+    "Allow, and don't ask again for this tool". On the agent side these tools are **never pre-allowed**: Claude and Copilot ask
+    before each call as usual.
+- **Security**: picking an executor for a pane lets the agent on this computer run any command and read / write any file on that
+  computer, as the user running the Client; the Client can also type into this computer's panes. Use it only between your own
+  computers; turn on "Ask before running" when you want to approve each step.
+
+Source: `crates/vg-app/src/link.rs` (`adapter`, each agent's arguments, argument files, the `compassone mcp` entry point),
+`crates/vg-core/src/shell.rs` (zsh wrappers), `crates/vg-link/` (MCP bridge `mcp.rs`, local socket `ipc.rs`, executor `exec.rs`,
+relayed MCP servers `mcp_host.rs`, server `server.rs`), `crates/vg-app/src/remote_ui.rs` (Executor card),
+`crates/vg-client/src/mcp_panel.rs`
 
 ## 15. Settings panel (⚙️)
 
@@ -673,7 +798,7 @@ bilingual so you can find it whichever language is showing):
   `LC_ALL` / `LC_MESSAGES` / `LANG`.
 - `中文` / `English`: fixed. Stored as `ui-language` (`zh` / `en`) in settings.json; omitted when following the system.
 
-Switching takes effect immediately, no restart; status messages already on screen keep their language. The phone-input web
+Switching takes effect immediately, no restart; status messages already on screen keep their language. The Remote web
 page follows the desktop UI language (after a page reload). The voice-commands section of the shortcut sheet lists the
 phrasings recognised in the current UI language. Low-level errors (microphone permission, API key…)
 come in both languages too.

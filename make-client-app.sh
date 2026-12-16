@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build CompassOne Client (the client-mode app for a second computer) as a macOS .app.
+# Build CompassOne Client (the Remote client for a second computer) as a macOS .app.
 #
 #   ./make-client-app.sh             # release build, package to "build/CompassOne Client.app" and launch it
 #   ./make-client-app.sh --no-open   # build and package only (for CI)

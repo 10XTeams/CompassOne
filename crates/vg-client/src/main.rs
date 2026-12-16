@@ -50,7 +50,7 @@ fn config_path() -> PathBuf {
 impl Config {
     fn load() -> Config {
         let mut cfg: Config = std::fs::read(config_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        // Pairings from an incompatible protocol (older per-pane client mode) can't resume: pair again
+        // Pairings from an incompatible protocol (an older CompassOne) can't resume: pair again
         if cfg.pairing.as_ref().is_some_and(|p| p.version != vg_link::proto::VERSION) {
             cfg.pairing = None;
         }
@@ -220,8 +220,8 @@ impl ClientApp {
                 ui.heading("CompassOne Client");
                 ui.add_space(4.0);
                 ui.label(RichText::new(t(
-                    "连接到另一台电脑上的 CompassOne:这里能看到并操作它的窗格;选这台电脑作为「执行设备」的窗格,里面的 Claude / Codex 会在这台电脑上执行命令、读写文件。",
-                    "Connect to CompassOne on another computer: see and type into its panes here. Panes that pick this computer as their executor run their Claude / Codex commands and file operations here.",
+                    "连接到另一台电脑上的 CompassOne:这里能看到并操作它的窗格;选这台电脑作为「执行设备」的窗格,里面的 Claude Code / Codex / Copilot 会在这台电脑上执行命令、读写文件。",
+                    "Connect to CompassOne on another computer: see and type into its panes here. Panes that pick this computer as their executor run their Claude Code / Codex / Copilot commands and file operations here.",
                 )).weak());
                 ui.add_space(16.0);
                 if let Some(r) = reason.as_ref().or(self.form_error.as_ref()) {
@@ -598,7 +598,7 @@ fn activity_list(ui: &mut egui::Ui, activity: &[Activity], expanded: &mut Option
     ui.label(RichText::new(t("服务端发来的请求", "Requests from the server")).strong());
     ui.add_space(4.0);
     if activity.is_empty() {
-        ui.label(RichText::new(t("还没有。服务端窗格里的 Claude / Codex 执行命令时会出现在这里。", "None yet. Commands from Claude / Codex in the server pane show up here.")).weak().small());
+        ui.label(RichText::new(t("还没有。CompassOne 窗格里的 Agent 执行命令时会出现在这里。", "None yet. Commands from the agent in a CompassOne pane show up here.")).weak().small());
         return;
     }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

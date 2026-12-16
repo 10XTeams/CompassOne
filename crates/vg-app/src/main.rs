@@ -28,7 +28,7 @@ mod version;
 mod widgets;
 
 fn main() -> eframe::Result {
-    // `compassone mcp …`: the client-mode bridge that claude / codex start (stdio MCP server, no window)
+    // `compassone mcp …`: the executor-device bridge the agents start (stdio MCP server, no window)
     if let Some(code) = link::run_mcp_from_args() {
         std::process::exit(code);
     }

@@ -1,4 +1,4 @@
-//! `compassone mcp`: a stdio MCP server that claude / codex start in a bound pane. Each tool call goes over the local
+//! `compassone mcp`: a stdio MCP server the agents (claude / codex / copilot) start in a pane that has an executor device. Each tool call goes over the local
 //! socket to CompassOne and from there to the client computer.
 //!
 //! Minimal MCP: `initialize`, `tools/list`, `tools/call`, `ping`, `notifications/cancelled`, and
@@ -84,7 +84,8 @@ pub fn exposed_names(servers: &[RelayServer]) -> Vec<Exposed> {
     out
 }
 
-/// Text added to the agent's instructions in a bound pane (claude `--append-system-prompt`, codex `developer_instructions`).
+/// Text added to the agent's instructions in a pane with an executor device (claude `--append-system-prompt`, codex
+/// `developer_instructions`, and the `initialize` instructions every agent gets; Copilot relies on those alone).
 /// `relayed`: names of the MCP servers running on the remote computer, when known
 pub fn agent_prompt(info: Option<&ClientInfo>, relayed: &[String]) -> String {
     let target = match info {
@@ -97,7 +98,7 @@ pub fn agent_prompt(info: Option<&ClientInfo>, relayed: &[String]) -> String {
         None => "",
     };
     format!(
-        "This session runs in CompassOne client mode. The user's project and every command you run live on {target}, \
+        "This session runs on a CompassOne executor device (Remote). The user's project and every command you run live on {target}, \
 not on the machine you are running on. Use the `{SERVER_NAME}` MCP tools for ALL shell commands and file operations: \
 remote_shell for commands (file management, git, builds, network, …), remote_read_file / remote_write_file / \
 remote_edit_file / remote_list_dir for files. Do not use your built-in shell, file-reading or file-editing tools: \

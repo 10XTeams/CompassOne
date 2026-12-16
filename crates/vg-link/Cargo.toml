@@ -1,6 +1,6 @@
 [package]
 name = "vg-link"
-description = "CompassOne 客户端模式:服务端与客户端共用的协议、TLS 帧传输、配对证明和客户端命令执行器"
+description = "CompassOne 远程:App 与客户端共用的协议、TLS 帧传输、设备配对、执行设备的命令执行器和 MCP 桥"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

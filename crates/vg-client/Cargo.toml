@@ -1,6 +1,6 @@
 [package]
 name = "vg-client"
-description = "CompassOne Client:客户端模式的简化版,在另一台电脑(Mac / Windows)上执行 CompassOne 窗格里 Agent 的命令,并镜像该窗格"
+description = "CompassOne Client:远程功能的客户端,在另一台电脑(Mac / Windows)上看 CompassOne 的窗格、输入、传文件,并可作为窗格的执行设备运行 Agent 的命令"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

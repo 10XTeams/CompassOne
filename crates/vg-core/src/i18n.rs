@@ -4,7 +4,7 @@
 //! and parameterized ones use `tr!("已上屏:{text}", "Inserted: {text}")` (like `format!`, supports inline variables and positional arguments).
 //! No string table: with both languages side by side, editing one puts the other right in view, so they don't drift.
 //!
-//! The current language is a process-wide global: the UI redraws every frame so changes apply immediately; background threads (downloads, watchers, phone input server) can read it directly too.
+//! The current language is a process-wide global: the UI redraws every frame so changes apply immediately; background threads (downloads, watchers, Remote server) can read it directly too.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

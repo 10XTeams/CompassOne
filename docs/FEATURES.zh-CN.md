@@ -72,7 +72,7 @@
 - **绝不自动执行。** 识别结果只是「敲」到终端光标处(`type_text`:先滚到底部,再原样写入 PTY,不带回车),回车由你来按。
 - **剥离换行。** 插入前把 `\r` / `\n` 替换成空格并去掉首尾空白,句子里混进的换行不会触发执行。
 - **空结果会提示**(「没听到声音」),不静默丢弃。
-- 全 App 只有五处会真正回车,都是用户显式操作触发的:常用项目菜单的 `cd '<目录>' && claude`(或 codex / agy / copilot),勾了「回车」的快捷按钮(第 14.1 节),手机输入网页上的「发送后回车」和回车键(第 14.2 节,默认关闭、需扫码配对),客户端模式下在 CompassOne Client 画面上按回车(第 14.3 节,需授权码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
+- 全 App 只有四处会真正回车,都是用户显式操作触发的:常用项目菜单的 `cd '<目录>' && claude`(或 codex / agy / copilot),勾了「回车」的快捷按钮(第 14.1 节),远程网页上的「发送后回车」和回车键、在网页或 CompassOne Client 画面上按回车(第 14.2 节,「远程」默认关闭、设备要先用配对码配对),以及加载器应用后的 `/reload-skills` / `/reload-plugins`(多条之间隔 2 秒依次发送,因为 claude 执行第一条斜杠命令时第二条若到达会停在输入框里不提交)。
 
 源文件:`crates/vg-core/src/rewrite.rs`(`strip_newlines`)、`crates/vg-app/src/terminal/session.rs`(`type_text`)、`crates/vg-app/src/app.rs`(`pending_commands`)
 
@@ -247,6 +247,8 @@
   精确状态灯。同时仍然发出 **OSC 133** `C` / `D` 标记和 **OSC 7** 当前目录 —— CompassOne 自己不用,但换到别的终端这份
   `.zshrc` 也能用。
 - 导出 **`COLORTERM=truecolor`**。
+- **Agent 包装函数** —— `claude`、`codex`、`agy`、`copilot` 都定义成 shell 函数(`function claude {…}`,用户同名 alias 不影响定义):
+  窗格有执行设备时加上 App 写在状态文件旁的参数,`agy` 这类还不支持的则先打一行警告;没有执行设备时原样执行。见第 14.3 节。
 - 状态文件在 `~/.config/compassone/run/<App 进程号>-<窗格号>.state`,窗格关闭时删除;App 启动时清掉进程号已不存在的
   残留(上次被强杀来不及删的)。
 
@@ -453,69 +455,141 @@ Claude Code(`claude`)、Codex(`codex`)、Google Antigravity(`agy`)或 GitHub Cop
 
 源文件:`crates/vg-core/src/settings.rs`(`QuickButton`)、`crates/vg-app/src/chrome.rs`(`quick_buttons_bar`、`quick_chip`)、`crates/vg-app/src/settings_ui.rs`(`quick_buttons_section`)、`crates/vg-app/src/terminal/session.rs`(`paste`)
 
-### 14.2 手机输入(扫码 / 验证码)
+### 14.2 远程(网页端与客户端)
 
-人不在 Mac 前时,用手机向窗格输入。状态栏的手机图标打开「手机输入」浮窗:打开开关「允许局域网内的设备向终端发送命令」(**默认关闭**),
-用手机相机扫浮窗里的二维码,手机浏览器打开一个网页 —— 不用装 App。开着时图标右上角有个小绿点。
-不方便扫码时(比如用另一台电脑、平板),在浏览器里打开浮窗显示的地址 `https://<局域网 IP>:<端口>/`(手输成 `http://` 会自动跳到 https),输入浮窗里的 6 位验证码即可接入,之后和扫码进来的一样。
+人不在这台电脑前、或者想让另一台电脑参与时,从局域网里的其他设备看窗格、向终端输入、传文件。有两种前端,能做的事一样:
+**网页端**(任何浏览器,手机扫码即可,不用装 App)和 **客户端**(另一台 Mac / Windows 上的 **CompassOne Client**)。只有客户端还能
+当窗格的**执行设备**(第 14.3 节)。4.0.0 之前的「手机输入」和「客户端模式」合并成了这一个功能。
 
-- **网页能做的**:窗格列表(标签号、名称、状态灯,跑着 claude 的标 `claude`);看所选窗格的屏幕(可见区域,每秒刷新);
-  输入文字(手机键盘自带的听写也能用),勾「发送后回车」则随后回车(隔 120 ms,免得 claude 把回车当成粘贴里的换行),多行内容按粘贴写入;
-  常用按键 回车 / Esc / ⌃C / 方向键 / Tab / ⇧Tab / 退格,以及回答 claude 选项的 1 / 2 / 3(只输入、不回车);「在 Mac 上切过去」把 Mac 的焦点切到该窗格。
-- **不依赖 Mac 重绘**:读屏幕、写输入都在服务线程里直接完成,Mac 锁屏、窗口最小化时照样能用。
-- **地址**:二维码里是 `https://<局域网 IP>:<端口>/#t=<token>`。token 在 `#` 后面,浏览器不会把它发给服务器;网页读到后立刻从地址栏抹掉。
-  IP 优先取 Wi-Fi / 有线网卡上的私有地址,跳过 TUN 代理的 198.18/15;有多个地址时可在浮窗里换。服务**只在选中的这个地址上监听**(不开 0.0.0.0),
-  换地址、换了 Wi-Fi 时自动换过去。
-  端口默认 8787,可在浮窗里改(避开 5000 / 7000)。
-- **验证码**:6 位数字,只在内存里,服务重启就换;用过一次就换(一码一用),点「换一个」可手动换。连错 5 次换码并暂停验证 60 秒,
-  浮窗显示倒计时。验证码换到的是同一个 token,网页只存进本机 localStorage(不写进地址),刷新、加到主屏幕后不用再输;「作废链接」后要重新扫码或输入验证码。
-- **安全**:页面本身不含机密,谁都能打开;除了换 token 的 `/api/pair`,其他接口没有 token 一律 403,不提供免认证选项;token 只认请求头 `X-VG-Token`,不认地址里的;
-  token 是 128 位随机数,存在 `settings.json` 的 `remote-token-https`(2.6.0 起换了键名,以前走过明文的旧 token 升级后自动作废)。
-  「作废链接」或关掉功能都会换新 token:停服务时先拒绝所有新到的请求,并等正在执行的那一条做完,之后不会再有指令落进终端。不经任何第三方服务器。
-  **HTTPS**:证书是本机生成的 ECDSA P-256 自签证书(有效期一年,覆盖本机各局域网 IP,地址变了或快到期自动换),
-  存在配置目录的 `remote-tls.json`(权限 600)。手机首次打开会提示证书不受信任,点「访问此网站」继续。能挡住同网段的偷听,
-  挡不住冒充这台电脑的主动中间人,所以仍不要在公司或公共 Wi-Fi 上开启。同一端口收到明文 HTTP 只回 301 跳到 https 首页,不看 token、不碰窗格。
-  链接和验证码等同于终端控制权,不要发给别人。浮窗里显示最近 6 秒内连过来的设备 IP。
-- **连不上时**:手机和 Mac 要在同一个 Wi-Fi;路由器开了「AP 隔离」会连不上;首次开启时 macOS 防火墙可能询问是否允许传入连接(重新构建后可能再问一次)。
+- **开启**:状态栏的「远程」图标打开「远程」浮窗,打开开关「允许局域网内的设备向终端发送命令」(**默认关闭**,存为 settings.json 的 `remote-enabled`)。
+  开着时图标右上角有个小点,提醒局域网上开着一扇门:有设备在线是绿色,否则灰色。
+- **一个端口**:网页端和客户端共用一个 HTTPS 端口(默认 8787,`remote-port`;避开 5000 / 7000,那是隔空播放占用的)。
+  服务**只在选中的这个地址上监听**(不开 0.0.0.0):地址优先取 Wi-Fi / 有线网卡上的私有地址,跳过回环、链路本地和 TUN 代理的 198.18/15;
+  有多个地址时可在浮窗里换,换了网络时自动换过去。端口被占用时浮窗显示原因。TLS 握手时客户端声明 ALPN `compassone-link`,
+  这样的连接交给客户端的协议处理,其余都是网页;同一端口收到明文 HTTP 只回 301 跳到 https 首页,不看凭证、不碰窗格。
+- **配对**:浮窗显示二维码、地址和 8 位**配对码**(`ABCD-EFGH`,31 个字母数字,去掉了 0/O/1/I/L 这类易混字符)。手机相机扫二维码
+  (`https://<地址>:<端口>/#c=<配对码>`,配对码在 `#` 后面,浏览器不会把它发给服务器,网页读到后立刻从地址栏抹掉),
+  或者在浏览器里打开地址、在 Client 里填「服务端地址」,再输入配对码。配对码 10 分钟有效、**用一次就换**,点「换一个」可手动换
+  (已经配对的设备不受影响);网页和 Client 两边合计连错 5 次就作废配对码并暂停 60 秒,浮窗显示倒计时。
+- **已配对的设备**:每台设备配对后得到自己的 128 位凭证,只把它的 SHA-256 存在配置目录的 `remote-devices.json`(权限 600),
+  所以 CompassOne 重启后网页和 Client 都不用重新配对,文件泄露了也不能拿来连接。浮窗列出所有设备:类型(网页 / Client)、名称、
+  在线状态(网页 6 秒内有请求、Client 连着)和 IP 或上次出现的时间,Client 还显示对方的系统、shell 和主机名。
+  「撤销」单个设备或「全部撤销」:正在执行的那一条先做完,之后这台设备不会再有任何输入落进终端,正在进行的文件传输立即停止;要重新配对才能再连。
+  关掉「远程」开关时同样等进行中的那一条做完再停。
+- **网页端能做的**:窗格列表(标签号、名称、和 CompassOne 一样的状态灯,跑着 claude 的标出来);所选窗格的**彩色画面**(前景 / 背景色、粗体、
+  下划线、删除线、中文宽字符、光标;长轮询 `/api/state`,画面或列表一变就推过来,不变时最长 20 秒回一次空响应,页面切到后台就停止请求);
+  手机上可「适应宽度」缩小字号放下整行,或保持字号左右滑动。输入框发文字(手机键盘的听写也能用),勾「发送后回车」则随后回车
+  (隔 120 ms,免得 claude 把回车当成粘贴里的换行),多行内容按粘贴写入;按键条:回车 / Esc / ⌃C / 方向键 / 1 / 2 / 3(回答 claude 的选项,只输入不回车)/
+  Tab / ⇧Tab / 退格。用电脑浏览器时**点击画面就能直接打字**:回车、退格、Tab、Esc、方向键、Home / End / PgUp / PgDn / Delete、Ctrl+字母、粘贴
+  (程序开着括号粘贴就包起来)、中文输入法都行,按键按顺序合并发送。「在电脑上切过去」把电脑上的焦点切到该窗格;「文件」见下。
+  凭证只存在这台设备浏览器的 localStorage 里(刷新、加到主屏幕后不用再输),只认请求头 `X-VG-Token`、不认地址里的;
+  页面本身不含机密,除了配对用的 `/api/pair`,其他接口没有有效凭证一律 403。网页跟随电脑上的界面语言(刷新页面后生效)。
+- **客户端能做的**:在另一台电脑上运行 CompassOne Client(Windows 是 `compassone-client.exe`,macOS 是 `CompassOne Client.app`),
+  填「服务端地址」(`192.168.1.20:8787` 这样)和配对码点「连接」;配对成功后记住服务端(凭证 + 证书公钥指纹,存在客户端配置目录的
+  `CompassOne Client/client.json`),下次启动自动重连,「忘记配对」后可用新的配对码重新配对。左侧是完整的窗格列表(标签号、标题、状态灯、
+  claude 标记,⚙ 标出由这台电脑执行的窗格),选哪个就镜像哪个:画面颜色按 CompassOne 的主题,约 60 ms 刷新、只在变化时发送;
+  点画面后可直接打字、粘贴、按方向键 / Esc / Ctrl+C(Windows 上 Ctrl+C 是中断),两边都能输入;画面上方显示窗格状态,可「在服务端切过去」。
+  右侧「文件」浏览这个窗格的文件(下载到这台电脑的「下载」文件夹,可拖放上传);「活动记录」列出服务端发来的每条请求、状态和输出(第 14.3 节);
+  「MCP 服务器」窗口见第 14.3 节。
+- **文件**:网页和 Client 都能浏览所选窗格的**工作目录**(该窗格 shell 的当前目录,和 App 的文件面板一致,`cd` 后跟着变)及其下面的文件夹,
+  点文件夹进入、点文件下载,也能把设备上的文件上传到当前文件夹(网页可多选,电脑上可拖放;显示进度、可取消;每台 Client 同时最多 4 个传输)。
+  - **范围**:路径一律相对工作目录;绝对路径、`..`、盘符、规范化后跑到外面的路径都拒绝。一个文件夹最多列 5000 项。
+  - **符号链接**:指向工作目录之内的,等同于它指向的东西;指向外面或坏掉的,列出来但标为「指向工作目录之外」,不能进入、下载或经它写入。
+    下载用 `O_NOFOLLOW` 打开再核对打开的文件实际在哪(macOS 用 `F_GETPATH`,Linux 用 `/proc/self/fd`),读第一个字节前就挡住偷换成链接的情况。
+  - **上传不覆盖**:数据先写进目标文件夹里的隐藏临时文件,完整传完才以原名放进去,同名时存成「名称 (1).扩展名」「名称 (2)…」;
+    失败、取消、撤销或断线都会删掉临时文件,不会留下半个文件。大文件边读边传(每块 128 KB),不占内存。
+  - **下载凭据(ticket)**:普通链接带不了凭证请求头,所以网页先用凭证换一张**一次性** ticket(60 秒内有效),再让浏览器原生下载
+    `/api/files/download?ticket=…`;用 ticket 时会在设备权限下重新解析一遍路径。
+  - 每一块数据都在确认设备还在之后才读写,所以撤销设备时不会卡住,下一块就失败。
+- **安全模型**:
+  - **TLS**:网页端和客户端共用一张本机生成的 ECDSA P-256 自签证书,存在配置目录的 `link-tls.json`(权限 600),覆盖本机各局域网 IP;
+    局域网地址变了不换证书,快到期时用**同一把密钥**续签。浏览器第一次打开会提示证书不受信任,点「访问此网站」继续:这能挡住同网段的偷听,
+    挡不住冒充这台电脑的主动中间人,所以不要在公司或公共 Wi-Fi 上开启。旧版手机输入用过的 `remote-tls.json`(含私钥)启动时自动删除。
+  - **密钥固定**(Client):配对码从不在网络上传输,两边各自发 `HMAC-SHA256(配对码, 角色 | 证书公钥指纹 | 双方随机数)` 证明自己,
+    指纹取客户端实际看到的那张证书,中间人换了证书两边都过不去;配对后 Client 只认这把公钥,对方换了密钥就要求重新配对。
+  - **逐设备凭证**:每台设备一个 128 位凭证,只存哈希,可单独撤销;撤销用写锁等正在执行的那一条做完,保证之后什么都落不进来。
+  - **掉线检测**:Client 链路两边每 4 秒心跳,15 秒收不到就算断开;监听端口上的每条 TCP 连接开了 keepalive(空闲 3 秒后每 2 秒探测一次,
+    3 次没回就断),手机离开 Wi-Fi 这类不告而别的连接几秒内就会被发现,不会占着文件传输。最多同时 32 条连接。
+  - **配对过的设备能做什么**:在这台电脑任何一个窗格里输入 —— 也就是**以你的身份执行任何命令**;下载、上传每个窗格工作目录里的文件。
+    被选为执行设备的 Client 那一边则把命令执行权交给了这台电脑上的 Agent(第 14.3 节)。不经任何第三方服务器。
+    配对码等同于终端控制权,不要发给别人;只在你自己的设备之间使用。
+- **连不上时**:设备和这台电脑要在同一个局域网;路由器开了「AP 隔离」会连不上;首次开启时 macOS 可能询问是否允许传入连接,选「允许」
+  (重新构建后可能再问一次);Windows 上首次运行 Client 时防火墙会询问,选允许专用网络。多个网卡时在浮窗里换个监听地址试试。
+  Client 提示「客户端和 CompassOne 版本不兼容」时,把两边升级到同一版本(4.0 之前的 Client 连到 4.0 的 CompassOne 会收到「请把 CompassOne Client
+  升级到同一版本后重新配对」)。
+- **限制**:
+  - CompassOne 和 CompassOne Client **必须是同一版本**(协议版本不同会被拒绝),升级时两边一起升;4.0.0 之前的配对全部失效,要重新配对。
+  - 执行设备的选择**只存在内存里**:CompassOne 重启、窗格关闭、关掉「远程」后都要重新选。
+  - 电脑的局域网地址变了:网页的凭证按地址存(浏览器按来源隔离),要用新地址重新扫码或输入配对码;Client 会一直连配对时的地址,
+    要「忘记配对」后用新地址重新配对。
+  - 中断的文件传输**不能续传**,要重新开始。
+  - Windows 只能做客户端:CompassOne 这一端要在 macOS(或 Linux)上运行(执行设备用到的本机 socket 和 MCP 桥只在这两个系统上有)。
 
-源文件:`crates/vg-remote/`(HTTPS 服务与自签证书 `tls.rs`、二维码、局域网地址、网页 `page.html`)、`crates/vg-app/src/remote.rs`(`RemoteHost`)、`crates/vg-app/src/remote_ui.rs`(浮窗)、`crates/vg-app/src/terminal/session.rs`(`PaneHandle`)
+源文件:`crates/vg-remote/`(共用监听、HTTPS 接口与长轮询 `lib.rs`、`http.rs`、自签证书 `tls.rs`、局域网地址 `net.rs`、网页 `page.html`)、
+`crates/vg-link/`(设备与配对码 `devices.rs`、配对证明 `pair.rs`、证书固定 `tls.rs`、TLS 帧与心跳 `wire.rs`、协议 `proto.rs`、服务端 `server.rs`、
+客户端会话 `client.rs`、文件 `files.rs`、按键表 `keys.rs`)、`crates/vg-app/src/remote.rs`(窗格登记 `AppPanes`、监听与设备)、
+`crates/vg-app/src/remote_ui.rs`(浮窗)、`crates/vg-app/src/terminal/session.rs`(`PaneHandle`)、`crates/vg-client/`(CompassOne Client:
+`main.rs`、画面 `mirror.rs`、文件 `files.rs`、MCP 窗口 `mcp_panel.rs`)
 
-### 14.3 客户端模式(另一台电脑执行 Agent 的命令)
+### 14.3 执行设备(另一台电脑执行 Agent 的命令)
 
-Claude Code / Codex 照常在这台 Mac 的窗格里运行,但它们的 shell 命令和文件操作发到局域网里另一台电脑(Mac / Windows)上执行,
-输出作为工具结果回到对话上下文。适合项目和运行环境在另一台机器上(比如 Windows 专用工具链、实验室的机器)。
+Agent 照常在这台电脑的窗格里运行,但它的 shell 命令和文件操作发到一台配对过的 **Client** 电脑(Mac / Windows)上执行,
+输出作为工具结果回到对话上下文。适合项目和运行环境在另一台机器上(比如 Windows 专用工具链、实验室的机器)。网页端不能当执行设备。
 
-- **开启**:状态栏的笔记本图标打开「客户端模式」浮窗,针对**当前窗格**:选监听地址和端口(默认 8788,和手机输入的 8787 分开),
-  点「为当前窗格开启客户端模式」,浮窗显示 `地址:端口` 和 8 位授权码(`ABCD-EFGH`,去掉了 0/O/1/I/L 这类易混字符)。
-  只在至少一个窗格绑定时才监听端口;最后一个窗格解除绑定后端口随即关闭。开着时图标右上角有点:有客户端连着是绿色,否则灰色。
-- **客户端**:在另一台电脑上运行 **CompassOne Client**(`compassone-client`;Windows 是 `compassone-client.exe`,macOS 是 `CompassOne Client.app`),
-  输入地址和授权码点「连接」。配对成功后记住服务端(`token` + 证书指纹,存在客户端配置目录的 `CompassOne Client/client.json`),下次启动自动重连。
-- **Agent 怎么用上远程工具**:CompassOne 的 zsh 集成把 `claude`、`codex` 包成 shell 函数(`function claude {…}`,用户同名 alias 不影响)。
-  窗格绑定后,CompassOne 在该窗格的状态文件旁写 `<state>.link-claude` / `.link-codex`(参数,NUL 分隔)和 `.link-mcp.json`,函数读到就把参数加上;没绑定时原样执行。
-  所以**绑定后要在这个窗格里重新启动 claude / codex**。只对 CompassOne 默认的 zsh 生效。
-  - Claude Code:`--mcp-config`(MCP 服务 `compassone`)、`--append-system-prompt`(说明命令在哪台电脑、用什么 shell 语法)、
-    `--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep`(这些会作用在错的电脑上),
-    `--allowedTools` 放行只读的 `remote_read_file` / `remote_list_dir` / `remote_info`(执行命令和改文件仍按 Claude 的权限询问)。
-  - Codex:`-c mcp_servers.compassone.*`、`-c developer_instructions=…`、`--disable shell_tool --disable unified_exec`。Codex 关不掉所有能跑代码的工具(比如插件带的 MCP),这部分靠提示词约束。
-- **远程工具**(MCP 服务由 `CompassOne mcp --sock … --pane …` 提供,经本机 unix socket `~/.config/compassone/run/link-<pid>.sock`(权限 600)转给 App,再发到客户端):
+- **选择**:在「远程」浮窗的「执行设备」卡片里,给**当前窗格**选「本机(不转发)」或一台已配对的 Client。一台 Client 可以同时是多个窗格的执行设备。
+  卡片显示远程工作目录、那台电脑上的 MCP 服务器和工具数(见下)、最近的请求;执行设备没连上时提示「请求会等它重连,等不到就失败」。
+  选好后要**在这个窗格里重新启动 Agent** 才生效。
+- **Agent 怎么用上远程工具**:CompassOne 的 zsh 集成(第 9 节)把每个已知的 Agent 命令包成 shell 函数(`function claude {…}`,用户同名 alias 不影响)。
+  窗格有执行设备时,App 在该窗格的状态文件旁写 `<state>.link-<命令>`(参数,NUL 分隔)和 `.link-mcp.json`(MCP 服务 `compassone`),
+  函数读到就把参数加在用户自己的参数**前面**;没有执行设备时原样执行。**只对 CompassOne 默认的 zsh 集成有效**:bash、fish、PowerShell、
+  或者自己改了 ZDOTDIR 的 zsh 里,Agent 照原样在这台电脑上运行。
+
+  | Agent | 支持 | 加的参数 |
+  |---|---|---|
+  | Claude Code(`claude`) | ✅ | `--mcp-config <.link-mcp.json>`;`--disallowedTools Bash,BashOutput,KillShell,Read,Write,Edit,NotebookEdit,Glob,Grep`(这些会作用在错的电脑上);`--allowedTools` 放行只读的 `remote_read_file` / `remote_list_dir` / `remote_info`(执行命令、改文件和转发来的工具仍按 Claude 的权限询问);最后是单值的 `--append-system-prompt`(说明命令在哪台电脑、用什么 shell 语法),免得前面的多值选项吞掉用户自己的参数 |
+  | Codex(`codex`) | ✅ | `-c mcp_servers.compassone.command/args=…`、`-c developer_instructions=…`、`--disable shell_tool --disable unified_exec`。Codex 关不掉所有能跑代码的工具(比如插件带的 MCP),这部分靠提示词约束 |
+  | GitHub Copilot CLI(`copilot`) | ✅ | `--allow-all-mcp-server-instructions`(Copilot 没有追加系统提示的选项,说明靠 MCP 服务的 instructions 进系统提示,默认只收白名单服务器的);`--excluded-tools=`本机的 shell / 文件 / 搜索工具和子 Agent(`bash`、`powershell` 及其 read / write / stop / list、`view`、`create`、`edit`、`apply_patch`、`str_replace_editor`、`glob`、`grep`、`rg`、`lsp`、`task`、`search_code_subagent`,按 Copilot CLI 1.0.114 的名字);`--deny-tool=shell,write`(按类别拒绝所有本机 shell 命令和文件写入,新增或改名的内置工具也挡得住,`--yolo` 也盖不过);`--allow-tool=compassone(remote_read_file),compassone(remote_list_dir),compassone(remote_info)`;`--disable-mcp-server=computer-use`(内置的 Computer Use 操作的是这台电脑的屏幕);最后是单值的 `--additional-mcp-config @<.link-mcp.json>`。多值选项一律写成 `--选项=值1,值2`,这样 `copilot mcp list`、`copilot -p "…"` 这些用户参数不会被吞掉 |
+  | Google Antigravity(`agy`) | ❌ 还不支持 | 不加参数。在有执行设备的窗格里启动时先在 stderr 打一行中英文警告(「远程执行还不支持 agy,它的命令会在这台电脑上运行」),然后照原样运行 |
+
+  支持哪些 Agent 由 `crates/vg-app/src/link.rs` 的 `adapter` 一张表决定:包装函数、参数文件、清理和浮窗里的说明都从它来,支持一个新 Agent 就是加一个参数函数和一行。
+- **远程工具**(MCP 服务由 `compassone mcp --sock … --pane …` 提供,经本机 unix socket `~/.config/compassone/run/link-<pid>.sock`(权限 600)转给 App,再发到执行设备):
   `remote_shell`(命令;默认超时 120 秒,最长 600 秒;stdout、stderr 合并,非零退出码会注明,超长输出保留开头和结尾共 3 万字符)、
   `remote_read_file`(带行号,默认 2000 行,可 offset / limit)、`remote_write_file`、`remote_edit_file`(精确替换,默认要求唯一匹配;LF 的 old_string 也能匹配 CRLF 文件)、
-  `remote_list_dir`、`remote_info`(系统、shell、主机名、home、当前目录)。工具说明里写明对方系统和 shell。
-- **在客户端怎么执行**:每条命令起一个新 shell 进程(和 Claude Code 自带 Bash 一样):工作目录在命令之间延续(`cd` 有效),环境变量不延续;stdin 为空。
+  `remote_list_dir`、`remote_info`(系统、shell、主机名、home、当前目录)。工具说明里写明对方系统和 shell;MCP `initialize` 的 instructions 告诉 Agent
+  项目在哪台电脑上、所有命令和文件操作都要走这些工具。窗格的执行设备变了、上下线时,桥会通知 Agent 刷新工具列表。
+- **在执行设备上怎么执行**:每条命令起一个新 shell 进程(和 Claude Code 自带 Bash 一样):工作目录在命令之间延续(`cd` 有效),环境变量不延续;stdin 为空。
   macOS / Linux 用用户的 zsh / bash 登录 shell;Windows 用 PowerShell(装了 pwsh 优先),输出 UTF-8。超时或被取消时杀掉整棵进程树。
-  相对路径和 `~` 相对客户端的当前目录 / home。
-- **画面与输入**:客户端实时显示服务端窗格的可见画面(颜色按服务端主题,约 60 ms 刷新,只在变化时发送),点画面后可直接打字、粘贴、按方向键 / Esc / Ctrl+C(Windows 上 Ctrl+C 是中断);
-  两边都能输入。客户端右侧列出服务端发来的每条请求、状态和输出,运行中的可「终止」。勾「逐条确认」后每条请求执行前弹窗审批(允许 / 拒绝 / 允许并不再询问),拒绝时 Agent 收到「用户拒绝」。
-- **断线与解绑**:两边每 4 秒心跳,15 秒收不到就算断开。客户端用 token 自动重连;断线期间跑完的结果在重连后补交给还在等的 Agent;服务端发出请求时客户端不在,会等它 20 秒。
-  浮窗「解除绑定」或关闭窗格会通知客户端忘掉配对;App 重启后旧配对失效,要重新输入授权码。
-- **安全**:连接用 TLS(本机自签证书,存在配置目录的 `link-tls.json`,权限 600,和手机输入的证书分开、不会因地址变化而换)。
-  授权码不在网络上传输:客户端先用 `HMAC-SHA256(授权码, 角色 | 证书指纹 | 双方随机数)` 证明自己,服务端再反过来证明,证书指纹取客户端实际看到的那张,中间人换证书两边都过不去;
-  配对后客户端固定证书指纹,证书变了会要求重新配对。授权码 10 分钟有效、一码一用,连错 5 次暂停 60 秒。
-  绑定等于让服务端的 Agent 在客户端电脑上执行任意命令,客户端也能向服务端窗格输入:只在你自己的电脑之间使用。
-- **连不上时**:两台电脑要在同一局域网;路由器「AP 隔离」、Windows 防火墙(首次运行会询问,选允许专用网络)、macOS 防火墙都可能挡住。
+  相对路径和 `~` 相对执行设备的当前目录 / home。Client 的「活动记录」列出每条请求、状态和输出,运行中的可「终止」;勾「逐条确认」后每条命令 / 文件操作
+  执行前弹窗(允许 / 拒绝 / 允许,以后不再询问),拒绝时 Agent 收到「用户拒绝」。
+- **断线**:执行设备暂时不在时,请求等它 20 秒重连;断线期间跑完的结果在重连后补交给还在等的 Agent。窗格没有执行设备了或设备一直不回来,
+  Agent 收到明确的错误(让用户在「远程 › 执行设备」里重新选、或在那台电脑上启动 Client)。
+- **执行设备自己的 MCP 服务器(转发)**:在 Client 那台电脑上配置的本地(stdio)MCP 服务器 —— 比如 Blender、浏览器自动化 —— 它们的工具
+  会出现在窗格里 Agent 的 `compassone` 工具中,和 `remote_shell` 等并列,在那台电脑上执行,结果(含截图等图片)原样传回。
+  - **配置**:Client 配置目录里的 `mcp.json`(和 `client.json` 放在一起;macOS 是 `~/Library/Application Support/CompassOne Client/mcp.json`,
+    Windows 是 `%APPDATA%\CompassOne Client\mcp.json`),常见的 `mcpServers` 格式,每项 `command`、`args`、`env`、`cwd`、`disabled`;
+    带 `url` 的(HTTP / SSE 服务器)列为不支持,不影响其他项。例如:
+    ```json
+    {
+      "mcpServers": {
+        "blender": { "command": "uvx", "args": ["blender-mcp"] },
+        "playwright": { "command": "npx", "args": ["@playwright/mcp@latest"] }
+      }
+    }
+    ```
+  - **命名**:Agent 看到的名字是 `<服务器>__<工具>`(如 `blender__get_scene_info`;Claude 里是 `mcp__compassone__blender__get_scene_info`),
+    只含 `[A-Za-z0-9_-]`,太长的截短并加 4 位哈希,重名的加 `_2`、`_3`;工具说明前面标明「在哪台电脑上、经哪个 MCP 服务器运行」。
+  - **运行**:Client 用登录 shell 的 PATH 启动它们(所以 `npx`、`uvx`、`python` 找得到),握手后列出全部工具,服务器通知工具变化时重新列;
+    单次调用最长 30 分钟,可取消。服务器崩溃会隔 2 / 10 / 30 秒自动重启几次,之后等手动重启;停止时整个进程树一起结束。
+    Client 的「MCP 服务器」窗口显示每个服务器的状态、工具(标出只读的)和最近的错误输出,可开关、重启、打开配置文件、重新加载。
+  - **授权范围**:服务器只在 Client 这边定义,以这台电脑的用户权限运行;CompassOne 发不来任何服务器定义、命令或环境变量,只能按名字调用
+    Client 已经开着的服务器的工具(还要在那个服务器自己的工具列表里)。每次调用都记在 Client 的活动记录里;开了「逐条确认」时同样先问,
+    可选「允许,这个工具以后不再询问」。Agent 一侧这些工具**从不预先放行**:Claude、Copilot 每次调用前照常询问。
+- **安全**:给窗格选执行设备,等于让这台电脑上的 Agent 在那台电脑上执行任意命令、读写任意文件(以运行 Client 的用户身份);
+  Client 也能向这台电脑的窗格输入。只在你自己的电脑之间使用;需要逐条把关时开「逐条确认」。
 
-源文件:`crates/vg-link/`(协议 `proto.rs`、TLS 帧 `wire.rs`、配对 `pair.rs`、证书固定 `tls.rs`、服务端 `server.rs`、客户端会话 `client.rs`、执行器 `exec.rs`、本机 socket `ipc.rs`、MCP `mcp.rs`)、
-`crates/vg-client/`(CompassOne Client)、`crates/vg-app/src/link.rs`、`crates/vg-app/src/link_ui.rs`、`crates/vg-core/src/shell.rs`(zsh 包装函数)
+源文件:`crates/vg-app/src/link.rs`(`adapter`、各 Agent 的参数、参数文件、`compassone mcp` 入口)、`crates/vg-core/src/shell.rs`(zsh 包装函数)、
+`crates/vg-link/`(MCP 桥 `mcp.rs`、本机 socket `ipc.rs`、执行器 `exec.rs`、转发的 MCP 服务器 `mcp_host.rs`、服务端 `server.rs`)、
+`crates/vg-app/src/remote_ui.rs`(执行设备卡片)、`crates/vg-client/src/mcp_panel.rs`
 
 ## 15. 设置面板(⚙️)
 
@@ -567,7 +641,7 @@ GUI 设置优先;没在 GUI 里设过的(`null`)回退配置文件。配置文�
   没有 `LANG`),其他平台看 `LC_ALL` / `LC_MESSAGES` / `LANG`。
 - `中文` / `English`:固定。存为 settings.json 的 `ui-language`(`zh` / `en`,跟随系统时不写)。
 
-切换立即生效,不用重启;已经显示出来的状态消息保持原来的语言。手机输入的网页跟随电脑上的界面语言(刷新页面后生效)。
+切换立即生效,不用重启;已经显示出来的状态消息保持原来的语言。远程网页跟随电脑上的界面语言(刷新页面后生效)。
 快捷键表的语音命令一节按界面语言列出能识别的说法。底层报错(麦克风权限、API Key 等)也是中英两份。
 
 「识别语言」是另一回事:只决定语音识别按哪种语言听(`voice-language`),不影响界面。

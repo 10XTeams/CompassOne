@@ -29,7 +29,7 @@ mod net;
 pub mod tls;
 
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -413,6 +413,15 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     let mut tls = rustls::StreamOwned::new(conn, stream);
     // Keep-alive: requests one after another on this connection until the browser closes it, goes idle, or an error
     let mut buf = Vec::new();
+    // A CompassOne Client from before 4.0 offers no ALPN and lands here: tell it, in its own framing, to upgrade
+    let mut chunk = [0u8; 4096];
+    let n = tls.read(&mut chunk)?;
+    buf.extend_from_slice(&chunk[..n]);
+    if is_old_link_client(&buf) {
+        let _ = tls.write_all(&old_client_reject());
+        tls.conn.send_close_notify();
+        return tls.flush();
+    }
     let mut first = true;
     loop {
         let mut req = match http::read_head(&mut tls, &mut buf) {
@@ -453,6 +462,30 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
     }
     tls.conn.send_close_notify();
     tls.flush()
+}
+
+/// The first bytes of a pre-4.0 link client: its frames are a 4-byte big-endian length and that much JSON (`{"t":"hello",…}`),
+/// maybe after zero-length heartbeats. A browser starts with an ASCII method name, never with a zero byte
+fn is_old_link_client(buf: &[u8]) -> bool {
+    let mut rest = buf;
+    while rest.len() >= 4 && rest[..4] == [0, 0, 0, 0] {
+        rest = &rest[4..];
+    }
+    rest.len() > 4 && rest[0] == 0 && rest[4] == b'{'
+}
+
+/// What a pre-4.0 client understands as "refused, show this, don't retry": its `reject` frame
+fn old_client_reject() -> Vec<u8> {
+    let msg = serde_json::json!({
+        "t": "reject",
+        "reason": "CompassOne 已升级,和这个客户端版本不一致:请把 CompassOne Client 升级到同一版本后重新配对 / \
+CompassOne was updated and no longer matches this client: update CompassOne Client to the same version and pair again",
+        "retry": false,
+    })
+    .to_string();
+    let mut frame = (msg.len() as u32).to_be_bytes().to_vec();
+    frame.extend_from_slice(msg.as_bytes());
+    frame
 }
 
 fn is_idle_end(e: &io::Error) -> bool {
@@ -1212,6 +1245,31 @@ mod tests {
         assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
         assert!(!reply.contains("secret"));
         assert_eq!(host.reads.load(Ordering::SeqCst), reads, "read panes after the revocation");
+    }
+
+    /// A CompassOne Client from before 4.0 (no ALPN, its own frames) gets a reject it can show, not an HTTP error
+    #[test]
+    fn a_pre_4_client_is_told_to_upgrade() {
+        let devices = Arc::new(Devices::in_memory());
+        let server = start(&devices, Arc::new(FakePanes::default()));
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+        // What it sent: a heartbeat, then its hello frame, over TLS without ALPN
+        let hello = br#"{"t":"hello","version":1,"auth":{"kind":"pair","nonce":"n"},"info":{}}"#;
+        let mut frames = vec![0u8; 4];
+        frames.extend_from_slice(&(hello.len() as u32).to_be_bytes());
+        frames.extend_from_slice(hello);
+        let mut conn = test_client::connect(addr).unwrap();
+        conn.write_all(&frames).unwrap();
+        let mut got = Vec::new();
+        let _ = conn.read_to_end(&mut got);
+        let len = u32::from_be_bytes(got[..4].try_into().unwrap()) as usize;
+        assert_eq!(len, got.len() - 4);
+        let msg: serde_json::Value = serde_json::from_slice(&got[4..]).unwrap();
+        assert_eq!((msg["t"].as_str(), msg["retry"].as_bool()), (Some("reject"), Some(false)));
+        assert!(msg["reason"].as_str().unwrap().contains("same version"), "{msg}");
+        assert!(!is_old_link_client(b"GET / HTTP/1.1\r\n") && !is_old_link_client(&[0, 0, 0, 0]));
+        // Browsers are unaffected
+        assert!(request(server.port(), "GET / HTTP/1.1\r\n\r\n").starts_with("HTTP/1.1 200"));
     }
 
     /// Several requests on one connection (no TLS handshake per poll / keystroke); errors close it

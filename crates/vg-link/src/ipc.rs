@@ -1,4 +1,4 @@
-//! Local socket between CompassOne and the `compassone mcp` bridge processes that claude / codex start.
+//! Local socket between CompassOne and the `compassone mcp` bridge processes that the agents (claude / codex / copilot) start.
 //!
 //! One connection per call: the bridge writes one JSON line ([`Call`]), the app answers with one JSON line (an
 //! [`Output`] for info and requests, [`PaneTools`] for the relayed tools, `{"gen":N}` for a change, the MCP result of a

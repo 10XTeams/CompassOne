@@ -60,8 +60,8 @@ impl CompassOneApp {
                 ui,
                 t("远程", "Remote"),
                 Some(t(
-                    "在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、向终端输入、下载和上传窗格工作目录里的文件;Client 还能替窗格执行 Claude / Codex 的命令 · 只在局域网内,不经第三方服务器",
-                    "See and type into panes from a phone browser or CompassOne Client on another computer, and download / upload files in a pane's working directory; the Client can also run a pane's Claude / Codex commands · local network only, no third-party servers",
+                    "在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、向终端输入、下载和上传窗格工作目录里的文件;Client 还能替窗格执行 Claude Code / Codex / Copilot 的命令 · 只在局域网内,不经第三方服务器",
+                    "See and type into panes from a phone browser or CompassOne Client on another computer, and download / upload files in a pane's working directory; the Client can also run a pane's Claude Code / Codex / Copilot commands · local network only, no third-party servers",
                 )),
             ) {
                 open = false;
@@ -312,7 +312,7 @@ impl CompassOneApp {
         kit::setting_row(
             ui,
             &tr!("当前窗格:{title}", "Current pane: {title}"),
-            Some(t("这个窗格里 Claude / Codex 的命令和文件操作在哪台电脑上执行", "Which computer runs the commands and file operations of Claude / Codex in this pane")),
+            Some(t("这个窗格里 Claude Code / Codex / Copilot 的命令和文件操作在哪台电脑上执行", "Which computer runs the commands and file operations of Claude Code / Codex / Copilot in this pane")),
             |ui| {
                 let name = |id: &Option<String>| match id {
                     None => t("本机(不转发)", "This computer").to_string(),
@@ -357,8 +357,8 @@ impl CompassOneApp {
                     .color(p.text2),
                 )
                 .on_hover_text(t(
-                    "这些 MCP 服务器在 Client 那台电脑上配置和运行,Agent 可以调用它们的工具(名字是「服务器__工具」),每次调用 Claude 都会照常询问。",
-                    "These MCP servers are set up and run on the Client's computer; the agent can call their tools (named server__tool), and Claude asks before each call as usual.",
+                    "这些 MCP 服务器在 Client 那台电脑上配置和运行,Agent 可以调用它们的工具(名字是「服务器__工具」),每次调用前 Agent 都会照常询问。",
+                    "These MCP servers are set up and run on the Client's computer; the agent can call their tools (named server__tool), and asks before each call as usual.",
                 ));
             }
             let recent = hub.recent(pane);
@@ -371,10 +371,12 @@ impl CompassOneApp {
                 }
             }
         }
+        let agents = crate::link::supported_agents().map(|a| a.command()).collect::<Vec<_>>();
         ui.label(
-            RichText::new(t(
-                "选好后在这个窗格里重新启动 claude 或 codex 才生效(只对 CompassOne 默认的 zsh 有效)。执行设备在 CompassOne 重启或窗格关闭后清空。",
-                "Restart claude or codex in this pane for the choice to take effect (CompassOne's default zsh only). The choice is cleared when CompassOne restarts or the pane closes.",
+            RichText::new(tr!(
+                "选好后在这个窗格里重新启动 {} 才生效(只对 CompassOne 默认的 zsh 有效);Google Antigravity(agy)还不支持,它的命令仍在这台电脑上运行。执行设备在 CompassOne 重启或窗格关闭后清空。",
+                "Restart {} in this pane for the choice to take effect (CompassOne's default zsh only); Google Antigravity (agy) isn't supported yet and still runs its commands on this computer. The choice is cleared when CompassOne restarts or the pane closes.",
+                agents.join(" / ")
             ))
             .font(style::small())
             .color(p.text3),

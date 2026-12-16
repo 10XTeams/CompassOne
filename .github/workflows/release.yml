@@ -14,7 +14,7 @@ permissions:
   contents: write          # needed to create the Release and upload assets
 
 jobs:
-  # CompassOne Client (client mode, see crates/vg-client): Windows .exe and macOS .app, attached to the same Release
+  # CompassOne Client (the Remote client, see crates/vg-client): Windows .exe and macOS .app, attached to the same Release
   client:
     strategy:
       fail-fast: false
@@ -137,8 +137,8 @@ jobs:
 
           Requires macOS 13+ (Apple Silicon). Built from source with `./make-app.sh`.
 
-          **CompassOne Client** (client mode: let another computer run the commands of Claude / Codex
-          in a CompassOne pane): `CompassOne-Client-*-windows-x64.zip` (unzip and run
+          **CompassOne Client** (the Remote client for another computer: see and type into CompassOne's panes,
+          transfer files, and run the commands of Claude Code / Codex / Copilot in a pane): `CompassOne-Client-*-windows-x64.zip` (unzip and run
           `compassone-client.exe`; SmartScreen may ask, choose *More info → Run anyway*) or
           `CompassOne-Client-*-macos-arm64.zip` (same `xattr -cr` step as above).
           EOF_INSTALL

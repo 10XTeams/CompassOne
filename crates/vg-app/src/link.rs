@@ -1,10 +1,11 @@
-//! Executor devices, App side: the `compassone mcp` bridge entry point, the per-pane environment, and the extra
-//! claude / codex arguments written next to the state file of every pane that has an executor device, so the zsh
-//! wrappers pick them up. The listener, hub and pane registry live in [`crate::remote`].
+//! Executor devices, App side: the `compassone mcp` bridge entry point, the per-pane environment, the agent adapters
+//! ([`adapter`]) and the extra arguments written next to the state file of every pane that has an executor device, so
+//! the zsh wrappers pick them up. The listener, hub and pane registry live in [`crate::remote`].
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use vg_core::settings::ProjectAgent;
 use vg_link::proto::ClientInfo;
 
 /// A fresh path for the local socket the `compassone mcp` bridges connect to: one per App instance (tests run several
@@ -28,7 +29,7 @@ pub fn pane_environment(pane: u64, sock: Option<&Path>) -> Vec<(String, String)>
     env
 }
 
-/// `compassone mcp --sock <path> --pane <id>`: run as the MCP server claude / codex start. Returns None when the arguments aren't ours
+/// `compassone mcp --sock <path> --pane <id>`: run as the MCP server the agents start in a pane with an executor device. Returns None when the arguments aren't ours
 pub fn run_mcp_from_args() -> Option<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) != Some("mcp") {
@@ -52,9 +53,37 @@ pub fn run_mcp_from_args() -> Option<i32> {
     #[cfg(not(unix))]
     {
         let _ = (sock, pane);
-        eprintln!("compassone mcp: client mode needs macOS or Linux on the server side");
+        eprintln!("compassone mcp: executor devices need CompassOne on macOS or Linux");
         Some(1)
     }
+}
+
+/// What an agent's arguments are built from: the pane, the App's bridge socket, the pane's state file (the argument
+/// files and the MCP config sit next to it) and what is known about its executor device
+pub(crate) struct Ctx<'a> {
+    pub pane: u64,
+    pub sock: &'a Path,
+    pub state_file: &'a Path,
+    pub info: Option<&'a ClientInfo>,
+}
+
+/// The agents that can work on a pane's executor device, and the extra arguments that point them at it (the zsh
+/// wrappers in `vg_core::shell` add them; see the module docs there). None: not supported yet. The wrapper of such an
+/// agent warns in a pane with an executor and runs it unchanged, on this computer. Supporting one more agent is one
+/// arm here plus its arguments function
+pub(crate) fn adapter(agent: ProjectAgent) -> Option<fn(&Ctx) -> Vec<String>> {
+    match agent {
+        ProjectAgent::Claude => Some(|c: &Ctx| claude_args(c.state_file, c.info)),
+        ProjectAgent::Codex => Some(|c: &Ctx| codex_args(c.pane, c.sock, c.info)),
+        ProjectAgent::Copilot => Some(|c: &Ctx| copilot_args(c.state_file)),
+        // Not installed where this was written, so its options couldn't be checked: no guessing
+        ProjectAgent::Antigravity => None,
+    }
+}
+
+/// The agents that can use an executor device (for the UI)
+pub fn supported_agents() -> impl Iterator<Item = ProjectAgent> {
+    ProjectAgent::ALL.into_iter().filter(|a| adapter(*a).is_some())
 }
 
 /// Argument files written per pane with an executor device (content, so unchanged files aren't rewritten every frame)
@@ -73,14 +102,17 @@ impl ArgsFiles {
     pub fn sync(&mut self, targets: Vec<(u64, PathBuf, Option<ClientInfo>)>) {
         let keep: Vec<u64> = targets.iter().map(|(id, _, _)| *id).collect();
         for (id, state_file, info) in targets {
-            let claude = claude_args(&state_file, info.as_ref());
-            let codex = codex_args(id, &self.sock, info.as_ref());
-            let content = format!("{claude:?}{codex:?}");
+            let ctx = Ctx { pane: id, sock: &self.sock, state_file: &state_file, info: info.as_ref() };
+            let files: Vec<(&str, Vec<String>)> =
+                ProjectAgent::ALL.iter().filter_map(|a| adapter(*a).map(|args| (a.command(), args(&ctx)))).collect();
+            let content = format!("{files:?}");
             if self.written.get(&id).is_some_and(|(_, c)| *c == content) {
                 continue;
             }
-            write_args(&state_file, "claude", &claude);
-            write_args(&state_file, "codex", &codex);
+            for (command, args) in &files {
+                write_args(&state_file, command, args);
+            }
+            // Also the wrappers' sign that the pane has an executor: an agent without an argument file is warned about
             let _ = std::fs::write(mcp_config_path(&state_file), mcp_config(id, &self.sock));
             self.written.insert(id, (state_file, content));
         }
@@ -112,8 +144,8 @@ fn write_args(state_file: &Path, agent: &str, args: &[String]) {
 }
 
 fn remove_args(state_file: &Path) {
-    for agent in ["claude", "codex"] {
-        let _ = std::fs::remove_file(args_path(state_file, agent));
+    for agent in ProjectAgent::ALL {
+        let _ = std::fs::remove_file(args_path(state_file, agent.command()));
     }
     let _ = std::fs::remove_file(mcp_config_path(state_file));
 }
@@ -175,6 +207,37 @@ pub fn codex_args(pane: u64, sock: &Path, info: Option<&ClientInfo>) -> Vec<Stri
         "shell_tool".into(),
         "--disable".into(),
         "unified_exec".into(),
+    ]
+}
+
+/// Copilot CLI's built-in tools that would act on this computer instead of the executor device (names as of Copilot
+/// CLI 1.0.114; which of them a session has depends on the model and the OS). The model doesn't see them at all.
+/// Subagents (`task`, `search_code_subagent`) go too: they come with their own local shell and file tools
+const COPILOT_LOCAL_TOOLS: &str = "bash,read_bash,write_bash,stop_bash,list_bash,\
+powershell,read_powershell,write_powershell,stop_powershell,list_powershell,\
+view,create,edit,apply_patch,str_replace_editor,glob,grep,rg,lsp,task,search_code_subagent";
+
+/// `state_file`: the pane's state file (the MCP config sits next to it)
+pub fn copilot_args(state_file: &Path) -> Vec<String> {
+    let server = vg_link::mcp::SERVER_NAME;
+    // --excluded-tools / --deny-tool / --allow-tool take several values and would swallow the user's own arguments
+    // (`copilot mcp list`): give each its values after `=` (one argument, comma-separated) and end with the
+    // single-value --additional-mcp-config
+    vec![
+        // The bridge's MCP instructions (where the project lives, which tools to use) go into the system prompt; Copilot
+        // has no option for extra system instructions, and otherwise includes MCP instructions only of allowlisted servers
+        "--allow-all-mcp-server-instructions".into(),
+        format!("--excluded-tools={COPILOT_LOCAL_TOOLS}"),
+        // Whatever tool still tries to: every shell command and file write is refused (permission rules, by kind, so a
+        // renamed or new built-in tool is covered too; deny rules win over --allow-all / --yolo)
+        "--deny-tool=shell,write".into(),
+        // Read-only remote tools don't need a permission prompt each time; commands and edits still ask, and so do the
+        // tools relayed from the client's own MCP servers
+        format!("--allow-tool={}", ["remote_read_file", "remote_list_dir", "remote_info"].map(|t| format!("{server}({t})")).join(",")),
+        // The built-in Computer Use server drives this computer's apps and screen
+        "--disable-mcp-server=computer-use".into(),
+        "--additional-mcp-config".into(),
+        format!("@{}", mcp_config_path(state_file).display()),
     ]
 }
 
@@ -242,6 +305,10 @@ mod tests {
         let args = std::fs::read_to_string(&args_file).unwrap();
         assert!(args.contains("--mcp-config\0") && args.contains("--disallowedTools\0Bash,"), "{args:?}");
         assert!(std::fs::read_to_string(format!("{}.link-codex", state_file.display())).unwrap().contains("shell_tool"));
+        let copilot = std::fs::read_to_string(format!("{}.link-copilot", state_file.display())).unwrap();
+        assert!(copilot.contains("\0--deny-tool=shell,write\0") && copilot.ends_with(&format!("\0@{}.link-mcp.json", state_file.display())), "{copilot:?}");
+        // Not supported yet: no file, so the wrapper warns and runs it unchanged
+        assert!(!std::path::Path::new(&format!("{}.link-agy", state_file.display())).exists());
         step_until(&mut h, "executor flag", |_| client.panes().iter().any(|p| p.id == pane && p.executor));
 
         // Typing on the client reaches the real shell; its output comes back in the mirror
@@ -259,6 +326,9 @@ mod tests {
         assert!(h.state().remote.devices.revoke(&device));
         step_until(&mut h, "client stopped", |_| matches!(client.conn(), Conn::Stopped { .. }));
         step_until(&mut h, "cleanup", |h| !args_file.exists() && h.state().remote.hub.as_ref().unwrap().executor(pane).is_none());
+        for rest in ["link-codex", "link-copilot", "link-mcp.json"] {
+            assert!(!std::path::Path::new(&format!("{}.{rest}", state_file.display())).exists(), "{rest}");
+        }
         assert!(h.state().remote.server.is_some());
 
         // Turning the feature off stops listening
@@ -453,7 +523,32 @@ mod tests {
         assert!(codex.iter().any(|a| a.starts_with("mcp_servers.compassone.args=[\"mcp\",\"--sock\"") && a.ends_with(",\"--pane\",\"3\"]")), "{codex:?}");
     }
 
-    /// Real agents in a pane with an executor device (spends a few tokens; run with `--ignored`, `VG_AGENT=claude` or `codex`):
+    /// Copilot's multi-value options carry their values after `=` and the last option takes exactly one value, so the
+    /// user's own arguments (`copilot mcp list`, `copilot -p "…"`) after them aren't swallowed (checked against Copilot
+    /// CLI 1.0.114's parser: `copilot --deny-tool shell write version` treats `version` as a tool rule)
+    #[test]
+    fn copilot_args_keep_the_users_arguments() {
+        let args = super::copilot_args(std::path::Path::new("/x/1 state"));
+        assert_eq!(args[args.len() - 2..], ["--additional-mcp-config".to_string(), "@/x/1 state.link-mcp.json".to_string()]);
+        for a in &args[..args.len() - 2] {
+            assert!(a.starts_with("--") && (a.contains('=') || a == "--allow-all-mcp-server-instructions"), "{a}");
+        }
+        assert!(args.contains(&"--allow-tool=compassone(remote_read_file),compassone(remote_list_dir),compassone(remote_info)".to_string()));
+        let excluded = args.iter().find_map(|a| a.strip_prefix("--excluded-tools=")).unwrap();
+        for t in ["bash", "powershell", "view", "edit", "create", "apply_patch", "glob", "rg"] {
+            assert!(excluded.split(',').any(|e| e == t), "{t}");
+        }
+        assert!(!excluded.contains(' '));
+    }
+
+    #[test]
+    fn supported_agents_list() {
+        use vg_core::settings::ProjectAgent;
+        assert_eq!(super::supported_agents().collect::<Vec<_>>(), [ProjectAgent::Claude, ProjectAgent::Codex, ProjectAgent::Copilot]);
+    }
+
+    /// Real agents in a pane with an executor device (spends a few tokens / one premium request; run with `--ignored`,
+    /// `VG_AGENT=claude`, `codex` or `copilot`):
     /// the agent must run its command through remote_shell on the client
     #[test]
     #[ignore]
@@ -476,6 +571,11 @@ mod tests {
         let prompt = "Run the shell command: echo REMOTE_$((6*7)) . Then reply with only its output.";
         let cmd = match agent.as_str() {
             "codex" => format!("codex exec --skip-git-repo-check '{prompt}'\r"),
+            // -p denies whatever would ask: allow the one remote tool it needs. The tool names it lists show what the
+            // exclusions left (eprinted at the end)
+            "copilot" => format!(
+                "copilot -s --allow-tool='compassone(remote_shell)' -p '{prompt} On a second line, list the names of all the tools you can call, comma-separated.'\r"
+            ),
             _ => format!("claude -p --allowedTools mcp__compassone__remote_shell -- '{prompt}'\r"),
         };
         h.state().ws.panes[&pane].session.write(cmd.into_bytes());

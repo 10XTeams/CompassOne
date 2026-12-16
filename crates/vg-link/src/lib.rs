@@ -2,9 +2,9 @@
 //! App, mirrors any pane and types into it; panes that pick it as their *executor device* run their agent's commands on it.
 //!
 //! ```text
-//!  claude / codex ──stdio MCP──> `compassone mcp` ──unix socket──> CompassOne (server) ══TLS══> compassone-client
-//!        (remote_shell, remote_read_file, …)                       │  pane screen ─────────────────> mirror
-//!                                                                   └<──────────── keystrokes ─────── (both sides type)
+//!  claude / codex / copilot ──stdio MCP──> `compassone mcp` ──unix socket──> CompassOne (server) ══TLS══> compassone-client
+//!                  (remote_shell, remote_read_file, …)                       │  pane screen ─────────────────> mirror
+//!                                                                             └<──────────── keystrokes ─────── (both sides type)
 //! ```
 //!
 //! The AI agent keeps running on the server; every shell command and file operation it makes through the remote tools
@@ -17,7 +17,7 @@
 //! - [`tls`]: client-side TLS that records the server key while pairing and pins it afterwards
 //! - [`server`]: the hub in CompassOne: client handshakes, pane lists, executor devices, request forwarding, mirroring
 //! - [`client`]: the session in compassone-client: connect / resume, run requests, reconnect
-//! - [`ipc`] + [`mcp`]: the `compassone mcp` bridge that claude / codex start, talking to the hub over a local socket
+//! - [`ipc`] + [`mcp`]: the `compassone mcp` bridge that the agents start, talking to the hub over a local socket
 //! - [`mcp_host`]: MCP servers on the client computer whose tools the agent may call through the link (relayed tools)
 //! - [`exec`]: runs requests on the client (shell commands, file reads/writes/edits, directory listings)
 //! - [`files`]: the server computer's files for both front ends (browse / download / upload within a pane's folder)

@@ -302,8 +302,8 @@ impl PaneShared {
     }
 }
 
-/// A pane's input handle: write bytes to the PTY, read the current screen. Can be cloned to other threads (the phone input server thread),
-/// so input from the phone still gets written even when the Mac isn't repainting (locked screen, minimized window)
+/// A pane's input handle: write bytes to the PTY, read the current screen. Can be cloned to other threads (the Remote server threads),
+/// so input from the web page or the client still gets written even when the Mac isn't repainting (locked screen, minimized window)
 #[derive(Clone)]
 pub struct PaneHandle {
     pub shared: Arc<PaneShared>,
@@ -336,12 +336,12 @@ impl PaneHandle {
         }
     }
 
-    /// This pane's state file; client mode writes `<it>.link-claude` / `.link-codex` next to it (see `vg_core::shell`)
+    /// This pane's state file; with an executor device the App writes `<it>.link-<agent>` next to it (see `vg_core::shell`)
     pub fn state_file(&self) -> &std::path::Path {
         &self.shared.state_file
     }
 
-    /// Screen for the client-mode mirror (live bottom, not the scrolled view)
+    /// Screen for the Remote mirror (live bottom, not the scrolled view)
     pub fn link_screen(&self, theme: &Theme, title: &str) -> vg_link::proto::Screen {
         super::view::link_screen(&self.shared.term.lock(), theme, title)
     }
@@ -458,7 +458,7 @@ impl TerminalSession {
         self.io.paste(text);
     }
 
-    /// A handle that can write and read the screen from other threads (used by the phone input server thread)
+    /// A handle that can write and read the screen from other threads (used by the Remote server threads)
     pub fn handle(&self) -> PaneHandle {
         self.io.clone()
     }

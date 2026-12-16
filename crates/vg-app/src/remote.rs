@@ -26,6 +26,9 @@ use crate::terminal::session::PaneHandle;
 /// Paired devices, next to settings.json
 const DEVICES_FILE: &str = "remote-devices.json";
 
+/// Left over from before 4.0, deleted at startup
+const OLD_IDENTITY_FILE: &str = "remote-tls.json";
+
 pub(crate) struct Entry {
     pub id: u64,
     pub tab: usize,
@@ -163,6 +166,10 @@ impl Remote {
     pub fn new(ctx: egui::Context) -> Remote {
         // Tests never touch the user's paired devices
         let devices = if cfg!(test) { Devices::in_memory() } else { Devices::open(&vg_core::paths::config_dir().join(DEVICES_FILE)) };
+        if !cfg!(test) {
+            // The old phone input's own TLS identity (a private key nothing reads any more): the listener uses link-tls.json
+            let _ = std::fs::remove_file(vg_core::paths::config_dir().join(OLD_IDENTITY_FILE));
+        }
         let sock = crate::link::new_socket_path();
         Remote {
             panes: Arc::new(AppPanes::new(ctx)),

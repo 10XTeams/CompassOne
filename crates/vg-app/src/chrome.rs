@@ -416,7 +416,7 @@ impl CompassOneApp {
         }
         let remote_on = self.settings.remote_enabled;
         let tip = if remote_on {
-            t("远程(已开启)\n在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、输入;可让另一台电脑执行窗格里 Claude / Codex 的命令", "Remote (on)\nSee and type into panes from a phone browser or CompassOne Client on another computer; another computer can run a pane's Claude / Codex commands")
+            t("远程(已开启)\n在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、输入;可让另一台电脑执行窗格里 Claude Code / Codex / Copilot 的命令", "Remote (on)\nSee and type into panes from a phone browser or CompassOne Client on another computer; another computer can run a pane's Claude Code / Codex / Copilot commands")
         } else {
             t("远程\n在手机浏览器或另一台电脑的 CompassOne Client 上看窗格、输入(默认关闭)", "Remote\nSee and type into panes from a phone browser or CompassOne Client on another computer (off by default)")
         };

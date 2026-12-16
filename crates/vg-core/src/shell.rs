@@ -8,15 +8,20 @@
 //!   (zsh builtin redirection, no subprocess); the App polls it to drive accurate status lights.
 //!   alacritty_terminal drops OSCs it doesn't recognize, so we can't use OSC 133 like the Swift version; OSC 133 is still emitted so other terminals work too
 //!
-//! - **Client mode**: `claude` / `codex` become shell functions that add the arguments in `$VG_STATE_FILE.link-<name>`
-//!   when that file exists (the pane is bound to a remote client; see `vg-link`), and run the real command unchanged otherwise
+//! - **Executor devices** (Remote): every coding agent CompassOne knows ([`ProjectAgent::ALL`]: `claude`, `codex`,
+//!   `copilot`, `agy`) becomes a shell function that adds the arguments in `$VG_STATE_FILE.link-<command>` when that
+//!   file exists (the pane has an executor device: the App writes it, see `vg-app/src/link.rs`), and runs the real
+//!   command unchanged otherwise. An agent the App writes no arguments for (not supported yet) gets a warning instead
+//!   when the pane has an executor (`$VG_STATE_FILE.link-mcp.json` exists), then runs unchanged, on this computer.
+//!   Only CompassOne's default zsh integration has these wrappers: in bash, fish, PowerShell or a zsh started with
+//!   another ZDOTDIR the agents run unchanged
 //!
 //! The wrapper directory is `shell-rs/` rather than the Swift version's `shell/`: both Apps rewrite their own version every time a pane opens, so sharing would make them overwrite each other.
 
 use std::path::{Path, PathBuf};
 
 use crate::paths::config_dir;
-use crate::settings::Settings;
+use crate::settings::{ProjectAgent, Settings};
 
 /// The shell program to launch
 pub fn default_shell() -> String {
@@ -69,9 +74,20 @@ pub fn prepare_zdotdir(settings: &Settings) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// Printed (stderr) when an agent CompassOne can't point at the executor device starts in a pane that has one; `$1`: the command
+const UNSUPPORTED_WARNING: &str = "CompassOne: 远程执行还不支持 $1,它的命令会在这台电脑上运行 / \
+Remote execution doesn't support $1 yet: its commands run on THIS computer, not on the executor device";
+
+/// The zsh functions that wrap the agents (see the module docs)
+fn agent_wrappers() -> String {
+    ProjectAgent::ALL.iter().map(|a| format!("function {0} {{ _vg_link_run {0} \"$@\" }}\n", a.command())).collect()
+}
+
 fn zdotdir_files(dir: &Path, color_file: &Path) -> [(&'static str, String); 4] {
     let dir = dir.display();
     let color = color_file.display();
+    let warning = UNSUPPORTED_WARNING;
+    let wrappers = agent_wrappers();
     [
         (
             ".zshenv",
@@ -93,12 +109,11 @@ _vg_pe(){{ print -n '\e]133;C\e\\'; (( ++_vg_n )); [[ -n $VG_STATE_FILE ]] && pr
 _vg_pc(){{ local ec=$?; print -n '\e]133;D\e\\'; print -n "\e]7;file://$HOST$PWD\e\\"; [[ -n $VG_STATE_FILE ]] && print -r -- "D $_vg_n $ec" >| $VG_STATE_FILE }}
 add-zsh-hook preexec _vg_pe
 add-zsh-hook precmd _vg_pc
-# Client mode: in a pane bound to a remote computer, CompassOne writes extra arguments (NUL-separated) for claude / codex
-# that add its remote tools; `function name` (not `name()`) so a user alias with the same name can't break the definition
-_vg_link_run(){{ local f="$VG_STATE_FILE.link-$1"; if [[ -n $VG_STATE_FILE && -s $f ]]; then local -a a; a=("${{(@ps:\0:)$(<$f)}}"); command "$1" "${{a[@]}}" "${{@:2}}"; else command "$@"; fi }}
-function claude {{ _vg_link_run claude "$@" }}
-function codex {{ _vg_link_run codex "$@" }}
-"#
+# Executor devices (Remote): in a pane whose commands run on another computer, CompassOne writes extra arguments
+# (NUL-separated) for each agent it supports there, adding the remote tools; agents without them are warned about.
+# `function name` (not `name()`) so a user alias with the same name can't break the definition
+_vg_link_run(){{ local f="$VG_STATE_FILE.link-$1"; if [[ -n $VG_STATE_FILE && -s $f ]]; then local -a a; a=("${{(@ps:\0:)$(<$f)}}"); command "$1" "${{a[@]}}" "${{@:2}}"; else [[ -n $VG_STATE_FILE && -e $VG_STATE_FILE.link-mcp.json ]] && print -u2 -r -- "{warning}"; command "$@"; fi }}
+{wrappers}"#
             ),
         ),
     ]
@@ -147,5 +162,58 @@ mod tests {
         assert!(files[0].1.contains("ZDOTDIR='/x/shell'"));
         assert!(zshrc.contains(r#"a=("${(@ps:\0:)$(<$f)}")"#), "{zshrc}");
         assert!(zshrc.contains("function claude { _vg_link_run claude \"$@\" }"));
+        // One wrapper per known agent, the existing two unchanged
+        for line in [
+            "function claude { _vg_link_run claude \"$@\" }\n",
+            "function codex { _vg_link_run codex \"$@\" }\n",
+            "function agy { _vg_link_run agy \"$@\" }\n",
+            "function copilot { _vg_link_run copilot \"$@\" }\n",
+        ] {
+            assert!(zshrc.contains(line), "{line}");
+        }
+    }
+
+    /// The wrappers in a real zsh: arguments from the pane's file go before the user's; an agent without a file runs
+    /// unchanged, and is warned about only when the pane has an executor device
+    #[cfg(unix)]
+    #[test]
+    fn agent_wrappers_in_zsh() {
+        use std::os::unix::fs::PermissionsExt;
+        if !Path::new("/bin/zsh").exists() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        for agent in ["claude", "agy"] {
+            let p = bin.join(agent);
+            std::fs::write(&p, format!("#!/bin/sh\necho {agent}:\"$*\"\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let files = zdotdir_files(Path::new("/x/shell"), Path::new("/x/input-color"));
+        // Only the wrapper part: the rest needs an interactive shell
+        let zshrc = &files[3].1;
+        let wrappers = &zshrc[zshrc.find("_vg_link_run(){").unwrap()..];
+        let state = tmp.path().join("1.state");
+        let run = |cmd: &str| {
+            let out = std::process::Command::new("/bin/zsh")
+                .args(["-f", "-c", &format!("{wrappers}\n{cmd}")])
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("VG_STATE_FILE", &state)
+                .output()
+                .unwrap();
+            (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+
+        // No executor: both run unchanged, silently
+        assert_eq!(run("claude 'a b'; agy x"), ("claude:a b\nagy:x\n".to_string(), String::new()));
+
+        // Executor with claude's arguments: claude gets them first; agy warns (both languages) and still runs here
+        std::fs::write(format!("{}.link-mcp.json", state.display()), "{}").unwrap();
+        std::fs::write(format!("{}.link-claude", state.display()), "--mcp-config\0/c d.json").unwrap();
+        let (out, err) = run("claude 'a b'; agy x");
+        assert_eq!(out, "claude:--mcp-config /c d.json a b\nagy:x\n");
+        assert!(err.contains("远程执行还不支持 agy") && err.contains("doesn't support agy yet"), "{err}");
+        assert!(!err.contains("claude"), "{err}");
     }
 }

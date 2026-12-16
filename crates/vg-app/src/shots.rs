@@ -671,7 +671,7 @@ fn small_window_shots() {
     }
 }
 
-/// English UI: main UI, settings pages, shortcut table, loader, model download, phone input - check the English fits and no Chinese was left untranslated
+/// English UI: main UI, settings pages, shortcut table, loader, model download, Remote - check the English fits and no Chinese was left untranslated
 #[test]
 #[ignore]
 fn english_shots() {
