@@ -345,9 +345,50 @@ impl Drop for Slot {
     }
 }
 
+/// TCP keepalive on every accepted connection: after [`KEEPALIVE_IDLE`] without traffic the kernel probes the peer every
+/// [`KEEPALIVE_EVERY`], and gives up after [`KEEPALIVE_PROBES`] unanswered probes.
+///
+/// Why: a connection whose only traffic is the peer sending (an upload body) never learns that the peer went away when
+/// its FIN / RST doesn't arrive: a phone leaving Wi-Fi sends nothing, and macOS may drop the single RST a closing peer
+/// sends (seen on loopback: the RST of a browser-like client closing with unread TLS tickets was discarded, the upload
+/// thread then sat in `recv` until the 30 s transfer timeout, holding the partial file and a connection slot). A probe
+/// gets a fresh RST from a peer whose socket is gone, or no answer from a vanished one, so the read fails within seconds
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(3);
+const KEEPALIVE_EVERY: Duration = Duration::from_secs(2);
+const KEEPALIVE_PROBES: u32 = 3;
+
+#[cfg(unix)]
+fn keepalive(sock: &TcpStream) -> io::Result<()> {
+    use std::os::unix::io::AsRawFd;
+    let fd = sock.as_raw_fd();
+    let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| -> io::Result<()> {
+        let r = unsafe {
+            libc::setsockopt(fd, level, name, &value as *const libc::c_int as *const libc::c_void, std::mem::size_of::<libc::c_int>() as libc::socklen_t)
+        };
+        if r == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+    };
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1)?;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPALIVE, KEEPALIVE_IDLE.as_secs() as libc::c_int)?;
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, KEEPALIVE_IDLE.as_secs() as libc::c_int)?;
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, KEEPALIVE_EVERY.as_secs() as libc::c_int)?;
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, KEEPALIVE_PROBES as libc::c_int)
+}
+
+/// Windows: std has no keepalive setter and this crate doesn't pull in the Windows API; the read / write timeouts
+/// still bound how long a vanished peer can hold a connection
+#[cfg(not(unix))]
+fn keepalive(_sock: &TcpStream) -> io::Result<()> {
+    Ok(())
+}
+
 fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>) -> io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    if let Err(e) = keepalive(&stream) {
+        log::debug!("remote: keepalive: {e}");
+    }
     let peer = stream.peer_addr()?.ip();
     // The first byte of a TLS handshake is 0x16 (handshake record); anything else is treated as plain HTTP and only gets a redirect
     let mut first = [0u8; 1];
@@ -1337,8 +1378,10 @@ mod tests {
             assert!(Instant::now() < until, "upload never started");
             std::thread::sleep(Duration::from_millis(20));
         }
+        // Closing with unread TLS tickets sends an RST, which macOS sometimes drops: then the keepalive probe (after
+        // KEEPALIVE_IDLE) gets a fresh one. Either way well before the 30 s transfer timeout
         drop(c);
-        let until = Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + KEEPALIVE_IDLE + Duration::from_secs(5);
         while !parts_in(&f.root).is_empty() {
             assert!(Instant::now() < until, "partial file left: {:?}", parts_in(&f.root));
             std::thread::sleep(Duration::from_millis(20));
