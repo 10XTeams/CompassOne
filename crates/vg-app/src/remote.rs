@@ -18,14 +18,11 @@ use std::time::{Duration, Instant};
 use vg_core::{SessionStatus, Theme};
 use vg_link::devices::Devices;
 use vg_link::server::Hub;
-use vg_remote::{Command, Host, PaneInfo, Server, Snapshot};
+use vg_link::proto::{PaneInfo, PaneStatus, Screen};
+use vg_remote::Server;
 
 use crate::terminal::session::PaneHandle;
 
-/// Number of screen lines shown on the web page
-const SCREEN_LINES: usize = 80;
-/// Press Return a moment after writing the text: claude treats a Return right after a big chunk of input as a newline inside a paste
-const ENTER_DELAY: Duration = Duration::from_millis(120);
 /// Paired devices, next to settings.json
 const DEVICES_FILE: &str = "remote-devices.json";
 
@@ -37,12 +34,12 @@ pub(crate) struct Entry {
     pub handle: PaneHandle,
 }
 
-/// The panes the remote front ends may touch
+/// The panes the remote front ends may touch (the web page and the client hub both go through [`vg_link::server::Panes`])
 pub(crate) struct AppPanes {
     panes: Mutex<Vec<Entry>>,
-    /// "Show on computer" was tapped on the web page; waiting for the UI thread to handle it
+    /// "Show on computer" was tapped on the web page or the client; waiting for the UI thread to handle it
     focus: Mutex<Option<u64>>,
-    /// Colors for client mirrors
+    /// Colors for the mirrored screens
     theme: Mutex<Option<Theme>>,
     ctx: egui::Context,
 }
@@ -66,73 +63,13 @@ impl AppPanes {
     }
 }
 
-fn status_name(s: SessionStatus) -> &'static str {
+/// The App's status light as both front ends see it
+fn pane_status(s: SessionStatus) -> PaneStatus {
     match s {
-        SessionStatus::Normal => "normal",
-        SessionStatus::Busy => "busy",
-        SessionStatus::Done => "done",
-        SessionStatus::Waiting => "waiting",
-    }
-}
-
-impl Host for AppPanes {
-    fn snapshot(&self, pane: Option<u64>) -> Snapshot {
-        let list = self.panes.lock().unwrap();
-        let panes = list
-            .iter()
-            .map(|e| {
-                let status = e.handle.shared.status();
-                PaneInfo {
-                    id: e.id,
-                    tab: e.tab,
-                    title: e.title.clone(),
-                    status: status_name(status),
-                    label: status.label(),
-                    active: e.active,
-                    claude: e.handle.shared.usage().is_some(),
-                }
-            })
-            .collect();
-        let shown = pane.and_then(|id| list.iter().find(|e| e.id == id)).or_else(|| list.iter().find(|e| e.active));
-        let (screen_pane, screen) = match shown {
-            Some(e) => (Some(e.id), e.handle.screen_tail(SCREEN_LINES)),
-            None => (None, String::new()),
-        };
-        Snapshot { panes, screen_pane, screen }
-    }
-
-    fn execute(&self, command: Command) -> bool {
-        match command {
-            Command::Text { pane, text, enter } => {
-                let Some(h) = self.handle(pane) else { return false };
-                if !text.is_empty() {
-                    // Multi-line text is handled as a paste so the shell doesn't execute each line on the spot
-                    if text.contains('\n') {
-                        h.paste(&text);
-                    } else {
-                        h.type_text(&text);
-                    }
-                    if enter {
-                        std::thread::sleep(ENTER_DELAY);
-                    }
-                }
-                if enter {
-                    h.write(&b"\r"[..]);
-                }
-            }
-            Command::Key { pane, key } => {
-                let Some(h) = self.handle(pane) else { return false };
-                h.write(key.bytes(h.app_cursor()).to_vec());
-            }
-            Command::Focus { pane } => {
-                if self.handle(pane).is_none() {
-                    return false;
-                }
-                *self.focus.lock().unwrap() = Some(pane);
-            }
-        }
-        self.ctx.request_repaint();
-        true
+        SessionStatus::Normal => PaneStatus::Normal,
+        SessionStatus::Busy => PaneStatus::Busy,
+        SessionStatus::Done => PaneStatus::Done,
+        SessionStatus::Waiting => PaneStatus::Waiting,
     }
 }
 
@@ -142,31 +79,42 @@ impl vg_link::server::Panes for AppPanes {
         if paste {
             h.paste(text);
         } else {
-            h.write(text.as_bytes().to_vec());
+            h.type_text(text);
         }
+        self.ctx.request_repaint();
         true
     }
 
-    fn screen(&self, pane: u64) -> Option<vg_link::proto::Screen> {
+    fn screen(&self, pane: u64) -> Option<Screen> {
         let (h, title) = self.panes.lock().unwrap().iter().find(|e| e.id == pane).map(|e| (e.handle.clone(), e.title.clone()))?;
         let theme = self.theme.lock().unwrap().clone().unwrap_or(Theme::DARK);
         Some(h.link_screen(&theme, &title))
     }
 
-    fn list(&self) -> Vec<vg_link::proto::PaneInfo> {
+    fn list(&self) -> Vec<PaneInfo> {
         self.panes
             .lock()
             .unwrap()
             .iter()
-            .map(|e| vg_link::proto::PaneInfo {
+            .map(|e| PaneInfo {
                 id: e.id,
                 tab: e.tab,
                 title: e.title.clone(),
-                status: status_name(e.handle.shared.status()).into(),
+                status: pane_status(e.handle.shared.status()),
                 active: e.active,
                 executor: false,
+                claude: e.handle.shared.usage().is_some(),
             })
             .collect()
+    }
+
+    fn focus(&self, pane: u64) -> bool {
+        if self.handle(pane).is_none() {
+            return false;
+        }
+        *self.focus.lock().unwrap() = Some(pane);
+        self.ctx.request_repaint();
+        true
     }
 }
 

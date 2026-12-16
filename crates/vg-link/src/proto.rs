@@ -71,6 +71,8 @@ pub enum ToServer {
     },
     /// Mirror this pane from now on
     Watch { pane: u64 },
+    /// Switch to this pane on the server (same as "show on computer" on the web page)
+    Focus { pane: u64 },
     /// The client's working directory changed (shown on the server)
     Cwd { cwd: String },
 }
@@ -100,19 +102,71 @@ pub enum ToClient {
     Unbound { reason: String },
 }
 
-/// A pane as the client sees it
+/// A pane as both front ends see it (the client over the link, the web page as JSON from `/api/state`)
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PaneInfo {
     pub id: u64,
     /// Tab number (1-based)
     pub tab: usize,
     pub title: String,
-    /// `normal` / `busy` / `done` / `waiting`
-    pub status: String,
+    pub status: PaneStatus,
     /// Focused on the server
     pub active: bool,
-    /// This client is the pane's executor device (its agent's commands run here)
+    /// This client is the pane's executor device (its agent's commands run here). Always false on the web page
     pub executor: bool,
+    /// Claude Code runs in the pane
+    #[serde(default)]
+    pub claude: bool,
+}
+
+/// The status light of a pane, same meaning as in the App. Serialized as `normal` / `busy` / `done` / `waiting`
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneStatus {
+    /// Idle, or finished and already seen (steady green)
+    #[default]
+    Normal,
+    /// Running (red)
+    Busy,
+    /// Finished, not yet seen (blinks yellow / green)
+    Done,
+    /// Waiting for an answer, e.g. a permission prompt (blinks yellow / red)
+    Waiting,
+}
+
+impl PaneStatus {
+    /// The light's colors (dark theme of the App; the web page uses the same values): steady color, and the color it
+    /// alternates with when blinking
+    pub fn colors(self) -> ([u8; 3], Option<[u8; 3]>) {
+        const GREEN: [u8; 3] = [0x3c, 0xcb, 0x7f];
+        const RED: [u8; 3] = [0xff, 0x5f, 0x57];
+        const YELLOW: [u8; 3] = [0xf5, 0xc5, 0x42];
+        match self {
+            PaneStatus::Normal => (GREEN, None),
+            PaneStatus::Busy => (RED, None),
+            PaneStatus::Done => (YELLOW, Some(GREEN)),
+            PaneStatus::Waiting => (YELLOW, Some(RED)),
+        }
+    }
+
+    /// Blink rate in Hz (Done slow, Waiting fast, like the App)
+    pub fn blink_hz(self) -> f64 {
+        match self {
+            PaneStatus::Done => 0.8,
+            PaneStatus::Waiting => 2.0,
+            _ => 0.0,
+        }
+    }
+
+    /// Short description: (Chinese, English)
+    pub fn label(self) -> (&'static str, &'static str) {
+        match self {
+            PaneStatus::Normal => ("空闲", "Idle"),
+            PaneStatus::Busy => ("执行中", "Running"),
+            PaneStatus::Done => ("已完成", "Done"),
+            PaneStatus::Waiting => ("等你输入", "Needs input"),
+        }
+    }
 }
 
 /// Work the agent asks the client to do
@@ -244,7 +298,9 @@ mod tests {
                 pane: 3,
                 screen: Screen { cols: 2, rows: 1, lines: vec![vec![Run { col: 0, text: "hi".into(), ..Run::default() }]], ..Screen::default() },
             },
-            ToClient::Panes { panes: vec![PaneInfo { id: 3, tab: 1, title: "p".into(), status: "busy".into(), active: true, executor: true }] },
+            ToClient::Panes {
+                panes: vec![PaneInfo { id: 3, tab: 1, title: "p".into(), status: PaneStatus::Busy, active: true, executor: true, claude: true }],
+            },
             ToClient::Welcome { proof: None, token: "t".into(), server: "mac".into() },
         ];
         for m in msgs {
@@ -255,6 +311,18 @@ mod tests {
         let json = serde_json::to_string(&hello).unwrap();
         assert!(json.contains(r#""t":"hello""#) && json.contains(r#""kind":"pair""#));
         assert_eq!(serde_json::from_str::<ToServer>(&json).unwrap(), hello);
+    }
+
+    #[test]
+    fn pane_info_wire_format() {
+        // The web page reads the same JSON: status as a plain word; `claude` may be missing from older peers
+        let p = PaneInfo { id: 1, tab: 2, title: "t".into(), status: PaneStatus::Waiting, ..PaneInfo::default() };
+        let json = serde_json::to_string(&p).unwrap();
+        assert!(json.contains(r#""status":"waiting""#), "{json}");
+        let old: PaneInfo = serde_json::from_str(r#"{"id":1,"tab":2,"title":"t","status":"busy","active":false,"executor":false}"#).unwrap();
+        assert_eq!((old.status, old.claude), (PaneStatus::Busy, false));
+        let focus = serde_json::to_string(&ToServer::Focus { pane: 4 }).unwrap();
+        assert_eq!(focus, r#"{"t":"focus","pane":4}"#);
     }
 
     #[test]

@@ -15,7 +15,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 egui = { version = "0.36", default-features = false, optional = true }
 
 [features]
-# egui key -> terminal bytes (shared by the app's terminal and the client's mirror)
+# egui keys for the shared key table (the app's terminal and the client's mirror); the table itself needs no feature
 keys = ["dep:egui"]
 
 [target.'cfg(unix)'.dependencies]

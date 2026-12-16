@@ -1,13 +1,18 @@
 //! Remote: one HTTPS listener on the LAN for both front ends, the web page (any browser) and CompassOne Client.
 //!
 //! ```text
-//! browser ──HTTPS (no ALPN / http/1.1)──> HTTP handler ──[`Host`]──> panes      (polling, token header per device)
-//! client  ──TLS, ALPN "compassone-link"──> vg_link Hub (frames: pane list, screens, input, agent requests)
+//! browser ──HTTPS (no ALPN / http/1.1)──> HTTP handler ──[`Panes`]──> panes   (long polling, token header per device)
+//! client  ──TLS, ALPN "compassone-link"──> vg_link Hub ──[`Panes`]──> panes   (frames: pane list, screens, input, agent requests)
 //! ```
 //!
-//! Uses only std threads and blocking IO; no async runtime. The web page polls `/api/state` once a second.
-//! Reading state and writing input both happen directly on the connection thread via [`Host`], without waiting for the
-//! App to repaint: works even when the Mac is locked or the window is minimized.
+//! Both front ends go through the same [`Panes`] and get the same data: the pane list ([`PaneInfo`]) and the colored
+//! screen ([`Screen`]); keys from the page use the same key table as the client ([`vg_link::keys`]).
+//!
+//! Uses only std threads and blocking IO; no async runtime. The web page long-polls `/api/state`: it passes the
+//! `version` it has, and the request returns as soon as the pane list or the screen differs, or with 204 after
+//! [`LONG_POLL`]. Connections are kept alive, so polling and typing don't pay a TLS handshake per request.
+//! Reading state and writing input both happen directly on the connection thread, without waiting for the App to
+//! repaint: works even when the Mac is locked or the window is minimized.
 //!
 //! Security constraints: every device pairs with the app-wide 8-character code (`vg_link::devices`) and gets its own
 //! token, revocable one by one; no third-party servers. Listens only on the address the caller picked, never on 0.0.0.0.
@@ -38,86 +43,131 @@ pub use rustls::ServerConfig as TlsConfig;
 /// Default port (web page and clients). Avoids 5000 / 7000 (taken by the macOS AirPlay receiver)
 pub const DEFAULT_PORT: u16 = vg_link::DEFAULT_PORT;
 
-/// How a pane looks on the web page
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct PaneInfo {
-    pub id: u64,
-    /// Which tab it is in (1-based)
-    pub tab: usize,
-    pub title: String,
-    /// `normal` / `busy` / `done` / `waiting`
-    pub status: &'static str,
-    /// Description of the status (localized text)
-    pub label: &'static str,
-    /// The pane that currently holds focus on the Mac
-    pub active: bool,
-    /// claude is running in the pane
-    pub claude: bool,
-}
+pub use vg_link::proto::{PaneInfo, PaneStatus, Screen};
+pub use vg_link::server::Panes;
 
-/// Snapshot sent to the web page
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct Snapshot {
-    pub panes: Vec<PaneInfo>,
-    /// The pane that `screen` belongs to
-    pub screen_pane: Option<u64>,
-    /// Text on the screen of the pane the web page is viewing (visible area, trailing blank lines removed)
-    pub screen: String,
-}
-
-/// Keys that can be sent from the phone
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Key {
-    Enter,
-    Esc,
-    Tab,
-    ShiftTab,
-    Backspace,
-    Up,
-    Down,
-    Left,
-    Right,
-    CtrlC,
-}
-
-impl Key {
-    /// Bytes written to the PTY. `app_cursor`: the program has application cursor mode on (arrow keys send `ESC O x`)
-    pub fn bytes(self, app_cursor: bool) -> &'static [u8] {
-        let arrow = |normal: &'static [u8], app: &'static [u8]| if app_cursor { app } else { normal };
-        match self {
-            Key::Enter => b"\r",
-            Key::Esc => b"\x1b",
-            Key::Tab => b"\t",
-            Key::ShiftTab => b"\x1b[Z",
-            Key::Backspace => b"\x7f",
-            Key::Up => arrow(b"\x1b[A", b"\x1bOA"),
-            Key::Down => arrow(b"\x1b[B", b"\x1bOB"),
-            Key::Right => arrow(b"\x1b[C", b"\x1bOC"),
-            Key::Left => arrow(b"\x1b[D", b"\x1bOD"),
-            Key::CtrlC => b"\x03",
-        }
-    }
+/// One input event from the page's keyboard handling. JSON: `{"text":"ls"}`, `{"paste":"…"}`,
+/// `{"key":"ArrowUp","shift":false,"alt":false,"ctrl":false,"meta":false}`
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum Input {
+    /// Typed characters (IME commits included), written as is
+    Text { text: String },
+    /// Pasted text: bracketed when the program in the pane asked for it
+    Paste { paste: String },
+    /// A key (DOM name) with modifiers, turned into bytes by the shared key table
+    Key(vg_link::keys::WebKey),
 }
 
 /// Commands sent from the web page
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Command {
-    /// Type text into the pane; if `enter` is true, press Enter afterwards
+    /// The text box: type the text into the pane (several lines as a paste); if `enter` is true, press Enter afterwards
     Text { pane: u64, text: String, enter: bool },
-    Key { pane: u64, key: Key },
+    /// Keyboard input typed straight into the screen, or a key from the key bar, in order
+    Input { pane: u64, events: Vec<Input> },
     /// Switch to this pane on the Mac
     Focus { pane: u64 },
 }
 
-/// App side: the server thread reads panes and writes input through this. Called concurrently from multiple connection threads
-pub trait Host: Send + Sync + 'static {
-    /// The current pane list, plus the screen of `pane` (the active pane on the Mac when None)
-    fn snapshot(&self, pane: Option<u64>) -> Snapshot;
-    /// Execute a command; returns false if the pane does not exist
-    fn execute(&self, command: Command) -> bool;
+/// Press Return a moment after writing the text: claude treats a Return right after a big chunk of input as a newline inside a paste
+const ENTER_DELAY: Duration = Duration::from_millis(120);
+/// Most input events in one request (keys pile up only while the previous request is in flight)
+const MAX_EVENTS: usize = 512;
+
+impl Command {
+    /// Run the command against the panes; false if the pane does not exist
+    pub fn run(self, panes: &dyn Panes) -> bool {
+        match self {
+            Command::Text { pane, text, enter } => {
+                if !text.is_empty() {
+                    // Multi-line text is handled as a paste so the shell doesn't execute each line on the spot
+                    if !panes.write(pane, &text, text.contains('\n')) {
+                        return false;
+                    }
+                    if enter {
+                        std::thread::sleep(ENTER_DELAY);
+                    }
+                }
+                !enter || panes.write(pane, "\r", false)
+            }
+            Command::Input { pane, events } => {
+                // Application cursor mode decides what arrows send: read it once, and only when a key needs it
+                let app_cursor = match events.iter().any(|e| matches!(e, Input::Key(_))) {
+                    true => match panes.screen(pane) {
+                        Some(s) => s.app_cursor,
+                        None => return false,
+                    },
+                    false => false,
+                };
+                // Consecutive typing and keys go out as one write; pastes on their own
+                let mut typed = String::new();
+                for e in events.into_iter().take(MAX_EVENTS) {
+                    match e {
+                        Input::Text { text } => typed.push_str(&text),
+                        Input::Key(k) => {
+                            if let Some(bytes) = k.bytes(app_cursor) {
+                                typed.push_str(&String::from_utf8_lossy(&bytes));
+                            }
+                        }
+                        Input::Paste { paste } => {
+                            if !typed.is_empty() && !panes.write(pane, &std::mem::take(&mut typed), false) {
+                                return false;
+                            }
+                            if !paste.is_empty() && !panes.write(pane, &paste, true) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                typed.is_empty() || panes.write(pane, &typed, false)
+            }
+            Command::Focus { pane } => panes.focus(pane),
+        }
+    }
 }
+
+/// What `/api/state` returns: the pane list and the screen of one pane, same data the client gets over the link
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct State {
+    pub panes: Vec<PaneInfo>,
+    /// The pane `screen` belongs to: the one asked for, else the one focused on the Mac
+    pub pane: Option<u64>,
+    pub screen: Option<Screen>,
+}
+
+impl State {
+    pub fn read(panes: &dyn Panes, asked: Option<u64>) -> State {
+        let list = panes.list();
+        let pane = asked
+            .filter(|p| list.iter().any(|x| x.id == *p))
+            .or_else(|| list.iter().find(|p| p.active).map(|p| p.id))
+            .or_else(|| list.first().map(|p| p.id));
+        let screen = pane.and_then(|p| panes.screen(p));
+        State { panes: list, pane, screen }
+    }
+
+    /// JSON with a `version` field in front: a hash of everything else, so the page can ask "anything newer than this?"
+    pub fn to_json(&self) -> (String, Vec<u8>) {
+        use std::hash::{Hash, Hasher};
+        let json = serde_json::to_vec(self).unwrap_or_else(|_| b"{}".to_vec());
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        json.hash(&mut h);
+        let version = format!("{:016x}", h.finish());
+        let mut out = format!(r#"{{"version":"{version}""#).into_bytes();
+        if json.len() > 2 {
+            out.push(b',');
+        }
+        out.extend_from_slice(&json[1..]);
+        (version, out)
+    }
+}
+
+/// How long `/api/state?since=…` waits for a change before answering 204
+pub const LONG_POLL: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(20) };
+/// How often a waiting long poll looks for changes (the client mirror is pushed every 60 ms)
+const POLL_EVERY: Duration = Duration::from_millis(80);
 
 /// Devices that polled within this window count as "connected"
 const WEB_TTL: Duration = Duration::from_secs(6);
@@ -126,7 +176,7 @@ struct Shared {
     /// Server has stopped (feature turned off, address changed): reject any requests still in flight
     closed: AtomicBool,
     devices: Arc<Devices>,
-    host: Arc<dyn Host>,
+    panes: Arc<dyn Panes>,
     hub: Option<HubHandle>,
     /// Web device id → (last request, from where)
     seen: Mutex<HashMap<String, (Instant, IpAddr)>>,
@@ -149,7 +199,7 @@ impl Server {
         port: u16,
         tls: Arc<rustls::ServerConfig>,
         devices: Arc<Devices>,
-        host: Arc<dyn Host>,
+        panes: Arc<dyn Panes>,
         hub: Option<HubHandle>,
     ) -> io::Result<Server> {
         if ip.is_unspecified() {
@@ -159,7 +209,7 @@ impl Server {
         let addr = listener.local_addr()?;
         // Polled accept: stopping never depends on a wake-up connection (the address may be gone after a network change)
         listener.set_nonblocking(true)?;
-        let shared = Arc::new(Shared { closed: AtomicBool::new(false), devices, host, hub, seen: Mutex::new(HashMap::new()) });
+        let shared = Arc::new(Shared { closed: AtomicBool::new(false), devices, panes, hub, seen: Mutex::new(HashMap::new()) });
         let thread = {
             let shared = shared.clone();
             std::thread::Builder::new().name("vg-remote".into()).spawn(move || accept_loop(listener, shared, tls))?
@@ -221,7 +271,7 @@ pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
 const MAX_CONNECTIONS: usize = 32;
 /// How often the accept loop checks whether the server stopped
 const ACCEPT_POLL: Duration = Duration::from_millis(50);
-/// TLS handshake / request read timeout
+/// TLS handshake / request read timeout; also how long an idle kept-alive connection stays open
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn accept_loop(listener: TcpListener, shared: Arc<Shared>, tls: Arc<rustls::ServerConfig>) {
@@ -289,29 +339,46 @@ fn handle(mut stream: TcpStream, shared: &Shared, tls: Arc<rustls::ServerConfig>
         return hub.serve(vg_link::wire::Link::from_server(conn, stream)?);
     }
     let mut tls = rustls::StreamOwned::new(conn, stream);
-    let req = match http::read_request(&mut tls) {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = http::respond(&mut tls, 400, "text/plain; charset=utf-8", b"bad request");
-            return Err(e);
+    // Keep-alive: requests one after another on this connection until the browser closes it, goes idle, or an error
+    let mut buf = Vec::new();
+    let mut first = true;
+    loop {
+        let req = match http::read_request(&mut tls, &mut buf) {
+            Ok(r) => r,
+            // An idle kept-alive connection closing (or timing out) between requests is normal
+            Err(e) if !first && buf.is_empty() && is_idle_end(&e) => break,
+            Err(e) => {
+                let _ = http::respond(&mut tls, 400, "text/plain; charset=utf-8", b"bad request", false);
+                return Err(e);
+            }
+        };
+        first = false;
+        let (status, kind, body) = route(&req, peer, shared);
+        // Errors (bad token, revoked, stopped) end the connection
+        let keep = req.keep_alive && status < 300 && !shared.closed.load(Ordering::SeqCst);
+        http::respond(&mut tls, status, kind, &body, keep)?;
+        if !keep {
+            break;
         }
-    };
-    let (status, kind, body) = route(&req, peer, shared);
-    http::respond(&mut tls, status, kind, &body)?;
+    }
     tls.conn.send_close_notify();
     tls.flush()
+}
+
+fn is_idle_end(e: &io::Error) -> bool {
+    matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset)
 }
 
 /// Came in over plain HTTP (address typed without https://, or an old-version link): redirect to the https home page at the same address.
 /// Doesn't read the token or return any data; query parameters in the URL (the token in old links) are not carried over
 fn redirect_to_https(stream: &mut TcpStream) -> io::Result<()> {
-    let req = http::read_request(stream)?;
+    let req = http::read_request(stream, &mut Vec::new())?;
     let host = req.header("host").filter(|h| {
         !h.is_empty() && h.len() <= 64 && h.bytes().all(|b| b.is_ascii_alphanumeric() || b".:-[]".contains(&b))
     });
     match host {
         Some(host) => http::redirect(stream, &format!("https://{host}/")),
-        None => http::respond(stream, 400, "text/plain; charset=utf-8", b"use https"),
+        None => http::respond(stream, 400, "text/plain; charset=utf-8", b"use https", false),
     }
 }
 
@@ -337,20 +404,27 @@ fn route(req: &http::Request, peer: IpAddr, shared: &Shared) -> Reply {
     }
     // Hold the guard until done reading/writing panes: revoking / stopping waits for this one, and everything after is refused.
     // The token is only accepted from request headers: one in the URL ends up in browser history, screenshots, and copied links
-    let _guard = shared.devices.guard();
+    let guard = shared.devices.guard();
     let device = req.header("x-vg-token").and_then(|t| shared.devices.authenticate(t, Kind::Web));
     let Some(device) = device.filter(|_| !shared.closed.load(Ordering::SeqCst)) else {
         return forbidden();
     };
-    shared.seen.lock().unwrap().insert(device.id, (Instant::now(), peer));
+    shared.seen.lock().unwrap().insert(device.id.clone(), (Instant::now(), peer));
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/state") => {
             let pane = req.query("pane").and_then(|p| p.parse().ok());
-            let snap = shared.host.snapshot(pane);
-            (200, JSON, serde_json::to_vec(&snap).unwrap_or_default())
+            let since = req.query("since").filter(|v| !v.is_empty());
+            let (version, body) = State::read(shared.panes.as_ref(), pane).to_json();
+            match since {
+                Some(since) if since == version => {
+                    drop(guard);
+                    long_poll(shared, &device.id, peer, pane, since)
+                }
+                _ => (200, JSON, body),
+            }
         }
         ("POST", "/api/command") => match serde_json::from_slice::<Command>(&req.body) {
-            Ok(cmd) => match shared.host.execute(cmd) {
+            Ok(cmd) => match cmd.run(shared.panes.as_ref()) {
                 true => (200, JSON, br#"{"ok":true}"#.to_vec()),
                 false => (404, JSON, br#"{"error":"no such pane"}"#.to_vec()),
             },
@@ -358,6 +432,27 @@ fn route(req: &http::Request, peer: IpAddr, shared: &Shared) -> Reply {
         },
         _ => (404, JSON, br#"{"error":"not found"}"#.to_vec()),
     }
+}
+
+/// The page already has `since`: wait until something differs, or answer 204 after [`LONG_POLL`]. Not under the guard
+/// while sleeping (revoking must not wait for it); every look is under the guard and checks the device still exists, so
+/// nothing is read for a revoked device or a stopped server
+fn long_poll(shared: &Shared, device: &str, peer: IpAddr, pane: Option<u64>, since: &str) -> Reply {
+    let until = Instant::now() + LONG_POLL;
+    while Instant::now() < until {
+        std::thread::sleep(POLL_EVERY);
+        let _guard = shared.devices.guard();
+        if shared.closed.load(Ordering::SeqCst) || shared.devices.get(device).is_none() {
+            return forbidden();
+        }
+        // Waiting counts as connected
+        shared.seen.lock().unwrap().insert(device.to_string(), (Instant::now(), peer));
+        let (version, body) = State::read(shared.panes.as_ref(), pane).to_json();
+        if version != since {
+            return (200, JSON, body);
+        }
+    }
+    (204, JSON, Vec::new())
 }
 
 fn forbidden() -> Reply {
@@ -440,11 +535,34 @@ pub mod test_client {
 
     pub type Stream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
-    /// Send a raw HTTP request (over TLS) and read the whole response
+    /// Send a raw HTTP request (over TLS) and read the whole response. Adds `Connection: close` unless the request says
+    /// otherwise, so the server ends the connection after replying
     pub fn request(addr: SocketAddr, raw: &str) -> io::Result<String> {
         let mut s = connect(addr)?;
+        let raw = match (raw.to_ascii_lowercase().contains("\r\nconnection:"), raw.split_once("\r\n")) {
+            (false, Some((line, rest))) => format!("{line}\r\nConnection: close\r\n{rest}"),
+            _ => raw.to_string(),
+        };
         s.write_all(raw.as_bytes())?;
         read_all(&mut s)
+    }
+
+    /// Read one response (headers + Content-Length body) from a kept-alive connection
+    pub fn read_response(s: &mut Stream) -> io::Result<String> {
+        let mut out = Vec::new();
+        let mut byte = [0u8; 1];
+        while !out.ends_with(b"\r\n\r\n") {
+            if s.read(&mut byte)? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            out.push(byte[0]);
+        }
+        let head = String::from_utf8_lossy(&out).to_ascii_lowercase();
+        let len: usize = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0);
+        let mut body = vec![0u8; len];
+        s.read_exact(&mut body)?;
+        out.extend_from_slice(&body);
+        Ok(String::from_utf8_lossy(&out).into_owned())
     }
 
     /// Connect (the handshake happens on the first read/write)
@@ -479,26 +597,45 @@ mod tests {
     use std::io::{Read, Write};
     use vg_link::devices::Code;
 
-    /// App for tests: records received commands, has only pane 7
+    /// App for tests: only pane 7; its screen shows what was typed into it
     #[derive(Default)]
-    struct FakeHost {
-        got: Mutex<Vec<Command>>,
-        asked: Mutex<Vec<Option<u64>>>,
+    struct FakePanes {
+        /// (pane, text, paste)
+        got: Mutex<Vec<(u64, String, bool)>>,
+        focused: Mutex<Vec<u64>>,
+        reads: AtomicUsize,
+        app_cursor: AtomicBool,
     }
 
-    impl Host for FakeHost {
-        fn snapshot(&self, pane: Option<u64>) -> Snapshot {
-            self.asked.lock().unwrap().push(pane);
-            Snapshot {
-                panes: vec![PaneInfo { id: 7, tab: 1, title: "proj".into(), status: "busy", label: "执行中", active: true, claude: true }],
-                screen_pane: Some(7),
-                screen: "hello".into(),
-            }
+    impl FakePanes {
+        fn typed(&self) -> Vec<(u64, String, bool)> {
+            self.got.lock().unwrap().clone()
         }
-        fn execute(&self, command: Command) -> bool {
-            let ok = matches!(command, Command::Text { pane: 7, .. } | Command::Key { pane: 7, .. } | Command::Focus { pane: 7 });
-            self.got.lock().unwrap().push(command);
-            ok
+    }
+
+    impl Panes for FakePanes {
+        fn write(&self, pane: u64, text: &str, paste: bool) -> bool {
+            if pane != 7 {
+                return false;
+            }
+            self.got.lock().unwrap().push((pane, text.to_string(), paste));
+            true
+        }
+        fn screen(&self, pane: u64) -> Option<Screen> {
+            (pane == 7).then(|| {
+                self.reads.fetch_add(1, Ordering::SeqCst);
+                let typed: String = self.got.lock().unwrap().iter().map(|(_, t, _)| t.as_str()).collect();
+                let line = vec![vg_link::proto::Run { col: 0, text: format!("hello{typed}"), fg: [1, 2, 3], ..Default::default() }];
+                Screen { cols: 80, rows: 1, lines: vec![line], app_cursor: self.app_cursor.load(Ordering::SeqCst), ..Screen::default() }
+            })
+        }
+        fn list(&self) -> Vec<PaneInfo> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            vec![PaneInfo { id: 7, tab: 1, title: "proj".into(), status: PaneStatus::Busy, active: true, claude: true, ..PaneInfo::default() }]
+        }
+        fn focus(&self, pane: u64) -> bool {
+            self.focused.lock().unwrap().push(pane);
+            pane == 7
         }
     }
 
@@ -514,7 +651,7 @@ mod tests {
         out
     }
 
-    fn start(devices: &Arc<Devices>, host: Arc<dyn Host>) -> Server {
+    fn start(devices: &Arc<Devices>, host: Arc<dyn Panes>) -> Server {
         let tls = tls::generate(&[Ipv4Addr::LOCALHOST]).unwrap().server_config().unwrap();
         Server::start(Ipv4Addr::LOCALHOST, 0, tls, devices.clone(), host, None).unwrap()
     }
@@ -547,18 +684,54 @@ mod tests {
     }
 
     #[test]
-    fn keys_follow_cursor_mode() {
-        assert_eq!(Key::Up.bytes(false), b"\x1b[A");
-        assert_eq!(Key::Up.bytes(true), b"\x1bOA");
-        assert_eq!(Key::Enter.bytes(true), b"\r");
+    fn input_goes_through_the_shared_key_table() {
+        let panes = FakePanes::default();
+        let events = r#"{"type":"input","pane":7,"events":[{"text":"你好"},{"key":"ArrowUp"},{"key":"c","ctrl":true},{"paste":"a\nb"},{"key":"Enter"}]}"#;
+        let cmd: Command = serde_json::from_str(events).unwrap();
+        assert!(cmd.clone().run(&panes));
+        // Typing and keys are merged into one write, the paste stays a paste; arrows follow the pane's cursor mode
+        assert_eq!(panes.typed(), [(7, "你好\x1b[A\x03".into(), false), (7, "a\nb".into(), true), (7, "\r".into(), false)]);
+        panes.got.lock().unwrap().clear();
+        panes.app_cursor.store(true, Ordering::SeqCst);
+        let up: Command = serde_json::from_str(r#"{"type":"input","pane":7,"events":[{"key":"ArrowUp"},{"key":"Tab","shift":true}]}"#).unwrap();
+        assert!(up.run(&panes));
+        assert_eq!(panes.typed(), [(7, "\x1bOA\x1b[Z".into(), false)]);
+        // Unknown pane: nothing written
+        let gone: Command = serde_json::from_str(r#"{"type":"input","pane":9,"events":[{"key":"Enter"}]}"#).unwrap();
+        assert!(!gone.run(&panes));
     }
 
     #[test]
-    fn commands_parse_from_json() {
-        let c: Command = serde_json::from_str(r#"{"type":"text","pane":3,"text":"hi","enter":true}"#).unwrap();
-        assert_eq!(c, Command::Text { pane: 3, text: "hi".into(), enter: true });
-        let k: Command = serde_json::from_str(r#"{"type":"key","pane":1,"key":"shift-tab"}"#).unwrap();
-        assert_eq!(k, Command::Key { pane: 1, key: Key::ShiftTab });
+    fn text_box_and_focus_commands() {
+        let panes = FakePanes::default();
+        let c: Command = serde_json::from_str(r#"{"type":"text","pane":7,"text":"hi","enter":true}"#).unwrap();
+        assert_eq!(c, Command::Text { pane: 7, text: "hi".into(), enter: true });
+        assert!(c.run(&panes));
+        let multi: Command = serde_json::from_str(r#"{"type":"text","pane":7,"text":"a\nb","enter":false}"#).unwrap();
+        assert!(multi.run(&panes));
+        assert_eq!(panes.typed(), [(7, "hi".into(), false), (7, "\r".into(), false), (7, "a\nb".into(), true)]);
+        assert!(Command::Focus { pane: 7 }.run(&panes));
+        assert!(!Command::Focus { pane: 8 }.run(&panes));
+        assert!(serde_json::from_str::<Command>(r#"{"type":"key","pane":1,"key":"esc"}"#).is_err());
+    }
+
+    #[test]
+    fn state_versions_change_with_the_screen() {
+        let panes = FakePanes::default();
+        let (v1, body) = State::read(&panes, None).to_json();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["version"], v1.as_str());
+        assert_eq!(json["pane"], 7);
+        assert_eq!(json["panes"][0]["status"], "busy");
+        assert_eq!(json["panes"][0]["claude"], true);
+        assert_eq!(json["screen"]["lines"][0][0]["text"], "hello");
+        assert_eq!(State::read(&panes, Some(7)).to_json().0, v1, "same content, same version");
+        panes.write(7, "x", false);
+        assert_ne!(State::read(&panes, None).to_json().0, v1);
+        // An unknown pane falls back to the active one
+        assert_eq!(State::read(&panes, Some(99)).pane, Some(7));
+        let empty = State::default().to_json().1;
+        assert!(serde_json::from_slice::<serde_json::Value>(&empty).is_ok());
     }
 
     #[test]
@@ -576,7 +749,7 @@ mod tests {
     #[test]
     fn rejects_requests_without_token() {
         let devices = Arc::new(Devices::in_memory());
-        let host = Arc::new(FakeHost::default());
+        let host = Arc::new(FakePanes::default());
         let server = start(&devices, host.clone());
         let port = server.port();
 
@@ -588,15 +761,15 @@ mod tests {
         let body = r#"{"type":"text","pane":1,"text":"rm -rf ~","enter":true}"#;
         let post = request(port, &format!("POST /api/command HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(post.starts_with("HTTP/1.1 403"));
-        assert!(host.got.lock().unwrap().is_empty());
-        assert!(host.asked.lock().unwrap().is_empty());
+        assert!(host.typed().is_empty());
+        assert_eq!(host.reads.load(Ordering::SeqCst), 0);
         assert!(server.web_seen().is_empty());
     }
 
     #[test]
     fn pairing_gives_each_browser_its_own_token() {
         let devices = Arc::new(Devices::in_memory());
-        let server = start(&devices, Arc::new(FakeHost::default()));
+        let server = start(&devices, Arc::new(FakePanes::default()));
         let first = code(&devices);
         let ok = pair_with(server.port(), &first.to_lowercase(), "iPhone · Safari");
         assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
@@ -622,7 +795,7 @@ mod tests {
     #[test]
     fn wrong_codes_lock_pairing() {
         let devices = Arc::new(Devices::in_memory());
-        let server = start(&devices, Arc::new(FakeHost::default()));
+        let server = start(&devices, Arc::new(FakePanes::default()));
         let right = code(&devices);
         for left in (1..vg_link::devices::MAX_FAILURES).rev() {
             let r = pair_with(server.port(), "2222-2222", "x");
@@ -639,7 +812,7 @@ mod tests {
     #[test]
     fn delivers_commands_and_snapshots_with_token() {
         let devices = Arc::new(Devices::in_memory());
-        let host = Arc::new(FakeHost::default());
+        let host = Arc::new(FakePanes::default());
         let server = start(&devices, host.clone());
         let port = server.port();
         let token = token_of(&pair_with(port, &code(&devices), "t"));
@@ -650,16 +823,19 @@ mod tests {
 
         let state = request(port, &format!("GET /api/state?pane=7 HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n"));
         assert!(state.starts_with("HTTP/1.1 200"));
-        assert!(state.contains(r#""title":"proj""#) && state.contains(r#""screen":"hello""#), "{state}");
-        assert_eq!(*host.asked.lock().unwrap(), [Some(7)]);
+        assert!(state.contains(r#""title":"proj""#) && state.contains(r#""text":"hello""#), "{state}");
+        assert!(state.contains(r#""version":""#), "{state}");
         assert_eq!(server.web_seen().len(), 1);
 
         let body = r#"{"type":"text","pane":7,"text":"你好","enter":false}"#;
         let post = request(port, &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(post.starts_with("HTTP/1.1 200"), "{post}");
-        assert_eq!(host.got.lock().unwrap()[0], Command::Text { pane: 7, text: "你好".into(), enter: false });
+        assert_eq!(host.typed(), [(7, "你好".to_string(), false)]);
+        let focus = r#"{"type":"focus","pane":7}"#;
+        let post = request(port, &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{focus}", focus.len()));
+        assert!(post.starts_with("HTTP/1.1 200") && *host.focused.lock().unwrap() == [7], "{post}");
 
-        let body = r#"{"type":"key","pane":9,"key":"esc"}"#;
+        let body = r#"{"type":"input","pane":9,"events":[{"key":"Escape"}]}"#;
         let missing = request(port, &format!("POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()));
         assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
     }
@@ -667,7 +843,7 @@ mod tests {
     #[test]
     fn plain_http_only_redirects() {
         let devices = Arc::new(Devices::in_memory());
-        let host = Arc::new(FakeHost::default());
+        let host = Arc::new(FakePanes::default());
         let server = start(&devices, host.clone());
         let port = server.port();
         let token = token_of(&pair_with(port, &code(&devices), "t"));
@@ -685,16 +861,169 @@ mod tests {
         assert!(evil.contains("Location: https://a/\r\n"), "{evil}");
         let evil = plain_request(port, "GET / HTTP/1.1\r\nHost: a/b?c\r\n\r\n");
         assert!(evil.starts_with("HTTP/1.1 400"), "{evil}");
-        assert!(host.got.lock().unwrap().is_empty() && host.asked.lock().unwrap().is_empty());
+        assert!(host.typed().is_empty() && host.reads.load(Ordering::SeqCst) == 0);
+    }
+
+    fn get_state(addr: SocketAddr, token: &str, since: &str) -> String {
+        test_client::request(addr, &format!("GET /api/state?pane=7&since={since} HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n")).unwrap()
+    }
+
+    fn version_of(reply: &str) -> String {
+        let body = &reply[reply.find("\r\n\r\n").unwrap() + 4..];
+        serde_json::from_str::<serde_json::Value>(body).unwrap()["version"].as_str().unwrap().to_string()
+    }
+
+    /// `since` = current version: the request waits for a change (typing shows up at once) or answers 204 when nothing changed
+    #[test]
+    fn long_poll_returns_on_change_or_times_out() {
+        let devices = Arc::new(Devices::in_memory());
+        let host = Arc::new(FakePanes::default());
+        let server = start(&devices, host.clone());
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+        let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
+        let v1 = version_of(&get_state(addr, &token, ""));
+        // A stale version answers at once
+        let t0 = Instant::now();
+        assert!(get_state(addr, &token, "stale").starts_with("HTTP/1.1 200") && t0.elapsed() < Duration::from_secs(1));
+
+        let typer = {
+            let host = host.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                host.write(7, "!", false);
+            })
+        };
+        let t0 = Instant::now();
+        let changed = get_state(addr, &token, &v1);
+        typer.join().unwrap();
+        assert!(changed.starts_with("HTTP/1.1 200") && changed.contains("hello!"), "{changed}");
+        assert!(t0.elapsed() >= Duration::from_millis(300) && t0.elapsed() < LONG_POLL, "{:?}", t0.elapsed());
+        let v2 = version_of(&changed);
+        assert_ne!(v1, v2);
+
+        let t0 = Instant::now();
+        let same = get_state(addr, &token, &v2);
+        assert!(same.starts_with("HTTP/1.1 204"), "{same}");
+        assert!(t0.elapsed() >= LONG_POLL);
+        // Waiting counts as connected
+        assert_eq!(server.web_seen().len(), 1);
+    }
+
+    /// Revoking doesn't wait for a long poll, and the waiting request reads nothing more afterwards
+    #[test]
+    fn revoke_ends_a_waiting_long_poll() {
+        let devices = Arc::new(Devices::in_memory());
+        let host = Arc::new(FakePanes::default());
+        let server = start(&devices, host.clone());
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+        let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
+        let v1 = version_of(&get_state(addr, &token, ""));
+        let waiting = {
+            let token = token.clone();
+            std::thread::spawn(move || get_state(addr, &token, &v1))
+        };
+        std::thread::sleep(Duration::from_millis(300));
+        let t0 = Instant::now();
+        devices.revoke_all();
+        assert!(t0.elapsed() < Duration::from_millis(500), "revoke waited for the long poll: {:?}", t0.elapsed());
+        let reads = host.reads.load(Ordering::SeqCst);
+        // The screen changes after the revocation: the waiting request must not deliver it
+        host.write(7, "secret", false);
+        let reply = waiting.join().unwrap();
+        assert!(reply.starts_with("HTTP/1.1 403"), "{reply}");
+        assert!(!reply.contains("secret"));
+        assert_eq!(host.reads.load(Ordering::SeqCst), reads, "read panes after the revocation");
+    }
+
+    /// Several requests on one connection (no TLS handshake per poll / keystroke); errors close it
+    #[test]
+    fn connections_are_kept_alive() {
+        let devices = Arc::new(Devices::in_memory());
+        let host = Arc::new(FakePanes::default());
+        let server = start(&devices, host.clone());
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
+        let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
+        let mut conn = test_client::connect(addr).unwrap();
+        for text in ["a", "b"] {
+            let body = format!(r#"{{"type":"input","pane":7,"events":[{{"text":"{text}"}}]}}"#);
+            write!(conn, "POST /api/command HTTP/1.1\r\nX-VG-Token: {token}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            let reply = test_client::read_response(&mut conn).unwrap();
+            assert!(reply.starts_with("HTTP/1.1 200") && reply.contains("Connection: keep-alive"), "{reply}");
+        }
+        write!(conn, "GET /api/state HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n").unwrap();
+        assert!(test_client::read_response(&mut conn).unwrap().contains("helloab"));
+        // A bad token ends the connection
+        write!(conn, "GET /api/state HTTP/1.1\r\nX-VG-Token: 0000000000000000ffffffffffffffff\r\n\r\n").unwrap();
+        let reply = test_client::read_all(&mut conn).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 403") && reply.contains("Connection: close"), "{reply}");
+        assert_eq!(host.typed().len(), 2);
+    }
+
+    /// A server with two demo panes (colors, CJK, a cursor, a counter that ticks) for trying the page in a real browser.
+    /// Skipped by default: VG_DEMO_SECS=300 cargo test -p vg-remote demo_server -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn demo_server() {
+        use vg_link::proto::Run;
+        struct Demo(Mutex<String>, Instant);
+        impl Panes for Demo {
+            fn write(&self, _: u64, text: &str, paste: bool) -> bool {
+                eprintln!("input {:?} (paste: {paste})", text);
+                let mut typed = self.0.lock().unwrap();
+                for c in text.chars() {
+                    match c {
+                        '\x7f' => drop(typed.pop()),
+                        '\r' => typed.clear(),
+                        c if !c.is_control() => typed.push(c),
+                        _ => {}
+                    }
+                }
+                true
+            }
+            fn screen(&self, pane: u64) -> Option<Screen> {
+                let (fg, bg) = ([0xd4, 0xd4, 0xd4], [0x1e, 0x1e, 0x1e]);
+                let run = |col: u16, text: &str, c: [u8; 3], flags: u8| Run { col, text: text.into(), fg: c, bg, flags };
+                let mut lines = vec![Vec::new(); 30];
+                lines[0] = vec![run(0, "me@mac project % ", fg, 0), run(17, "claude", [0x5c, 0xc8, 0xff], Run::BOLD)];
+                lines[2] = vec![run(0, "⏺ ", [0x3f, 0xb9, 0x50], 0), run(2, "remote_shell (MCP)(command: \"git status\")", fg, 0)];
+                lines[3] = vec![run(0, "  ⎿  On branch main · nothing to commit", [0x99, 0x99, 0x99], 0)];
+                lines[5] = vec![run(0, "⏺ ", fg, 0), run(2, "工作区是干净的,", fg, Run::WIDE), run(18, "没有", [0xe5, 0xe5, 0x10], Run::WIDE | Run::UNDERLINE)];
+                lines[6] = vec![Run { col: 0, text: " selected ".into(), fg: bg, bg: [0x5c, 0xc8, 0xff], flags: 0 }, run(10, " struck", fg, Run::STRIKE)];
+                lines[8] = vec![run(0, &format!("tick {} · pane {pane} · {}", self.1.elapsed().as_secs() / 2, "-".repeat(100)), [0xe0, 0x5a, 0x4f], 0)];
+                let typed = self.0.lock().unwrap().clone();
+                let width: u16 = typed.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum();
+                lines[29] = vec![run(0, &format!("> {typed}"), fg, 0)];
+                Some(Screen { cols: 120, rows: 30, fg, bg, cursor_color: [0xff, 0xff, 0xff], cursor: Some((2 + width, 29)), lines, title: "demo".into(), app_cursor: false })
+            }
+            fn list(&self) -> Vec<PaneInfo> {
+                vec![
+                    PaneInfo { id: 1, tab: 1, title: "project".into(), status: PaneStatus::Busy, claude: true, ..PaneInfo::default() },
+                    PaneInfo { id: 2, tab: 2, title: "docs".into(), active: true, ..PaneInfo::default() },
+                    PaneInfo { id: 3, tab: 2, title: "server".into(), status: PaneStatus::Waiting, ..PaneInfo::default() },
+                ]
+            }
+            fn focus(&self, pane: u64) -> bool {
+                eprintln!("focus {pane}");
+                true
+            }
+        }
+        let Some(secs) = std::env::var("VG_DEMO_SECS").ok().and_then(|s| s.parse().ok()) else {
+            eprintln!("skipped: set VG_DEMO_SECS");
+            return;
+        };
+        let devices = Arc::new(Devices::in_memory());
+        let server = start(&devices, Arc::new(Demo(Mutex::new(String::new()), Instant::now())));
+        eprintln!("demo: https://127.0.0.1:{}/  code {}", server.port(), code(&devices));
+        std::thread::sleep(Duration::from_secs(secs));
     }
 
     #[test]
     fn listens_only_on_the_given_address() {
         let devices = Arc::new(Devices::in_memory());
-        let server = start(&devices, Arc::new(FakeHost::default()));
+        let server = start(&devices, Arc::new(FakePanes::default()));
         assert_eq!(server.ip(), IpAddr::from(Ipv4Addr::LOCALHOST));
         let tls = tls::generate(&[]).unwrap().server_config().unwrap();
-        assert!(Server::start(Ipv4Addr::UNSPECIFIED, 0, tls, devices, Arc::new(FakeHost::default()), None).is_err());
+        assert!(Server::start(Ipv4Addr::UNSPECIFIED, 0, tls, devices, Arc::new(FakePanes::default()), None).is_err());
     }
 
     /// Connections that were already open before the device was revoked / the server stopped, but hadn't finished
@@ -703,7 +1032,7 @@ mod tests {
     fn requests_in_flight_are_refused_after_revoke_or_stop() {
         for stop in [false, true] {
             let devices = Arc::new(Devices::in_memory());
-            let host = Arc::new(FakeHost::default());
+            let host = Arc::new(FakePanes::default());
             let server = start(&devices, host.clone());
             let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
             let token = token_of(&pair_with(server.port(), &code(&devices), "t"));
@@ -725,7 +1054,7 @@ mod tests {
             conn.write_all(tail.as_bytes()).unwrap();
             let reply = test_client::read_all(&mut conn).unwrap();
             assert!(!reply.starts_with("HTTP/1.1 200"), "{reply}");
-            assert!(host.got.lock().unwrap().is_empty(), "作废之后不该再执行");
+            assert!(host.typed().is_empty(), "作废之后不该再执行");
         }
     }
 
@@ -746,7 +1075,10 @@ mod tests {
                 Some(Screen { cols: 1, rows: 1, title: "p".into(), ..Screen::default() })
             }
             fn list(&self) -> Vec<LinkPane> {
-                vec![LinkPane { id: 1, tab: 1, title: "p".into(), status: "normal".into(), active: true, executor: false }]
+                vec![LinkPane { id: 1, tab: 1, title: "p".into(), active: true, ..LinkPane::default() }]
+            }
+            fn focus(&self, _: u64) -> bool {
+                true
             }
         }
 
@@ -754,7 +1086,7 @@ mod tests {
         let id = tls::generate(&[]).unwrap();
         let hub = vg_link::server::Hub::new(devices.clone(), vg_link::pair::fingerprint(&id.cert), Arc::new(OnePane)).unwrap();
         let server =
-            Server::start(Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(FakeHost::default()), Some(hub.handle()))
+            Server::start(Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(FakePanes::default()), Some(hub.handle()))
                 .unwrap();
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, server.port()));
         let exec = Arc::new(Executor::new(Shell::Posix("/bin/sh".into()), std::env::temp_dir()));

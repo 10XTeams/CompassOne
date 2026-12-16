@@ -27,7 +27,8 @@ const RECONNECT_WAIT: Duration = Duration::from_secs(20);
 const MIRROR_EVERY: Duration = Duration::from_millis(60);
 const RECENT_KEEP: usize = 20;
 
-/// What the hub needs from the app
+/// What both Remote front ends (the hub here, the web page in `vg-remote`) need from the app. Called concurrently from
+/// connection threads, without waiting for the UI thread
 pub trait Panes: Send + Sync + 'static {
     /// Type into the pane (`paste`: as a paste, bracketed if the program asked for it); false when the pane no longer exists
     fn write(&self, pane: u64, text: &str, paste: bool) -> bool;
@@ -35,6 +36,8 @@ pub trait Panes: Send + Sync + 'static {
     fn screen(&self, pane: u64) -> Option<Screen>;
     /// All panes in display order (`executor` is filled in per client by the hub)
     fn list(&self) -> Vec<PaneInfo>;
+    /// Switch to the pane on the server; false when it no longer exists
+    fn focus(&self, pane: u64) -> bool;
 }
 
 struct Conn {
@@ -383,6 +386,13 @@ fn serve(link: Link<ToClient, ToServer>, inner: &Arc<Inner>) -> io::Result<()> {
                 }
                 inner.panes.write(pane, &text, paste);
             }
+            Some(ToServer::Focus { pane }) => {
+                let _g = inner.devices.guard();
+                if inner.closed.load(Ordering::SeqCst) || inner.devices.get(&me).is_none() {
+                    break;
+                }
+                inner.panes.focus(pane);
+            }
             Some(ToServer::Watch { pane }) => {
                 if let Some(c) = inner.state.lock().unwrap().conns.get_mut(&me).filter(|c| c.id == conn_id) {
                     c.watch = Some(pane);
@@ -492,6 +502,7 @@ mod tests {
     #[derive(Default)]
     struct FakePanes {
         typed: Mutex<HashMap<u64, String>>,
+        focused: Mutex<Vec<u64>>,
     }
 
     impl Panes for FakePanes {
@@ -504,7 +515,11 @@ mod tests {
             Some(Screen { cols: 80, rows: 1, lines: vec![vec![Run { col: 0, text: format!("{pane}> {typed}"), ..Run::default() }]], ..Screen::default() })
         }
         fn list(&self) -> Vec<PaneInfo> {
-            [7, 8].map(|id| PaneInfo { id, tab: 1, title: format!("p{id}"), status: "normal".into(), active: id == 8, executor: false }).to_vec()
+            [7, 8].map(|id| PaneInfo { id, tab: 1, title: format!("p{id}"), active: id == 8, claude: id == 7, ..PaneInfo::default() }).to_vec()
+        }
+        fn focus(&self, pane: u64) -> bool {
+            self.focused.lock().unwrap().push(pane);
+            true
         }
     }
 
@@ -589,6 +604,10 @@ mod tests {
         assert!(s.send_input("ls\r"));
         wait("mirror", || s.screen().1.is_some_and(|sc| sc.lines[0][0].text == "7> ls\r"));
         assert!(!panes.typed.lock().unwrap().contains_key(&8));
+        // Pane list carries the claude badge; "show on server" reaches the app
+        assert!(s.panes().iter().any(|p| p.id == 7 && p.claude));
+        assert!(s.focus(7));
+        wait("focus", || *panes.focused.lock().unwrap() == [7]);
 
         // Link drops: the client resumes with its token (new session = like a restarted client)
         drop(s);

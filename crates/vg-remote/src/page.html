@@ -6,11 +6,13 @@
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#141519">
 <title>CompassOne</title>
+<link rel="icon" href="data:,">
 <style>
 :root{
   --bg:#141519;--term:#1b1d22;--chrome:#22242a;--control:#2c2f36;--border:#33363e;
   --text:#e4e6eb;--text2:#a4a8b2;--text3:#7d818c;--accent:#5cc8ff;
   --busy:#ff5f57;--done:#3ccb7f;--waiting:#f5c542;
+  --mono:ui-monospace,Menlo,"SF Mono",Consolas,"Liberation Mono","Noto Sans Mono CJK SC",monospace;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
@@ -24,22 +26,42 @@ header h1{font-size:15px;font-weight:600;margin:0;flex:1}
 .panes{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 8px;scrollbar-width:none}
 .panes::-webkit-scrollbar{display:none}
 .pane{flex:none;display:flex;align-items:center;gap:7px;min-height:36px;padding:0 12px;border-radius:18px;
-  border:1px solid var(--border);background:var(--chrome);color:var(--text2);font:inherit;font-size:13px}
+  border:1px solid var(--border);background:var(--chrome);color:var(--text2);font:inherit;font-size:13px;cursor:pointer}
 .pane.sel{border-color:var(--accent);color:var(--text);background:#1f3442}
 .pane small{color:var(--text3);font-size:11px}
-.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--done)}
-.dot.busy{background:var(--busy);animation:pulse 1s infinite}
+.pane .on{width:5px;height:5px;border-radius:50%;background:var(--accent)}
+/* Status lights, same meaning as in the App: steady green idle, red fan running, yellow/green blink done, fast yellow/red blink waiting */
+.dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--done)}
+.dot.busy{background:conic-gradient(var(--busy) 0 65deg,transparent 0 120deg,var(--busy) 0 185deg,transparent 0 240deg,var(--busy) 0 305deg,transparent 0);
+  animation:spin 1s linear infinite}
 .dot.done{background:var(--waiting);animation:yg 1.25s infinite}
 .dot.waiting{background:var(--waiting);animation:yr .5s infinite}
-@keyframes pulse{50%{opacity:.35}}
+@keyframes spin{to{transform:rotate(360deg)}}
 @keyframes yg{0%,35%{background:var(--waiting)}50%,85%{background:var(--done)}100%{background:var(--waiting)}}
 @keyframes yr{0%,35%{background:var(--waiting)}50%,85%{background:var(--busy)}100%{background:var(--waiting)}}
-.status{padding:0 14px 6px;font-size:12px;color:var(--text3);display:flex;gap:8px;align-items:center}
+@media (prefers-reduced-motion:reduce){.dot{animation:none!important}}
+.status{padding:0 14px 6px;font-size:12px;color:var(--text3);display:flex;gap:8px;align-items:center;min-height:26px}
 .status b{font-weight:500;color:var(--text2)}
-.status .focus{margin-left:auto;background:none;border:0;color:var(--accent);font:inherit;font-size:12px;padding:4px 0}
-#screen{flex:1;min-height:0;margin:0 10px;padding:10px;border-radius:10px;background:var(--term);
-  border:1px solid var(--border);overflow:auto;white-space:pre;font:11.5px/1.35 ui-monospace,Menlo,"SF Mono",monospace;color:#d6d8de}
-#screen.empty{display:grid;place-items:center;color:var(--text3);white-space:normal;text-align:center;font-family:inherit;font-size:13px}
+.status .grow{flex:1}
+.status button{background:none;border:0;color:var(--accent);font:inherit;font-size:12px;padding:4px 0;cursor:pointer}
+.status .fit{color:var(--text2);border:1px solid var(--border);border-radius:7px;padding:2px 8px}
+.status .fit.on{color:var(--accent);border-color:var(--accent)}
+#wrap{flex:1;min-height:0;margin:0 10px;border-radius:10px;border:1px solid var(--border);background:var(--term);
+  overflow:auto;position:relative;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+#wrap.focused{border-color:var(--accent)}
+#grid{padding:8px;width:max-content;min-width:100%;font-family:var(--mono);font-variant-ligatures:none;color:#d6d8de}
+#rows{position:relative;white-space:pre}
+.row{position:relative;height:var(--lh);line-height:var(--lh)}
+.r{position:absolute;top:0;height:100%}
+.r i{font-style:normal;display:inline-block;width:1ch;text-align:center}
+.r i.w{width:2ch}
+/* Decorations don't reach inline-block children: repeat them on the cell boxes */
+.b{font-weight:700}.u,.u i{text-decoration:underline}.s,.s i{text-decoration:line-through}.u.s,.u.s i{text-decoration:underline line-through}
+#cursor{position:absolute;left:0;top:0;width:1ch;height:var(--lh);border:1px solid;border-radius:1px;pointer-events:none;display:none;opacity:.75}
+#wrap.focused #cursor{opacity:.6}
+#kbd{position:absolute;left:0;top:0;width:1px;height:1px;padding:0;margin:0;border:0;opacity:0;resize:none;overflow:hidden;
+  color:transparent;background:transparent;caret-color:transparent;font-size:16px;white-space:pre}
+#empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--text3);text-align:center;font-size:13px;padding:20px}
 .keys{display:flex;gap:6px;overflow-x:auto;padding:8px 10px 2px;scrollbar-width:none}
 .keys::-webkit-scrollbar{display:none}
 .keys button{flex:none;min-width:44px;height:38px;padding:0 10px;border-radius:9px;border:1px solid var(--border);
@@ -47,9 +69,9 @@ header h1{font-size:15px;font-weight:600;margin:0;flex:1}
 .keys button:active,.send:active{filter:brightness(1.3)}
 .keys .sep{flex:none;width:1px;background:var(--border);margin:6px 2px}
 form{display:flex;gap:8px;align-items:flex-end;padding:8px 10px 10px}
-textarea{flex:1;min-height:44px;max-height:30vh;resize:none;padding:11px 12px;border-radius:12px;
+textarea#text{flex:1;min-height:44px;max-height:30vh;resize:none;padding:11px 12px;border-radius:12px;
   border:1px solid var(--border);background:var(--chrome);color:var(--text);font:inherit;font-size:16px;outline:none}
-textarea:focus{border-color:var(--accent)}
+textarea#text:focus{border-color:var(--accent)}
 .send{height:44px;min-width:64px;border:0;border-radius:12px;background:var(--accent);color:#06202e;font:inherit;font-weight:600}
 .send:disabled{opacity:.4}
 .opts{display:flex;align-items:center;gap:6px;padding:0 14px 4px;font-size:12px;color:var(--text3)}
@@ -60,13 +82,13 @@ textarea:focus{border-color:var(--accent)}
 .pair h2{margin:0;font-size:18px;font-weight:600}
 .pair p{margin:0;color:var(--text3);font-size:13px;line-height:1.6;max-width:320px}
 .pair input{width:260px;height:54px;border-radius:12px;border:1px solid var(--border);background:var(--chrome);color:var(--text);
-  font:600 24px/1 ui-monospace,Menlo,"SF Mono",monospace;letter-spacing:4px;text-align:center;text-transform:uppercase;outline:none}
+  font:600 24px/1 var(--mono);letter-spacing:4px;text-align:center;text-transform:uppercase;outline:none}
 .pair input::placeholder{color:var(--text3);opacity:.5}
 .pair input:focus{border-color:var(--accent)}
 .pair .send{width:260px}
 .pair .msg{min-height:20px;color:#ffb4ae}
 body.pairing .pair{display:flex}
-body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys,body.pairing .opts,body.pairing #form{display:none}
+body.pairing #panes,body.pairing #status,body.pairing #wrap,body.pairing #keys,body.pairing .opts,body.pairing #form{display:none}
 </style>
 </head>
 <body>
@@ -84,30 +106,102 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
 </form>
 <nav class="panes" id="panes"></nav>
 <div class="status" id="status"></div>
-<pre id="screen" class="empty"></pre>
+<div id="wrap">
+  <div id="grid"><div id="rows"><div id="cursor"></div><textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" tabindex="-1"></textarea></div></div>
+  <div id="empty"></div>
+</div>
 <div class="keys" id="keys">
-  <button type="button" data-key="enter"></button>
-  <button type="button" data-key="esc">Esc</button>
-  <button type="button" data-key="ctrl-c">⌃C</button>
+  <button type="button" data-key="Enter"></button>
+  <button type="button" data-key="Escape">Esc</button>
+  <button type="button" data-key="c" data-mod="ctrl">⌃C</button>
   <span class="sep"></span>
-  <button type="button" data-key="up">↑</button>
-  <button type="button" data-key="down">↓</button>
-  <button type="button" data-key="left">←</button>
-  <button type="button" data-key="right">→</button>
+  <button type="button" data-key="ArrowUp">↑</button>
+  <button type="button" data-key="ArrowDown">↓</button>
+  <button type="button" data-key="ArrowLeft">←</button>
+  <button type="button" data-key="ArrowRight">→</button>
   <span class="sep"></span>
   <button type="button" data-text="1">1</button>
   <button type="button" data-text="2">2</button>
   <button type="button" data-text="3">3</button>
   <span class="sep"></span>
-  <button type="button" data-key="tab">Tab</button>
-  <button type="button" data-key="shift-tab">⇧Tab</button>
-  <button type="button" data-key="backspace">⌫</button>
+  <button type="button" data-key="Tab">Tab</button>
+  <button type="button" data-key="Tab" data-mod="shift">⇧Tab</button>
+  <button type="button" data-key="Backspace">⌫</button>
 </div>
 <label class="opts"><input type="checkbox" id="enter"> <span id="enter-label"></span></label>
 <form id="form">
   <textarea id="text" rows="1" enterkeyhint="send"></textarea>
   <button class="send" id="send" type="submit"></button>
 </form>
+<script id="vg-pure">
+// Pure helpers (no DOM): screen rows -> HTML, keyboard events -> input events. Kept separate so they can be tested outside a browser
+var VG = (function () {
+  "use strict";
+  var WIDE = 1, UNDERLINE = 2, STRIKE = 4, BOLD = 8;
+  function hex(c) { return "#" + ((1 << 24) | (c[0] << 16) | (c[1] << 8) | c[2]).toString(16).slice(1); }
+  function esc(s) { return s.replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+
+  // One row of runs -> HTML. Every run sits at its own column (left: N ch), so a glyph from a fallback font can't push
+  // the rest of the row off the grid; wide (CJK) characters and other non-ASCII ones get boxes exactly 2 / 1 cells wide
+  function renderRow(runs, screenBg) {
+    var out = "";
+    for (var i = 0; i < runs.length; i++) {
+      var r = runs[i], f = r.flags || 0;
+      var cls = "r" + (f & BOLD ? " b" : "") + (f & UNDERLINE ? " u" : "") + (f & STRIKE ? " s" : "");
+      var style = "left:" + r.col + "ch;color:" + hex(r.fg);
+      if (!screenBg || r.bg[0] !== screenBg[0] || r.bg[1] !== screenBg[1] || r.bg[2] !== screenBg[2]) style += ";background:" + hex(r.bg);
+      var body = "", plain = "";
+      for (var ch of r.text) {
+        if (!(f & WIDE) && ch.charCodeAt(0) < 0x80) { plain += ch; continue; }
+        if (plain) { body += esc(plain); plain = ""; }
+        body += (f & WIDE ? '<i class="w">' : "<i>") + esc(ch) + "</i>";
+      }
+      body += esc(plain);
+      out += '<span class="' + cls + '" style="' + style + '">' + body + "</span>";
+    }
+    return out;
+  }
+
+  // Keys the terminal gets as named keys (the server turns them into bytes with the same table as CompassOne Client)
+  var NAMED = { Enter: 1, Backspace: 1, Tab: 1, Escape: 1, ArrowUp: 1, ArrowDown: 1, ArrowLeft: 1, ArrowRight: 1,
+    Home: 1, End: 1, Insert: 1, Delete: 1, PageUp: 1, PageDown: 1,
+    F1: 1, F2: 1, F3: 1, F4: 1, F5: 1, F6: 1, F7: 1, F8: 1, F9: 1, F10: 1, F11: 1, F12: 1 };
+
+  function single(k) { return typeof k === "string" && k.length > 0 && Array.from(k).length === 1; }
+
+  // A keydown on the focused screen -> {key, shift, alt, ctrl, meta} to send as a key, "text" to let the character
+  // arrive through the input / composition events (IME, dead keys, Option characters), or null to leave it to the browser
+  function keyAction(ev, mac) {
+    if (ev.isComposing || ev.keyCode === 229) return null; // the IME owns this key (also Safari's Enter that commits)
+    var k = ev.key;
+    var altGr = !!(ev.getModifierState && ev.getModifierState("AltGraph"));
+    var mods = function (key) { return { key: key, shift: !!ev.shiftKey, alt: !!ev.altKey && !altGr, ctrl: !!ev.ctrlKey && !altGr, meta: !!ev.metaKey }; };
+    if (ev.metaKey) {
+      // ⌘← / ⌘→ go to the start / end of the line; every other ⌘ combo stays a browser shortcut (copy, paste, reload…)
+      return (k === "ArrowLeft" || k === "ArrowRight") && !ev.ctrlKey && !ev.altKey && !ev.shiftKey ? mods(k) : null;
+    }
+    if (NAMED[k]) return mods(k);
+    if (!single(k)) return null; // Shift, Control, Dead, Unidentified…
+    if (ev.ctrlKey && !altGr) {
+      // Ctrl+V on Windows / Linux pastes (paste event); Ctrl+Shift+V too
+      if (!mac && (k === "v" || k === "V")) return null;
+      return mods(k);
+    }
+    // Alt+letter as Meta, except on macOS where Option makes characters (they arrive as text)
+    if (ev.altKey && !altGr && !mac && /^[a-z]$/i.test(k)) return mods(k);
+    return "text";
+  }
+
+  // Font size that fits `cols` cells into `avail` pixels; `ratio` = cell width / font size
+  function fitFont(avail, cols, ratio, min, max) {
+    if (!(cols > 0) || !(ratio > 0)) return max;
+    var fs = Math.floor(avail / (cols * ratio) * 10) / 10;
+    return Math.max(min, Math.min(max, fs));
+  }
+
+  return { renderRow: renderRow, keyAction: keyAction, fitFont: fitFont, hex: hex };
+})();
+</script>
 <script>
 (function () {
   "use strict";
@@ -115,24 +209,29 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   var EN = document.documentElement.lang === "en";
   function t(zh, en) { return EN ? en : zh; }
   var $ = function (id) { return document.getElementById(id); };
+  var MAC = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+  // A mouse / trackpad (desktop, or a tablet with one): click the screen and type straight into it
+  var FINE = matchMedia("(pointer:fine)").matches;
 
   // Static text
   document.title = t("CompassOne · 远程", "CompassOne · Remote");
   $("conn").querySelector("span").textContent = t("连接中…", "Connecting…");
   $("panes").setAttribute("aria-label", t("窗格", "Panes"));
-  $("screen").textContent = t("正在读取窗格…", "Loading panes…");
-  var keyAria = { up: t("上", "Up"), down: t("下", "Down"), left: t("左", "Left"), right: t("右", "Right"), backspace: t("退格", "Delete") };
+  $("empty").textContent = t("正在读取窗格…", "Loading panes…");
+  $("kbd").setAttribute("aria-label", t("终端输入", "Terminal input"));
+  var keyAria = { ArrowUp: t("上", "Up"), ArrowDown: t("下", "Down"), ArrowLeft: t("左", "Left"), ArrowRight: t("右", "Right"), Backspace: t("退格", "Delete") };
   Array.prototype.forEach.call(document.querySelectorAll("#keys button[data-key]"), function (b) {
     var k = b.dataset.key;
     if (keyAria[k]) b.setAttribute("aria-label", keyAria[k]);
   });
-  document.querySelector('#keys button[data-key="enter"]').textContent = t("回车", "Return");
+  document.querySelector('#keys button[data-key="Enter"]').textContent = t("回车", "Return");
   $("enter-label").textContent = t("发送后回车", "Press Return after sending");
   $("text").placeholder = t("发给终端的内容,可用键盘听写", "Text for the terminal · keyboard dictation works");
   $("send").textContent = t("发送", "Send");
   $("pair-title").textContent = t("输入配对码", "Enter the pairing code");
   $("pair-hint").textContent = t("在电脑上的 CompassOne 打开「远程」,输入那里显示的 8 位配对码。", "Open Remote in CompassOne on your computer and enter the 8-character code shown there.");
   $("pair-go").textContent = t("连接", "Connect");
+  var STATUS = { normal: t("空闲", "Idle"), busy: t("执行中", "Running"), done: t("已完成", "Done"), waiting: t("等你输入", "Needs input") };
 
   // A scanned QR code carries the pairing code after # (never sent to the server); it's erased from the address bar right
   // away, so copying the URL or taking a screenshot can't carry it off. Pairing gives this browser its own token, kept
@@ -159,7 +258,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
   // No token, or the token has been revoked: show the pairing-code input
   function askCode(msg) {
     setToken("");
-    clearTimeout(timer);
+    stopPolling();
     document.body.classList.add("pairing");
     setConn(false, t("未连接", "Not connected"));
     banner("");
@@ -176,7 +275,7 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
           $("code").value = "";
           $("pair-msg").textContent = "";
           document.body.classList.remove("pairing");
-          poll(true);
+          restart();
           return;
         }
         document.body.classList.add("pairing");
@@ -201,11 +300,11 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
 
   var selected = Number(sessionStorage.getItem("vg-pane")) || null;
   var panes = [];
-  var stickBottom = true;
-  var lastScreen = null;
   var enterBox = $("enter");
   enterBox.checked = localStorage.getItem("vg-enter") !== "0";
   enterBox.onchange = function () { localStorage.setItem("vg-enter", enterBox.checked ? "1" : "0"); };
+  // Fit the pane's width to the screen (font shrinks) or keep the font and scroll sideways
+  var fit = localStorage.getItem("vg-fit") !== "0";
 
   function setConn(ok, text) {
     var c = $("conn");
@@ -218,17 +317,22 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     b.className = "banner" + (text ? " show" : "");
   }
 
-  function api(method, path, body) {
+  function api(method, path, body, signal) {
     return fetch(path, {
       method: method,
       headers: { "X-VG-Token": token, "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      cache: "no-store"
+      cache: "no-store",
+      signal: signal
     }).then(function (r) {
       if (r.status === 403) throw { forbidden: true };
+      if (r.status === 204) return null;
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     });
+  }
+  function revoked() {
+    askCode(t("这台设备已在电脑上撤销,或配对已失效。请重新扫码或输入配对码。", "This device was revoked on your computer, or its pairing expired. Scan again or enter the code."));
   }
 
   function current() {
@@ -236,20 +340,27 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     return null;
   }
 
+  // ---- pane list and status line ----
+  var panesKey = "";
   function renderPanes() {
+    var key = JSON.stringify(panes) + "|" + selected + "|" + fit;
+    if (key === panesKey) return;
+    panesKey = key;
     var nav = $("panes");
     nav.textContent = "";
     panes.forEach(function (p) {
       var b = document.createElement("button");
       b.type = "button";
       b.className = "pane" + (p.id === selected ? " sel" : "");
+      b.title = STATUS[p.status] + (p.active ? t(" · 电脑上正看着", " · on your computer") : "");
       var d = document.createElement("span");
       d.className = "dot " + p.status;
       b.appendChild(d);
-      var t = document.createElement("span");
-      t.textContent = p.tab + " " + p.title;
-      b.appendChild(t);
+      var name = document.createElement("span");
+      name.textContent = p.tab + " " + p.title;
+      b.appendChild(name);
       if (p.claude) { var s = document.createElement("small"); s.textContent = "claude"; b.appendChild(s); }
+      if (p.active) { var on = document.createElement("span"); on.className = "on"; b.appendChild(on); }
       b.onclick = function () { select(p.id); };
       nav.appendChild(b);
     });
@@ -257,91 +368,259 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     var st = $("status");
     st.textContent = "";
     if (cur) {
-      var b = document.createElement("b"); b.textContent = cur.label; st.appendChild(b);
-      var info = document.createElement("span");
-      info.textContent = cur.active ? t("· 电脑上正看着这个窗格", "· Showing on your computer") : "";
-      st.appendChild(info);
-      if (!cur.active) {
+      var lb = document.createElement("b"); lb.textContent = STATUS[cur.status]; st.appendChild(lb);
+      if (cur.active) {
+        var info = document.createElement("span");
+        info.textContent = t("· 电脑上正看着这个窗格", "· Showing on your computer");
+        st.appendChild(info);
+      } else {
         var f = document.createElement("button");
-        f.className = "focus"; f.type = "button"; f.textContent = t("在电脑上切过去", "Show on computer");
+        f.type = "button"; f.textContent = t("在电脑上切过去", "Show on computer");
         f.onclick = function () { command({ type: "focus", pane: cur.id }); };
         st.appendChild(f);
       }
     }
+    var grow = document.createElement("span"); grow.className = "grow"; st.appendChild(grow);
+    if (FINE) {
+      var hint = document.createElement("span");
+      hint.textContent = t("点击画面后可直接打字", "Click the screen to type");
+      st.appendChild(hint);
+    }
+    var fb = document.createElement("button");
+    fb.type = "button"; fb.className = "fit" + (fit ? " on" : "");
+    fb.textContent = t("适应宽度", "Fit width");
+    fb.title = t("缩小字号放下整行;关掉后保持字号,左右滑动查看", "Shrink the font to fit whole lines; off: keep the font and scroll sideways");
+    fb.onclick = function () { fit = !fit; localStorage.setItem("vg-fit", fit ? "1" : "0"); renderPanes(); layout(); follow(); };
+    st.appendChild(fb);
   }
 
   function select(id) {
+    if (id === selected) return;
     selected = id;
     sessionStorage.setItem("vg-pane", String(id));
-    lastScreen = null;
-    stickBottom = true;
+    stick = true;
+    rowKeys = [];
     renderPanes();
-    poll(true);
+    restart();
   }
 
-  var screen = $("screen");
-  screen.addEventListener("scroll", function () {
-    stickBottom = screen.scrollHeight - screen.scrollTop - screen.clientHeight < 24;
-  });
+  // ---- screen ----
+  var wrap = $("wrap"), rowsEl = $("rows"), cursorEl = $("cursor"), kbd = $("kbd"), empty = $("empty");
+  var screen = null, rowKeys = [], ratio = 0, lh = 16, stick = true;
+  var MIN_FONT = 5, MAX_FONT = 14, PLAIN_FONT = 13;
 
-  function renderScreen(text) {
-    if (text === lastScreen) return;
-    lastScreen = text;
-    if (!text) { screen.className = "empty"; screen.textContent = t("屏幕上还没有内容", "Nothing on screen yet"); return; }
-    screen.className = "";
-    screen.textContent = text;
-    if (stickBottom) screen.scrollTop = screen.scrollHeight;
+  // Cell width per pixel of font size for the grid font
+  function measure() {
+    var probe = document.createElement("span");
+    probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font-size:100px";
+    probe.textContent = "0000000000";
+    rowsEl.appendChild(probe);
+    ratio = probe.getBoundingClientRect().width / 1000;
+    rowsEl.removeChild(probe);
   }
 
-  var polling = false, timer = null;
-  function poll(now) {
-    clearTimeout(timer);
-    if (polling && !now) return;
-    polling = true;
-    var q = selected ? "?pane=" + selected : "";
-    api("GET", "/api/state" + q).then(function (s) {
-      panes = s.panes || [];
-      if (!current()) {
-        var active = panes.filter(function (p) { return p.active; })[0] || panes[0];
-        selected = active ? active.id : null;
+  function layout() {
+    if (!screen) return;
+    if (!ratio) measure();
+    var avail = wrap.clientWidth - 18;
+    var fs = fit ? VG.fitFont(avail, screen.cols, ratio, MIN_FONT, MAX_FONT) : PLAIN_FONT;
+    lh = Math.ceil(fs * 1.3);
+    var g = $("grid");
+    g.style.fontSize = fs + "px";
+    g.style.setProperty("--lh", lh + "px");
+    rowsEl.style.width = screen.cols + "ch";
+    rowsEl.style.height = screen.rows * lh + "px";
+    placeCursor();
+  }
+  window.addEventListener("resize", function () { layout(); follow(); });
+
+  function placeCursor() {
+    var c = screen && screen.cursor;
+    if (!c) { cursorEl.style.display = "none"; return; }
+    cursorEl.style.display = "block";
+    cursorEl.style.left = c[0] + "ch";
+    cursorEl.style.top = c[1] * lh + "px";
+    // The hidden input sits on the cursor, so the IME's candidate window opens there
+    kbd.style.left = c[0] + "ch";
+    kbd.style.top = c[1] * lh + "px";
+  }
+
+  function renderScreen(s) {
+    screen = s;
+    if (!s) {
+      empty.style.display = "";
+      empty.textContent = panes.length ? t("屏幕上还没有内容", "Nothing on screen yet") : t("电脑上没有打开的窗格", "No panes open on your computer");
+      rowsEl.querySelectorAll(".row").forEach(function (r) { r.remove(); });
+      rowKeys = [];
+      return;
+    }
+    empty.style.display = "none";
+    wrap.style.background = VG.hex(s.bg);
+    $("grid").style.color = VG.hex(s.fg);
+    cursorEl.style.borderColor = VG.hex(s.cursor_color);
+    cursorEl.style.background = wrap.classList.contains("focused") ? VG.hex(s.cursor_color) : "transparent";
+    var rows = rowsEl.querySelectorAll(".row");
+    if (rows.length !== s.rows) {
+      rows.forEach(function (r) { r.remove(); });
+      for (var i = 0; i < s.rows; i++) {
+        var div = document.createElement("div");
+        div.className = "row";
+        rowsEl.insertBefore(div, cursorEl);
       }
-      renderPanes();
-      if (s.screen_pane === selected) renderScreen(s.screen);
+      rows = rowsEl.querySelectorAll(".row");
+      rowKeys = [];
+    }
+    // Only rows that changed are rebuilt
+    for (var y = 0; y < s.rows; y++) {
+      var runs = s.lines[y] || [];
+      var key = JSON.stringify(runs);
+      if (rowKeys[y] !== key) {
+        rowKeys[y] = key;
+        rows[y].innerHTML = VG.renderRow(runs, s.bg);
+      }
+    }
+    layout();
+    follow();
+  }
+
+  // Stick to the bottom (where a terminal's newest output is) unless the user scrolled up; sideways, keep the cursor in view
+  var ownScroll = false;
+  wrap.addEventListener("scroll", function () {
+    if (ownScroll) { ownScroll = false; return; }
+    stick = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 24;
+  });
+  function follow() {
+    if (!stick || !screen) return;
+    ownScroll = true;
+    wrap.scrollTop = wrap.scrollHeight;
+    if (screen.cursor && !fit) {
+      var x = cursorEl.offsetLeft + 8;
+      if (x < wrap.scrollLeft + 20 || x > wrap.scrollLeft + wrap.clientWidth - 40) wrap.scrollLeft = Math.max(0, x - wrap.clientWidth / 2);
+    }
+  }
+
+  // ---- long polling: the server answers as soon as the pane list or the screen differs from `version` ----
+  var version = "", polling = null, timer = null, failures = 0;
+  function stopPolling() {
+    clearTimeout(timer);
+    if (polling) { polling.abort(); polling = null; }
+  }
+  function restart() { version = ""; stopPolling(); poll(); }
+  function poll() {
+    if (!token || document.hidden || polling) return;
+    var ctl = typeof AbortController === "function" ? new AbortController() : { abort: function () {}, signal: undefined };
+    polling = ctl;
+    var q = "?since=" + encodeURIComponent(version) + (selected ? "&pane=" + selected : "");
+    api("GET", "/api/state" + q, null, ctl.signal).then(function (s) {
+      if (polling !== ctl) return;
+      failures = 0;
       setConn(true, t("已连接", "Connected"));
       banner("");
+      if (!s) return; // 204: nothing changed
+      version = s.version;
+      panes = s.panes || [];
+      if (!current()) selected = s.pane;
+      renderPanes();
+      if (s.pane === selected) renderScreen(s.screen);
+      else version = ""; // answer for a pane we just left: ask again at once
     }).catch(function (e) {
+      if (polling !== ctl || (e && e.name === "AbortError")) return;
       if (e && e.forbidden) {
+        polling = null;
         // Scanned a code while holding a stale token: pair with the scanned code instead
-        if (hashCode) { var c = hashCode; hashCode = ""; setToken(""); pair(c); }
-        else askCode(t("这台设备已在电脑上撤销,或配对已失效。请重新扫码或输入配对码。", "This device was revoked on your computer, or its pairing expired. Scan again or enter the code."));
+        if (hashCode) { var c = hashCode; hashCode = ""; setToken(""); pair(c); } else revoked();
         return "stop";
-      } else {
-        setConn(false, t("连不上", "Offline"));
-        banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「远程」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Remote is on in CompassOne."));
       }
+      failures++;
+      setConn(false, t("连不上", "Offline"));
+      banner(t("连不上电脑:确认手机和电脑在同一个 Wi-Fi,且 CompassOne 里「远程」开着。", "Can't reach your computer. Make sure your phone and computer are on the same Wi-Fi and Remote is on in CompassOne."));
     }).then(function (stop) {
-      polling = false;
-      if (stop !== "stop" && !document.hidden) timer = setTimeout(poll, 1000);
+      if (polling !== ctl) return;
+      polling = null;
+      if (stop === "stop") return;
+      // Next request right away (it waits on the server); back off after failures
+      var wait = failures ? Math.min(10000, 1000 * failures) : 30;
+      timer = setTimeout(poll, wait);
     });
   }
-  document.addEventListener("visibilitychange", function () { if (!document.hidden && token) poll(true); });
+  // Hidden tab: no requests at all; back: fetch at once
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) stopPolling();
+    else if (token) restart();
+  });
 
+  // ---- input ----
   function command(c) {
-    return api("POST", "/api/command", c).then(function () { setTimeout(function () { poll(true); }, 250); })
-      .catch(function (e) {
-        if (e && e.forbidden) askCode(t("这台设备已在电脑上撤销,请重新扫码或输入配对码。", "This device was revoked on your computer. Scan again or enter the code."));
-        else banner(t("发送失败,请重试。", "Couldn't send. Try again."));
-        throw e;
-      });
+    return api("POST", "/api/command", c).catch(function (e) {
+      if (e && e.forbidden) revoked();
+      else banner(t("发送失败,请重试。", "Couldn't send. Try again."));
+      throw e;
+    });
+  }
+
+  // Keystrokes are queued and sent in order, one request at a time; whatever piles up meanwhile goes in the next one
+  var queue = [], sending = false;
+  function sendInput(ev) {
+    if (!selected) return;
+    queue.push({ pane: selected, ev: ev });
+    stick = true;
+    flush();
+  }
+  function flush() {
+    if (sending || !queue.length) return;
+    var pane = queue[0].pane, events = [];
+    while (queue.length && queue[0].pane === pane && events.length < 256) events.push(queue.shift().ev);
+    sending = true;
+    command({ type: "input", pane: pane, events: events }).catch(function () {}).then(function () { sending = false; flush(); });
   }
 
   $("keys").addEventListener("click", function (ev) {
     var b = ev.target.closest("button");
     if (!b || !selected) return;
-    if (b.dataset.key) command({ type: "key", pane: selected, key: b.dataset.key });
-    else if (b.dataset.text) command({ type: "text", pane: selected, text: b.dataset.text, enter: false });
+    if (b.dataset.key) {
+      var m = b.dataset.mod || "";
+      sendInput({ key: b.dataset.key, ctrl: m === "ctrl", shift: m === "shift" });
+    } else if (b.dataset.text) {
+      sendInput({ text: b.dataset.text });
+    }
   });
 
+  // Typing straight into the screen (physical keyboard). Characters come through a hidden textarea so IMEs (Chinese
+  // input), dead keys and Option characters work; only finished text is sent, never half-composed text
+  var composing = false;
+  function flushKbd() {
+    if (composing || !kbd.value) return;
+    var text = kbd.value;
+    kbd.value = "";
+    sendInput({ text: text });
+  }
+  kbd.addEventListener("keydown", function (ev) {
+    var a = VG.keyAction(ev, MAC);
+    if (!a || a === "text") return;
+    ev.preventDefault();
+    sendInput(a);
+  });
+  kbd.addEventListener("compositionstart", function () { composing = true; });
+  // Browsers differ in whether the final input event comes before or after compositionend: read the box a tick later
+  kbd.addEventListener("compositionend", function () { composing = false; setTimeout(flushKbd, 0); });
+  kbd.addEventListener("input", function (ev) { if (!ev.isComposing) flushKbd(); });
+  kbd.addEventListener("paste", function (ev) {
+    ev.preventDefault();
+    var text = ev.clipboardData && ev.clipboardData.getData("text/plain");
+    if (text) sendInput({ paste: text });
+  });
+  kbd.addEventListener("focus", function () { wrap.classList.add("focused"); if (screen) cursorEl.style.background = VG.hex(screen.cursor_color); });
+  kbd.addEventListener("blur", function () { wrap.classList.remove("focused"); cursorEl.style.background = "transparent"; });
+  if (FINE) {
+    // Click to type; a drag that selects text is left alone so it can be copied
+    wrap.addEventListener("mouseup", function () {
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString()) return;
+      kbd.focus({ preventScroll: true });
+    });
+  }
+
+  // The text box (touch devices, dictation, longer text)
   var ta = $("text");
   function grow() { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, innerHeight * 0.3) + "px"; }
   ta.addEventListener("input", grow);
@@ -351,20 +630,20 @@ body.pairing #panes,body.pairing #status,body.pairing #screen,body.pairing #keys
     if (!selected || (!text && !enterBox.checked)) return;
     $("send").disabled = true;
     command({ type: "text", pane: selected, text: text, enter: enterBox.checked })
-      .then(function () { ta.value = ""; grow(); stickBottom = true; })
+      .then(function () { ta.value = ""; grow(); stick = true; })
       .catch(function () {})
       .then(function () { $("send").disabled = false; });
   });
   // Desktop keyboard: Return sends, Shift+Return inserts a newline. On phones the IME's Return still inserts a newline; use the "发送" (Send) button
   ta.addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && matchMedia("(pointer:fine)").matches) {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing && ev.keyCode !== 229 && FINE) {
       ev.preventDefault();
       $("form").requestSubmit();
     }
   });
 
   // Already paired: keep using the token (a scanned code is only used if the token turns out stale)
-  if (token) poll(true);
+  if (token) poll();
   else if (hashCode) { var c0 = hashCode; hashCode = ""; pair(c0); }
   else askCode();
 })();

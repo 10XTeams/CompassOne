@@ -336,11 +336,6 @@ impl PaneHandle {
         }
     }
 
-    /// The program has application cursor mode on (arrow keys must send `ESC O x`)
-    pub fn app_cursor(&self) -> bool {
-        self.shared.term.lock().mode().contains(TermMode::APP_CURSOR)
-    }
-
     /// This pane's state file; client mode writes `<it>.link-claude` / `.link-codex` next to it (see `vg_core::shell`)
     pub fn state_file(&self) -> &std::path::Path {
         &self.shared.state_file
@@ -351,6 +346,7 @@ impl PaneHandle {
         super::view::link_screen(&self.shared.term.lock(), theme, title)
     }
 
+    #[cfg(test)]
     pub fn screen_tail(&self, max_lines: usize) -> String {
         let term = self.shared.term.lock();
         let rows = term.grid().screen_lines();

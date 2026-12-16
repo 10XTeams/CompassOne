@@ -16,7 +16,7 @@ use egui::{vec2, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use vg_link::client::{ActState, Activity, Conn, Event, Pairing, Session, Target};
 use vg_link::exec::{Executor, Shell};
-use vg_link::proto::Request;
+use vg_link::proto::{PaneInfo, PaneStatus, Request};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -302,13 +302,22 @@ impl ClientApp {
             });
         }
 
+        let panes = session.panes();
+        let shown = session.screen_pane();
+        if !panes.is_empty() {
+            egui::Panel::left("panes").default_size(230.0).min_size(160.0).resizable(true).show(ui, |ui| {
+                pane_list(ui, &panes, shown, session);
+            });
+        }
+
         let asking = activity.iter().any(|a| a.state == ActState::Asking);
         egui::CentralPanel::default().show(ui, |ui| {
-            pane_picker(ui, session);
             let (_, screen) = session.screen();
             match screen {
                 Some(screen) => {
-                    ui.label(RichText::new(t("点击画面后可直接输入", "Click the screen to type")).small().weak());
+                    if let Some(p) = panes.iter().find(|p| Some(p.id) == shown) {
+                        pane_status_line(ui, p, session);
+                    }
                     egui::Frame::new().show(ui, |ui| {
                         mirror::show(ui, &screen, session, !asking);
                     });
@@ -382,32 +391,129 @@ impl ClientApp {
     }
 }
 
-/// One chip per server pane: pick which to mirror. ● marks panes whose agent runs its commands on this computer
-fn pane_picker(ui: &mut egui::Ui, session: &Session) {
-    let panes = session.panes();
-    if panes.is_empty() {
-        return;
-    }
-    let shown = session.screen_pane();
-    egui::ScrollArea::horizontal().id_salt("panes").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            for p in &panes {
-                let mut text = format!("{} {}", p.tab, p.title);
-                if p.executor {
-                    text = format!("● {text}");
-                }
-                let chip = ui.selectable_label(shown == Some(p.id), text).on_hover_text(match (p.executor, p.active) {
-                    (true, _) => t("这个窗格的 Agent 在这台电脑上执行命令", "This pane's agent runs its commands on this computer"),
-                    (false, true) => t("服务端当前正看着这个窗格", "Focused on the server"),
-                    _ => t("点击镜像这个窗格", "Click to mirror this pane"),
-                });
-                if chip.clicked() {
-                    session.watch(p.id);
-                }
+fn rgb(c: [u8; 3]) -> Color32 {
+    Color32::from_rgb(c[0], c[1], c[2])
+}
+
+/// Status light, same colors and meaning as in CompassOne: steady green idle, red fan running, yellow/green blink done
+/// (not yet seen), fast yellow/red blink waiting for an answer. Returns whether it animates
+fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, status: PaneStatus) -> bool {
+    use std::f64::consts::TAU;
+    let time = ui.input(|i| i.time);
+    let (main, other) = status.colors();
+    let painter = ui.painter();
+    match (status, other) {
+        (PaneStatus::Busy, _) => {
+            // A spinning three-blade fan: a different shape from the dot, so red-green colorblind users can tell it apart
+            let spin = (time * TAU).rem_euclid(TAU) as f32;
+            let radius = r + 0.8;
+            for k in 0..3 {
+                let a0 = spin + k as f32 * std::f32::consts::TAU / 3.0;
+                let mut pts = vec![center];
+                pts.extend((0..=6).map(|j| {
+                    let a = a0 + j as f32 / 6.0 * 1.13;
+                    center + radius * vec2(a.cos(), a.sin())
+                }));
+                painter.add(egui::Shape::convex_polygon(pts, rgb(main), egui::Stroke::NONE));
             }
+            painter.circle_filled(center, radius * 0.28, rgb(main));
+            true
+        }
+        (_, Some(other)) => {
+            let phase = (0.5 + 0.5 * (time * TAU * status.blink_hz()).cos()) as f32;
+            let k = ((phase - 0.5) * 3.0 + 0.5).clamp(0.0, 1.0);
+            let color = rgb(other).lerp_to_gamma(rgb(main), k);
+            painter.circle_filled(center, r + 2.5, color.gamma_multiply(0.25));
+            painter.circle_filled(center, r, color);
+            true
+        }
+        _ => {
+            painter.circle_filled(center, r, rgb(main));
+            false
+        }
+    }
+}
+
+fn status_label(status: PaneStatus) -> &'static str {
+    let (zh, en) = status.label();
+    t(zh, en)
+}
+
+/// The server's panes, like the web page's list: tab number, title, status light, claude badge, and ⚙ for panes whose
+/// agent runs its commands on this computer. Click a row to mirror that pane
+fn pane_list(ui: &mut egui::Ui, panes: &[PaneInfo], shown: Option<u64>, session: &Session) {
+    ui.add_space(6.0);
+    ui.label(RichText::new(t("服务端窗格", "Server panes")).strong());
+    ui.add_space(4.0);
+    let mut animating = false;
+    egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        for p in panes {
+            let selected = shown == Some(p.id);
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), egui::Sense::click());
+            let visuals = ui.visuals();
+            if selected {
+                ui.painter().rect_filled(rect, 5.0, visuals.selection.bg_fill.gamma_multiply(0.6));
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 5.0, visuals.widgets.hovered.weak_bg_fill);
+            }
+            animating |= status_light(ui, egui::pos2(rect.min.x + 12.0, rect.center().y), 4.0, p.status);
+            let text_color = if selected { visuals.strong_text_color() } else { visuals.text_color() };
+            // Badges on the right, title in what's left
+            let mut right = rect.max.x - 6.0;
+            let small = egui::FontId::proportional(11.0);
+            if p.executor {
+                let g = ui.painter().layout_no_wrap("⚙".into(), egui::FontId::proportional(13.0), Color32::from_rgb(0x5c, 0xc8, 0xff));
+                right -= g.size().x;
+                ui.painter().galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                right -= 6.0;
+            }
+            if p.claude {
+                let g = ui.painter().layout_no_wrap("claude".into(), small.clone(), visuals.weak_text_color());
+                right -= g.size().x;
+                ui.painter().galley(egui::pos2(right, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
+                right -= 6.0;
+            }
+            let title_x = rect.min.x + 24.0;
+            let job = egui::text::LayoutJob::simple_singleline(format!("{}  {}", p.tab, p.title), egui::FontId::proportional(13.0), text_color);
+            let mut job = job;
+            job.wrap = egui::text::TextWrapping::truncate_at_width((right - title_x).max(10.0));
+            let g = ui.painter().layout_job(job);
+            ui.painter().galley(egui::pos2(title_x, rect.center().y - g.size().y / 2.0), g, text_color);
+
+            let mut tip = format!("{}  {}\n{}", p.tab, p.title, status_label(p.status));
+            if p.active {
+                tip.push_str(t("\n服务端正看着这个窗格", "\nFocused on the server"));
+            }
+            if p.executor {
+                tip.push_str(t("\n⚙ 这个窗格的 Agent 在这台电脑上执行命令", "\n⚙ This pane's agent runs its commands on this computer"));
+            }
+            if p.claude {
+                tip.push_str(t("\n窗格里在运行 Claude Code", "\nClaude Code is running in this pane"));
+            }
+            if resp.on_hover_text(tip).clicked() {
+                session.watch(p.id);
+            }
+        }
+    });
+    if animating {
+        let focused = ui.input(|i| i.focused);
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(if focused { 33 } else { 200 }));
+    }
+}
+
+/// Above the mirror: the pane's status, whether the server shows it, and "show on server" (same as the web page)
+fn pane_status_line(ui: &mut egui::Ui, p: &PaneInfo, session: &Session) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(status_label(p.status)).small().strong());
+        if p.active {
+            ui.label(RichText::new(t("· 服务端正看着这个窗格", "· Focused on the server")).small().weak());
+        } else if ui.small_button(t("在服务端切过去", "Show on server")).clicked() {
+            session.focus(p.id);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(t("点击画面后可直接输入", "Click the screen to type")).small().weak());
         });
     });
-    ui.add_space(2.0);
 }
 
 fn activity_list(ui: &mut egui::Ui, activity: &[Activity], expanded: &mut Option<u64>, session: &Session) {
@@ -475,7 +581,7 @@ mod shots {
     use super::*;
     use egui_kittest::Harness;
     use vg_link::devices::{Code, Devices};
-    use vg_link::proto::{PaneInfo, Run, Screen};
+    use vg_link::proto::{Run, Screen};
     use vg_link::server::{Hub, Panes};
 
     struct DemoPane;
@@ -499,9 +605,13 @@ mod shots {
         }
         fn list(&self) -> Vec<PaneInfo> {
             vec![
-                PaneInfo { id: 1, tab: 1, title: "project".into(), status: "busy".into(), active: false, executor: false },
-                PaneInfo { id: 2, tab: 2, title: "docs".into(), status: "normal".into(), active: true, executor: false },
+                PaneInfo { id: 1, tab: 1, title: "project".into(), status: PaneStatus::Busy, claude: true, ..PaneInfo::default() },
+                PaneInfo { id: 2, tab: 2, title: "docs".into(), active: true, ..PaneInfo::default() },
+                PaneInfo { id: 3, tab: 2, title: "server".into(), status: PaneStatus::Waiting, claude: true, ..PaneInfo::default() },
             ]
+        }
+        fn focus(&self, _: u64) -> bool {
+            true
         }
     }
 
@@ -526,17 +636,9 @@ mod shots {
         let id = vg_remote::tls::generate(&[]).unwrap();
         let devices = Arc::new(Devices::in_memory());
         let hub = Hub::new(devices.clone(), vg_link::pair::fingerprint(&id.cert), Arc::new(DemoPane)).unwrap();
-        struct NoWeb;
-        impl vg_remote::Host for NoWeb {
-            fn snapshot(&self, _: Option<u64>) -> vg_remote::Snapshot {
-                vg_remote::Snapshot::default()
-            }
-            fn execute(&self, _: vg_remote::Command) -> bool {
-                false
-            }
-        }
-        let server = vg_remote::Server::start(std::net::Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(NoWeb), Some(hub.handle()))
-            .unwrap();
+        let server =
+            vg_remote::Server::start(std::net::Ipv4Addr::LOCALHOST, 0, id.server_config().unwrap(), devices.clone(), Arc::new(DemoPane), Some(hub.handle()))
+                .unwrap();
         let Code::Active { code, .. } = devices.code() else { panic!("locked") };
 
         let mut h = Harness::builder().with_size(vec2(1100.0, 640.0)).with_pixels_per_point(2.0).wgpu().build_eframe(|cc| {

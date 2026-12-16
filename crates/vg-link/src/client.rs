@@ -180,6 +180,11 @@ impl Session {
         }
     }
 
+    /// Switch to `pane` on the server
+    pub fn focus(&self, pane: u64) -> bool {
+        self.shared.link.lock().unwrap().as_ref().is_some_and(|l| l.send(&ToServer::Focus { pane }))
+    }
+
     pub fn activity(&self) -> Vec<Activity> {
         self.shared.activity.lock().unwrap().iter().cloned().collect()
     }

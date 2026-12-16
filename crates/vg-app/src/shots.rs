@@ -558,6 +558,44 @@ fn phone_input_reaches_pane() {
     vg_voice::shutdown();
 }
 
+/// Keys typed on the page go through the shared key table; `/api/state` carries the colored screen and the pane list
+#[test]
+fn phone_keys_and_colored_state() {
+    let mut h = remote_app(SIZE);
+    let port = h.state().remote.server.as_ref().expect("server running").port();
+    let pane = h.state().ws.active_pane_id().unwrap();
+    let token = phone_pair(&h, port);
+    let body = format!(r#"{{"type":"input","pane":{pane},"events":[{{"text":"echo keys-$((20+1))x"}},{{"key":"Backspace"}},{{"key":"Enter"}}]}}"#);
+    let ok = phone_post(port, &token, &body);
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    settle(&mut h, Duration::from_secs(2));
+    let screen = h.state().active_session().unwrap().screen_tail(40);
+    assert!(screen.lines().any(|l| l.trim() == "keys-21"), "{screen}");
+
+    let req = format!("GET /api/state HTTP/1.1\r\nX-VG-Token: {token}\r\n\r\n");
+    let reply = vg_remote::test_client::request(std::net::SocketAddr::from(([127, 0, 0, 1], port)), &req).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&reply[reply.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+    assert_eq!(json["pane"], pane);
+    assert!(json["version"].is_string());
+    assert!(json["panes"].as_array().unwrap().iter().any(|p| p["id"] == pane && p["active"] == true));
+    let theme = h.state().config.theme();
+    let bg = theme.background;
+    assert_eq!(json["screen"]["bg"], serde_json::json!([bg.0, bg.1, bg.2]));
+    assert!(json["screen"]["lines"].to_string().contains("keys-21"));
+
+    // "Show on computer" from the page switches the active pane
+    let ctx = h.ctx.clone();
+    h.state_mut().split(&ctx, crate::split::Axis::Horizontal);
+    settle(&mut h, Duration::from_millis(500));
+    assert_ne!(h.state().ws.active_pane_id(), Some(pane));
+    let ok = phone_post(port, &token, &format!(r#"{{"type":"focus","pane":{pane}}}"#));
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+    settle(&mut h, Duration::from_millis(500));
+    assert_eq!(h.state().ws.active_pane_id(), Some(pane));
+    drop(h);
+    vg_voice::shutdown();
+}
+
 #[test]
 #[ignore]
 fn remote_shots() {
@@ -573,7 +611,7 @@ fn remote_shots() {
     let port = h.state().remote.server.as_ref().unwrap().port();
     let token = phone_pair(&h, port);
     let pane = h.state().ws.active_pane_id().unwrap();
-    phone_post(port, &token, &format!(r#"{{"type":"key","pane":{pane},"key":"enter"}}"#));
+    phone_post(port, &token, &format!(r#"{{"type":"input","pane":{pane},"events":[{{"key":"Enter"}}]}}"#));
     settle(&mut h, Duration::from_millis(400));
     save(&mut h, &dir, "12-remote-web-device");
     drop(h);
