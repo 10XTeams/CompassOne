@@ -4613,7 +4613,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vg-app"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -4638,7 +4638,7 @@ dependencies = [
 
 [[package]]
 name = "vg-client"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "chrono",
  "dirs",
@@ -4656,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "vg-core"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "vg-link"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "egui",
  "getrandom 0.3.4",
@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "vg-remote"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "libc",
  "log",
@@ -4701,7 +4701,7 @@ dependencies = [
 
 [[package]]
 name = "vg-voice"
-version = "4.0.0"
+version = "4.0.1"
 dependencies = [
  "anyhow",
  "cpal",

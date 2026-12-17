@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [4.0.1] — 2026-12-17
+
+### 修复
+- 在 Agent 说明(CLAUDE.md / AGENTS.md)等多行输入框里用中文输入法时,候选窗口出现在输入框边上而不是光标处。
+
 ## [4.0.0] — 2026-12-16
 
 ### 变更
@@ -301,7 +306,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.0.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.0.1...HEAD
+[4.0.1]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.1
 [4.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.0
 [3.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.1
 [3.6.0]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.0

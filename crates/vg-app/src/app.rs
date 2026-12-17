@@ -1139,6 +1139,14 @@ impl eframe::App for CompassOneApp {
         if self.show_model_dialog {
             self.model_dialog(&ctx);
         }
+
+        // egui-winit places the IME candidate window by `rect` (the whole text box), not `cursor_rect`. For multi-line boxes
+        // (e.g. the CLAUDE.md editor) that puts the candidates at the box's edge instead of at the caret; point both at the caret.
+        ctx.output_mut(|o| {
+            if let Some(ime) = &mut o.ime {
+                ime.rect = ime.cursor_rect;
+            }
+        });
     }
 }
 
