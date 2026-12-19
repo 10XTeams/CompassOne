@@ -220,6 +220,22 @@ green. While a light animates the UI repaints at ~30 fps, dropping to 5 fps when
   advances normally but neither chimes nor notifies.
 
 - **Waiting (yellow ↔ red blink).** The command is still running, has been quiet for ≥ 2 s, and the dozen lines around the cursor contain something that reads like a question — Claude Code's "Do you want to…", "Yes, and don't ask again", "Esc to cancel", generic `[y/N]` `(yes/no)` `continue?`, `Password:`, Chinese 「是否继续」「请输入」 and so on (the list lives in `status::looks_like_prompt` and errs on the quiet side). The light alternates yellow and red fast and does **not** chime (a system notification still goes out while the window is in the background); however long it stays quiet it is never mistaken for done. Once you answer and output resumes it goes back to the red fan. Aggregate priority: yellow↔red > yellow↔green > red fan > steady green. The monitor thread reads the screen only while a command is running, every 0.5 s — cheap.
+- **Background commands (a red ring round the light).** When an agent's turn is over and the light has gone green, but it left
+  commands running in the background (Claude Code's "2 shells still running", Copilot's "1 background", Codex's "1 background
+  terminal running"), the light gets a thin red ring, the pane list shows "⏳N" on the right, and hovering lists the commands; the
+  tab tooltip says "⏳ N in background" too. The light itself doesn't change — the agent really is waiting for you and you can type;
+  when the commands finish and the agent wakes up and writes again, the light follows the usual rules. Not shown under the red fan
+  (foreground tool calls look the same). Checked every 2 seconds:
+  - **Claude Code**: every Bash tool command is a direct child of the `claude` process,
+    `zsh -c source ~/.claude/shell-snapshots/snapshot-… && eval '…'`; one still alive after the turn ended is a background shell.
+  - **Copilot CLI**: a background shell is `sh -c __copilot_pid_path=…` under the `copilot` process (with an npm install, `node` sits above it).
+  - For both, up to 3 levels below the foreground process; the command shown is that shell's child (`npm start`, say); a shell must
+    be seen by two scans in a row to count, so a hook or a foreground call that's just ending doesn't flash.
+  - **Codex**: commands run in the shared `codex app-server` daemon, not under the pane's processes, and the daemon serves every
+    session, so they can't be told apart; instead the bottom 8 screen lines are read for "N background terminal(s) running · /ps to
+    view", which gives only the number (wording as of Codex 0.171).
+  Source: `crates/vg-core/src/background.rs` (recognition and parsing, unit-tested), `crates/vg-app/src/terminal/proc.rs`
+  (`descendants`), `crates/vg-app/src/terminal/session.rs` (`refresh_background`).
 - **Pane list sidebar.** <kbd>⌘B</kbd> (<kbd>Ctrl+Shift+B</kbd> on Linux / Windows) or the sidebar button in the status bar; the open state is persisted in `settings.json`. A column on the left: one group per tab (number + title, click to switch tabs) listing each of its panes with status dot, folder name and a status word on the right (running / done / waiting for you); hover for the terminal title; click a row to jump straight to that pane. With many tabs and splits, finding the blinking one here beats scanning the tab-bar dots.
   **The list and the top tab bar are an either/or**: while the list is open the tab bar is hidden, and everything the tab bar did lives in the list — hover a tab's row for its close button (middle-click works too), double-click to rename, and "New tab" sits at the end of the list.
 

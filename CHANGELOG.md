@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [4.1.0] — 2026-12-19
+
+### 新增
+- Agent 一轮做完、灯已变绿,但还有它启动的命令在后台跑时,灯外画一圈细红环,窗格列表显示「⏳N」,悬停列出在跑的命令。Claude Code 和 Copilot CLI 按进程识别并列出命令名;Codex 的命令跑在共享后台服务里,只能读它底栏的「N background terminal running」得到个数。
+
 ## [4.0.1] — 2026-12-17
 
 ### 修复
@@ -306,7 +311,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.0.1...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.1.0...HEAD
+[4.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.1.0
 [4.0.1]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.1
 [4.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.0
 [3.6.1]: https://github.com/10XTeams/CompassOne/releases/tag/v3.6.1

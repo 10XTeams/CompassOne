@@ -90,6 +90,31 @@ pub fn status_light(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette, stat
     }
 }
 
+/// A thin ring around a status light: the pane's agent has stopped, but commands it started are still running in the background
+pub fn background_ring(ui: &egui::Ui, center: egui::Pos2, r: f32, p: &Palette) {
+    ui.painter().circle_stroke(center, r + 2.0, egui::Stroke::new(1.2, style::alpha(p.busy, 0.85)));
+}
+
+/// Tooltip lines for a pane's background commands (starts with a blank line, to append under the status)
+pub fn background_tip(bg: &vg_core::background::Background) -> String {
+    let mut tip = tr!(
+        "\n\n⏳ agent 已停下,但还有 {} 个后台命令在跑:",
+        "\n\n⏳ The agent has stopped, but {} background commands are still running:",
+        bg.count()
+    );
+    for cmd in &bg.commands {
+        tip.push_str(&format!("\n  {cmd}"));
+    }
+    if bg.unnamed > 0 {
+        tip.push_str(&tr!(
+            "\n  Codex 后台终端 × {}(在 Codex 里输入 /ps 查看)",
+            "\n  Codex background terminals × {} (type /ps in Codex to see them)",
+            bg.unnamed
+        ));
+    }
+    tip
+}
+
 /// How often to repaint while a status light animates: about 30 fps with the window in front, down to 5 fps in the background to save power
 pub fn status_light_repaint(ui: &egui::Ui) -> std::time::Duration {
     let focused = ui.input(|i| i.focused);

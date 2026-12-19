@@ -20,6 +20,7 @@ use alacritty_terminal::term::{Config as TermConfig, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::Rgb as AnsiRgb;
 
+use vg_core::background::Background;
 use vg_core::claude_usage::{ContextUsage, UsageWatcher};
 use vg_core::status::{LastCommand, Observation, ShellMarkTracker, StateFile, SEEN_AFTER};
 use vg_core::settings::HISTORY_SAVE_RANGE;
@@ -117,6 +118,17 @@ struct StatusState {
 const SILENCE: Duration = Duration::from_secs(2);
 /// claude usage is read every 4 ticks (about 2 seconds). The session history write interval is set in settings (`history_every`)
 const USAGE_EVERY: u64 = 4;
+/// Background commands an agent left running are looked for every 4 ticks (about 2 seconds)
+const BACKGROUND_EVERY: u64 = 4;
+
+/// Background commands of the pane's agent (see `vg_core::background`)
+#[derive(Default)]
+struct BackgroundState {
+    shown: Background,
+    /// Tool shells seen by the previous scan. A shell counts only once two scans in a row have seen it, so a hook or
+    /// a foreground call that is just finishing doesn't flash the badge
+    last_pids: Vec<u32>,
+}
 
 /// Write interval in seconds from settings -> monitor thread ticks (0.5 s per tick)
 fn history_ticks(seconds: u32) -> u64 {
@@ -130,6 +142,7 @@ pub struct PaneShared {
     status: Mutex<StatusState>,
     usage_watcher: Mutex<UsageWatcher>,
     usage: Mutex<Option<ContextUsage>>,
+    background: Mutex<BackgroundState>,
     logger: Mutex<Option<SessionLogger>>,
     cwd: Mutex<Option<PathBuf>>,
     probe: Option<PtyProbe>,
@@ -162,6 +175,15 @@ impl PaneShared {
             return s;
         }
         self.status.lock().unwrap().machine.status
+    }
+
+    /// Commands the pane's agent left running in the background (Claude Code / Copilot shells, Codex background terminals).
+    /// Empty while the light is the red fan: the agent is working anyway, and its foreground tool calls look the same
+    pub fn background(&self) -> Background {
+        if self.status() == SessionStatus::Busy {
+            return Background::default();
+        }
+        self.background.lock().unwrap().shown.clone()
     }
 
     pub fn usage(&self) -> Option<ContextUsage> {
@@ -252,6 +274,10 @@ impl PaneShared {
             }
         }
 
+        if n.is_multiple_of(BACKGROUND_EVERY) && self.refresh_background() {
+            result.changed = true;
+        }
+
         if n.is_multiple_of(self.history_every.load(Ordering::Relaxed).max(1)) {
             self.flush_history(false);
         }
@@ -265,6 +291,35 @@ impl PaneShared {
             }
         }
         result
+    }
+
+    /// Look for the agent's background commands; true when what's shown changed
+    fn refresh_background(&self) -> bool {
+        let fg = self.probe.as_ref().and_then(PtyProbe::foreground_pid).filter(|pid| Some(*pid) != self.shell_pid);
+        let (shells, unnamed) = match fg {
+            Some(pid) => {
+                let shells = vg_core::background::tool_shells(pid, &proc::descendants(pid, vg_core::background::MAX_DEPTH));
+                // Codex runs its commands in a shared daemon: only its footer tells. Only full-screen programs have one
+                let raw = self.probe.as_ref().and_then(PtyProbe::is_raw_mode) == Some(true);
+                let codex = if raw { vg_core::background::codex_background_terminals(&self.screen_bottom(8)).unwrap_or(0) } else { 0 };
+                (shells, codex)
+            }
+            None => (Vec::new(), 0),
+        };
+        let mut bg = self.background.lock().unwrap();
+        let commands = shells.iter().filter(|(pid, _)| bg.last_pids.contains(pid)).map(|(_, cmd)| cmd.clone()).collect();
+        bg.last_pids = shells.iter().map(|(pid, _)| *pid).collect();
+        let next = Background { commands, unnamed };
+        let changed = bg.shown != next;
+        bg.shown = next;
+        changed
+    }
+
+    /// The last `n` lines of the screen
+    fn screen_bottom(&self, n: usize) -> Vec<String> {
+        let term = self.term.lock();
+        let rows = term.grid().screen_lines();
+        (rows.saturating_sub(n)..rows).map(|i| line_text(&term, Line(i as i32))).collect()
     }
 
     /// Folder name of the pane's directory (~ for home), used in notifications
@@ -421,6 +476,7 @@ impl TerminalSession {
             status: Mutex::new(StatusState::default()),
             usage_watcher: Mutex::new(UsageWatcher::default()),
             usage: Mutex::new(None),
+            background: Mutex::default(),
             logger: Mutex::new(settings.save_history.then(|| SessionLogger::new(paths::history_dir()))),
             cwd: Mutex::new(Some(cwd)),
             probe,
@@ -583,6 +639,35 @@ mod tests {
             out.push(cell.c);
         }
         out
+    }
+
+    /// A fake agent in a real pane leaves a Claude-style tool shell running: found after two scans, named by what it runs
+    #[test]
+    fn finds_an_agents_background_shell() {
+        if !shell::default_shell().ends_with("zsh") {
+            return;
+        }
+        let ctx = egui::Context::default();
+        let size = GridSize { cols: 100, rows: 30, cell_w: 8, cell_h: 16 };
+        let mut s = TerminalSession::spawn(&ctx, size, 1000, &test_settings(), 96, None, None).unwrap();
+        assert!(wait_for(&mut s, "%") || wait_for(&mut s, "$") || wait_for(&mut s, "❯"), "no prompt");
+        // `; true` keeps sh from exec'ing sleep in place, like Claude's `… && pwd -P` does
+        s.write(&b"sh -c 'sh -c \"sleep 30; true # /x/.claude/shell-snapshots/snapshot-t\" & echo fake-agent-up; wait'\r"[..]);
+        assert!(wait_for(&mut s, "fake-agent-up"));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            s.shared.refresh_background();
+            let shown = s.shared.background.lock().unwrap().shown.clone();
+            if !shown.is_empty() {
+                assert_eq!(shown.commands, ["sleep 30"]);
+                assert_eq!(shown.unnamed, 0);
+                break;
+            }
+            assert!(Instant::now() < deadline, "background shell never found");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        s.write(&b"\x03"[..]);
     }
 
     fn wait_for(session: &mut TerminalSession, needle: &str) -> bool {

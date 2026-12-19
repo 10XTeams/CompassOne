@@ -100,6 +100,85 @@ pub fn executable_path(pid: u32) -> Option<PathBuf> {
     Some(PathBuf::from(String::from_utf8_lossy(&buf).into_owned()))
 }
 
+/// The processes below `root`, at most `depth` levels down (root itself not included), with their arguments.
+/// Processes that vanish while being read are skipped
+pub fn descendants(root: u32, depth: usize) -> Vec<vg_core::background::Proc> {
+    let mut out = Vec::new();
+    let mut level = vec![root];
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for &ppid in &level {
+            for pid in child_pids(ppid) {
+                if let Some(argv) = process_argv(pid) {
+                    out.push(vg_core::background::Proc { pid, ppid, argv });
+                    next.push(pid);
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        level = next;
+    }
+    out
+}
+
+#[cfg(target_os = "macos")]
+fn child_pids(ppid: u32) -> Vec<u32> {
+    let mut buf = vec![0 as libc::pid_t; 256];
+    let size = (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    // Returns the number of pids (libproc divides the byte count)
+    let n = unsafe { libc::proc_listchildpids(ppid as libc::pid_t, buf.as_mut_ptr() as *mut libc::c_void, size) };
+    buf.truncate(n.max(0) as usize);
+    buf.into_iter().filter(|p| *p > 0).map(|p| p as u32).collect()
+}
+
+/// A process's arguments via `KERN_PROCARGS2`: argc, the exec path, padding NULs, then argc NUL-terminated strings
+#[cfg(target_os = "macos")]
+pub fn process_argv(pid: u32) -> Option<Vec<String>> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+    let mut size: libc::size_t = 0;
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, std::ptr::null_mut(), &mut size, std::ptr::null_mut(), 0) } != 0 || size < 4 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr() as *mut libc::c_void, &mut size, std::ptr::null_mut(), 0) } != 0 {
+        return None;
+    }
+    buf.truncate(size);
+    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?).max(0) as usize;
+    let rest = &buf[4..];
+    let exec_end = rest.iter().position(|b| *b == 0)?;
+    let args_start = exec_end + rest[exec_end..].iter().position(|b| *b != 0)?;
+    Some(rest[args_start..].split(|b| *b == 0).take(argc).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+#[cfg(target_os = "linux")]
+fn child_pids(ppid: u32) -> Vec<u32> {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{ppid}/task")) else { return Vec::new() };
+    tasks
+        .flatten()
+        .filter_map(|t| std::fs::read_to_string(t.path().join("children")).ok())
+        .flat_map(|s| s.split_whitespace().filter_map(|p| p.parse().ok()).collect::<Vec<u32>>())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub fn process_argv(pid: u32) -> Option<Vec<String>> {
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    Some(raw.split(|b| *b == 0).filter(|a| !a.is_empty()).map(|a| String::from_utf8_lossy(a).into_owned()).collect())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn child_pids(_ppid: u32) -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn process_argv(_pid: u32) -> Option<Vec<String>> {
+    None
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn process_cwd(_pid: u32) -> Option<PathBuf> {
     None
@@ -120,5 +199,24 @@ mod tests {
         assert_eq!(process_cwd(pid), std::env::current_dir().ok());
         let exe = executable_path(pid).unwrap();
         assert_eq!(exe.canonicalize().ok(), std::env::current_exe().unwrap().canonicalize().ok());
+    }
+
+    #[test]
+    fn lists_children_with_arguments() {
+        let mut child = std::process::Command::new("sh").args(["-c", "sleep 30; true", "marker-arg"]).spawn().unwrap();
+        let me = std::process::id();
+        let mut found = None;
+        for _ in 0..50 {
+            found = descendants(me, 2).into_iter().find(|p| p.pid == child.id());
+            if found.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        let found = found.expect("child listed");
+        assert_eq!(found.ppid, me);
+        assert_eq!(found.argv, ["sh", "-c", "sleep 30; true", "marker-arg"]);
     }
 }

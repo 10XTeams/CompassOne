@@ -200,6 +200,18 @@
   快速切标签时扫过的灯不算看过。刚切过来、还没满 1 秒的窗格照常推进,但不响、不发通知。
 
 - **等输入(黄红交替)。** 命令还在跑、安静了 ≥ 2 秒,而且光标附近十来行里出现了像在提问的文字 —— Claude Code 的「Do you want to…」「Yes, and don't ask again」「Esc to cancel」,通用的 `[y/N]` `(yes/no)` `continue?`,`Password:`,中文的「是否继续」「请输入」等(词表在 `status::looks_like_prompt`,偏保守)。这时黄红交替闪,**不响**(窗口在后台时仍发系统通知);安静再久也不会被当成做完。你回答后程序继续输出就回到红风扇。汇总优先级 黄红交替闪 > 黄绿交替闪 > 红风扇 > 绿常亮。监视线程每 0.5 秒只在命令运行中才读屏幕判断,很便宜。
+- **后台命令(灯外一圈红环)。** Agent 一轮做完、灯变绿了,但它让命令在后台接着跑(Claude Code 底部的「2 shells still running」、
+  Copilot 的「1 background」、Codex 的「1 background terminal running」)时,灯外画一圈细红环,窗格列表右侧显示「⏳N」,
+  悬停列出在跑的命令;标签页悬停也写明「⏳ 后台 N」。灯本身不变 —— agent 这时确实在等你,照常能打字;后台命令跑完、agent 被唤醒接着
+  输出,灯按原规则走。红风扇期间不显示(前台工具调用长得一样)。每 2 秒查一次:
+  - **Claude Code**:Bash 工具的每条命令都是 `claude` 进程的直接子进程 `zsh -c source ~/.claude/shell-snapshots/snapshot-… && eval '…'`;
+    一轮结束后还活着的就是后台 shell。
+  - **Copilot CLI**:后台 shell 是 `copilot` 进程下的 `sh -c __copilot_pid_path=…`(npm 安装时上面还有一层 `node`)。
+  - 两者都看前台进程往下 3 层,命令名取那个 shell 的子进程(比如 `npm start`);同一个 shell 要连续两次被看到才算,免得钩子或刚结束的前台调用闪一下。
+  - **Codex**:命令在共享的 `codex app-server` 后台服务里跑,不在窗格的进程底下,服务又是所有会话共用的,分不出归属,
+    所以改读屏幕底部 8 行里的「N background terminal(s) running · /ps to view」,只知道个数(按 Codex 0.171 的文案)。
+  源文件:`crates/vg-core/src/background.rs`(识别与解析,有单测)、`crates/vg-app/src/terminal/proc.rs`(`descendants`)、
+  `crates/vg-app/src/terminal/session.rs`(`refresh_background`)。
 - **窗格列表侧边栏。** <kbd>⌘B</kbd>(Linux / Windows <kbd>Ctrl+Shift+B</kbd>)或状态栏的侧边栏按钮,开关状态记在 `settings.json`。左侧一列:每个标签页一个分组(序号 + 标题,点它切标签页),下面列出它的每个分屏:状态灯、目录名、右侧状态文字(执行中 / 已完成 / 等你输入),悬停看终端标题;点一行直接跳到那个分屏。多标签多分屏时找那个在闪的比扫标签栏上的小点快得多。
   **列表和顶部标签栏二选一**:列表开着时标签栏不显示,标签栏的操作都搬到了列表里 —— 悬停标签页那行出现关闭按钮(中键也行),双击改名,列表末尾是「新标签页」。
 

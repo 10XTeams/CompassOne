@@ -1,6 +1,7 @@
 //! CompassOne core library. Platform- and GUI-independent logic lives here, for easy unit testing and cross-platform reuse.
 
 pub mod agent_docs;
+pub mod background;
 pub mod claude_usage;
 pub mod config;
 pub mod hotwords;

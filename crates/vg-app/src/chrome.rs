@@ -46,6 +46,12 @@ impl CompassOneApp {
                     .filter_map(|id| self.ws.panes.get(id))
                     .map(|p| p.session.shared.status())
                     .collect();
+                let background: Vec<usize> = self.ws.tabs[i]
+                    .panes()
+                    .iter()
+                    .filter_map(|id| self.ws.panes.get(id))
+                    .map(|p| p.session.shared.background().count())
+                    .collect();
                 // One light per pane, drawn even when idle (steady green)
                 let lit = statuses;
                 let title = widgets::truncate(&self.tab_title(i), 26);
@@ -80,8 +86,11 @@ impl CompassOneApp {
                     shown.sort_by_key(|(i, _)| *i);
                 }
                 let mut animating = false;
-                for (_, s) in &shown {
+                for (k, s) in &shown {
                     animating |= widgets::status_light(ui, pos2(x + 3.5, cy), 3.5, &p, *s);
+                    if background.get(*k).is_some_and(|n| *n > 0) {
+                        widgets::background_ring(ui, pos2(x + 3.5, cy), 3.5, &p);
+                    }
                     x += 9.0;
                 }
                 if !lit.is_empty() {
@@ -131,7 +140,10 @@ impl CompassOneApp {
                     .panes()
                     .iter()
                     .filter_map(|id| self.ws.panes.get(id))
-                    .map(|p| p.session.title.clone())
+                    .map(|p| match p.session.shared.background().count() {
+                        0 => p.session.title.clone(),
+                        n => tr!("{}  ⏳ 后台 {}", "{}  ⏳ {} in background", p.session.title, n),
+                    })
                     .collect();
                 let resp = resp.on_hover_text(tr!("{}\n\n双击改名 · 右键更多", "{}\n\nDouble-click to rename · right-click for more", hover_text.join("\n")));
                 if resp.double_clicked() {
@@ -547,6 +559,7 @@ impl CompassOneApp {
                 for id in tab.panes() {
                     let Some(pane) = self.ws.panes.get(&id) else { continue };
                     let status = pane.session.shared.status();
+                    let background = pane.session.shared.background();
                     let is_active = Some(id) == active_pane && is_active_tab;
                     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
                     if is_active {
@@ -557,11 +570,15 @@ impl CompassOneApp {
                     let cy = row.center().y;
                     let color = widgets::status_color_of(&p, status);
                     any_busy |= widgets::status_light(ui, pos2(row.min.x + 18.0, cy), 3.5, &p, status);
+                    if !background.is_empty() {
+                        widgets::background_ring(ui, pos2(row.min.x + 18.0, cy), 3.5, &p);
+                    }
                     let name = pane.session.display_name();
-                    let label = if status == SessionStatus::Normal {
-                        String::new()
-                    } else {
-                        status.label().to_string()
+                    let label = match (status, background.count()) {
+                        (SessionStatus::Normal, 0) => String::new(),
+                        (SessionStatus::Normal, n) => format!("⏳{n}"),
+                        (s, 0) => s.label().to_string(),
+                        (s, n) => format!("{} · ⏳{n}", s.label()),
                     };
                     let label_w = if label.is_empty() {
                         0.0
@@ -574,7 +591,10 @@ impl CompassOneApp {
                     if !label.is_empty() {
                         ui.painter().text(pos2(row.max.x - 6.0, cy), Align2::RIGHT_CENTER, &label, style::small(), color);
                     }
-                    let tip = format!("{}\n{}", pane.session.title, status.label());
+                    let mut tip = format!("{}\n{}", pane.session.title, status.label());
+                    if !background.is_empty() {
+                        tip.push_str(&widgets::background_tip(&background));
+                    }
                     if resp.on_hover_text(tip).clicked() {
                         focus = Some(id);
                     }
