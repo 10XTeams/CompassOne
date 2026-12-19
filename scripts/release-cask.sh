@@ -23,7 +23,8 @@ VERSION="${TAG#v}"   # v1.0.0 -> 1.0.0
 echo "▶ 拉取 release 资产 $TAG"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-gh release download "$TAG" --pattern '*.zip' --dir "$WORK"
+# Only the app's zip: the release also carries CompassOne-Client-*.zip
+gh release download "$TAG" --pattern "CompassOne-${TAG}.zip" --dir "$WORK"
 
 ZIP=$(find "$WORK" -name '*.zip' -maxdepth 1 | head -1)
 [[ -n "$ZIP" ]] || { echo "✗ release $TAG 里没有 .zip 资产" >&2; exit 1; }

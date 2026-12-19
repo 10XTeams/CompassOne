@@ -1,6 +1,6 @@
 cask "compassone" do
-  version "0.1.0"
-  sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+  version "4.1.0"
+  sha256 "2f95ef91b089be1dc8ff34fff887af3df5e7635ae1567b3fc9a6e0147202ea3d"
 
   url "https://github.com/10XTeams/CompassOne/releases/download/v#{version}/CompassOne-v#{version}.zip",
       verified: "github.com/10XTeams/CompassOne/"
