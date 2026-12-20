@@ -7,6 +7,11 @@
 
 ## [未发布]
 
+## [4.2.0] — 2026-12-19
+
+### 新增
+- 远程网页在电脑浏览器里打开(窗口宽 900px 以上)时,文件和屏幕并排显示,不用来回切:左边是文件列表,右边是屏幕,中间的分隔线可拖动(双击恢复)。单击文件在列表下方预览:图片(jpg / png / gif / webp / svg 等)看整张图,文本和代码看前 256 KB;双击或点「下载」才下载,↑↓ 可在列表里移动。手机等窄屏保持原来的「屏幕 / 文件」切换。
+
 ## [4.1.0] — 2026-12-19
 
 ### 新增
@@ -311,7 +316,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.1.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.2.0
 [4.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.1.0
 [4.0.1]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.1
 [4.0.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.0
