@@ -625,7 +625,7 @@ Windows PC). Only the client can also be a pane's **executor device** (§ 14.3).
   directory, the same one the App's Files panel follows, so it changes with `cd`) and the folders below it: click a folder to
   enter it, a file to download it, or upload files from the device into the current folder (several at once on the web page, drag
   and drop on a computer; with progress and Cancel; at most 4 transfers at once per Client).
-  - **Side by side in a computer's browser**: when the web page is 900px or wider, Screen / Files is no longer a switch: files on
+  - **Side by side in a computer's browser**: when the web page is 900px or wider and used with a mouse or trackpad, Screen / Files is no longer a switch: files on
     the left, the screen on the right, with a draggable divider (width remembered, double-click to reset). Click a file to preview
     it below the list — images (jpg / png / gif / webp / bmp / svg…, up to 40 MB) in full, text and code up to the first 256 KB
     (anything with NUL bytes counts as binary); double-click or Download to download, ↑ / ↓ to move through the list. Preview

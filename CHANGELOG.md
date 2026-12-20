@@ -7,6 +7,15 @@
 
 ## [未发布]
 
+## [4.2.1] — 2026-12-19
+
+### 修复
+- 远程网页的并排文件列表:列表在最顶部时,每 5 秒自动刷新后 ↑↓ 就不再起作用;刷新正好落在两次点击之间时双击下载没反应(现在内容没变就不重绘列表)。
+- 预览失败(连不上电脑、读取出错)后,再点同一个文件会重新读取,不用先关掉预览。
+- Safari / Firefox 里单击文件后按 ↓ 会跳到列表第一行,现在从正在预览的文件往下走。
+- 缩小浏览器窗口、分隔线被压回时,「适应宽度」的屏幕字体按旧宽度算得太小。
+- iPad 等宽屏触屏设备不再进入并排模式(触屏上没有双击下载),保持「屏幕 / 文件」切换。
+
 ## [4.2.0] — 2026-12-19
 
 ### 新增
@@ -316,7 +325,8 @@
 - 设置面板、四套主题、配置文件 `~/.config/voiceghostty/config`。
 - macOS 预编译包(ad-hoc 签名)与 Homebrew cask;Linux / Windows 可从源码构建。
 
-[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.2.0...HEAD
+[未发布]: https://github.com/10XTeams/CompassOne/compare/v4.2.1...HEAD
+[4.2.1]: https://github.com/10XTeams/CompassOne/releases/tag/v4.2.1
 [4.2.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.2.0
 [4.1.0]: https://github.com/10XTeams/CompassOne/releases/tag/v4.1.0
 [4.0.1]: https://github.com/10XTeams/CompassOne/releases/tag/v4.0.1
