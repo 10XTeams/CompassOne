@@ -524,7 +524,8 @@ var VG = (function () {
     rowsEl.style.height = screen.rows * lh + "px";
     placeCursor();
   }
-  window.addEventListener("resize", function () { layout(); follow(); });
+  // (a remembered divider width is clamped first, so the screen is fitted to its new width)
+  window.addEventListener("resize", function () { if (fw) setFw(fw); layout(); follow(); });
 
   function placeCursor() {
     var c = screen && screen.cursor;
@@ -738,7 +739,7 @@ var VG = (function () {
   // ---- files: the selected pane's working directory on the computer (and below); tap a folder to enter it, a file to
   // download it; upload into the folder shown. Paths are relative to the pane's folder; the server refuses anything outside
   var view = sessionStorage.getItem("vg-view") === "files" ? "files" : "screen";
-  var fpath = "", fhidden = localStorage.getItem("vg-hidden") === "1", listing = null, fseq = 0, fpane = null, fbusy = false;
+  var fpath = "", fhidden = localStorage.getItem("vg-hidden") === "1", listing = null, listingKey = "", fseq = 0, fpane = null, fbusy = false;
   var xfers = [], xseq = 0;
   var FERR = {
     no_root: t("这个窗格的工作目录未知", "This pane's working directory is unknown"),
@@ -788,7 +789,6 @@ var VG = (function () {
     document.body.style.setProperty("--fw", fw + "px");
   }
   if (fw) setFw(fw);
-  window.addEventListener("resize", function () { if (fw) { setFw(fw); layout(); follow(); } });
   var divider = $("divider");
   divider.title = t("拖动调整宽度,双击恢复默认", "Drag to resize; double-click for the default width");
   divider.addEventListener("pointerdown", function (ev) {
@@ -840,6 +840,7 @@ var VG = (function () {
     body.textContent = "";
     var m = document.createElement("div"); m.className = "fmsg" + (isErr ? " err" : ""); m.textContent = text;
     body.appendChild(m);
+    if (prev) prev.failed = !!isErr;
   }
   function closePreview() {
     if (!prev) return;
@@ -890,7 +891,7 @@ var VG = (function () {
           var img = document.createElement("img");
           img.alt = f.name;
           img.onload = function () { if (prev === p) $("pmeta").textContent = img.naturalWidth + "×" + img.naturalHeight + " · " + meta; };
-          img.onerror = function () { if (prev === p) { p.failed = true; pmsg(t("无法显示这张图片", "Can't show this image"), true); } };
+          img.onerror = function () { if (prev === p) pmsg(t("无法显示这张图片", "Can't show this image"), true); };
           img.src = p.url;
           body.textContent = "";
           body.appendChild(img);
@@ -910,7 +911,6 @@ var VG = (function () {
       })
       .catch(function (e) {
         if (prev !== p || (e && e.name === "AbortError") || (e && e.code === "forbidden")) return;
-        p.failed = true;
         pmsg(e && e.code === "offline" ? t("连不上电脑", "Can't reach your computer") : ferr(e && e.code), true);
       });
   }
@@ -929,7 +929,6 @@ var VG = (function () {
     if (!desk || (ev.key !== "ArrowDown" && ev.key !== "ArrowUp")) return;
     var rows = Array.prototype.slice.call($("flist").querySelectorAll(".frow:not(:disabled)"));
     var i = rows.indexOf(document.activeElement);
-    if (i < 0) i = rows.indexOf($("flist").querySelector(".frow.sel"));
     var next = rows[i < 0 ? 0 : ev.key === "ArrowDown" ? Math.min(rows.length - 1, i + 1) : Math.max(0, i - 1)];
     if (!next) return;
     ev.preventDefault();
@@ -964,7 +963,8 @@ var VG = (function () {
     if (!quiet) { fbusy = true; if (fpane !== pane || fpath !== path) { listing = null; renderFiles(t("正在读取…", "Loading…")); } }
     fapi("GET", "/api/files?pane=" + pane + "&path=" + q(path) + (fhidden ? "&hidden=1" : "")).then(function (l) {
       if (seq !== fseq) return;
-      var unchanged = quiet && listing && fpane === pane && JSON.stringify(l) === JSON.stringify(listing);
+      var key = JSON.stringify(l), unchanged = quiet && listing && fpane === pane && key === listingKey;
+      listingKey = key;
       fbusy = false; fpane = pane; fpath = l.path; listing = l;
       if (unchanged) syncPreview(); else renderFiles();
     }).catch(function (e) {
